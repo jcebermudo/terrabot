@@ -13,6 +13,9 @@ namespace TerrabotStateTracker
 		const float Scale = 0.8f;
 		const int Pad = 6;
 
+		/// <summary>Click the header to collapse/expand. UI-only state, so the reader and system don't depend on it.</summary>
+		public static bool Collapsed;
+
 		public static void Draw(SpriteBatch sb, GameStateSnapshot s, Vector2 arenaCenter)
 		{
 			var lines = new List<(string text, Color color)>();
@@ -39,6 +42,10 @@ namespace TerrabotStateTracker
 			foreach (ThreatState t in s.Threats)
 				lines.Add(($"{(t.IsProjectile ? "proj" : "npc ")}  d {t.Dx:F2}, {t.Dy:F2}   v {t.Vx:F2}, {t.Vy:F2}", body));
 
+			if (Collapsed)
+				lines.Clear();
+			lines.Insert(0, (Collapsed ? "[+] STATE DEBUG" : "[-] STATE DEBUG", Color.Cyan));
+
 			var font = FontAssets.MouseText.Value;
 			float lineH = font.LineSpacing * Scale;
 			float width = 0f;
@@ -49,6 +56,17 @@ namespace TerrabotStateTracker
 			var origin = new Vector2(10f, 80f);
 			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * lines.Count) + Pad * 2);
 			sb.Draw(TextureAssets.MagicPixel.Value, box, Color.Black * 0.6f);
+
+			// Header acts as the collapse button; block item use while the mouse is over the panel.
+			var header = new Rectangle(box.X, box.Y, box.Width, (int)lineH + Pad);
+			Point mouse = Main.MouseScreen.ToPoint();
+			if (box.Contains(mouse))
+				Main.LocalPlayer.mouseInterface = true;
+			if (header.Contains(mouse)) {
+				sb.Draw(TextureAssets.MagicPixel.Value, header, Color.White * 0.15f);
+				if (Main.mouseLeft && Main.mouseLeftRelease)
+					Collapsed = !Collapsed;
+			}
 
 			var pos = origin + new Vector2(Pad);
 			foreach (var (text, color) in lines) {
