@@ -6,3 +6,4 @@ bin/
 obj/
 *.tmod
 .idea/
+.DS_Store

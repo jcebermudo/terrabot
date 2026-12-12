@@ -1,0 +1,73 @@
+using System.Collections.Generic;
+using Microsoft.Xna.Framework;
+using Microsoft.Xna.Framework.Input;
+using Terraria;
+using Terraria.ModLoader;
+using Terraria.UI;
+
+namespace TerrabotStateTracker
+{
+	public class StateDebugSystem : ModSystem
+	{
+		public static ModKeybind ToggleHudKeybind { get; private set; }
+		public static ModKeybind SetArenaCenterKeybind { get; private set; }
+
+		/// <summary>Latest snapshot; the future AI bridge can read this directly.</summary>
+		public static GameStateSnapshot Snapshot { get; private set; } = new GameStateSnapshot();
+
+		public static float ArenaHalfWidth = 1600f;
+		public static float ArenaHalfHeight = 900f;
+
+		bool showHud = true;
+		Vector2? arenaCenter; // null until set; defaults to the player's spawn position
+
+		public override void Load()
+		{
+			if (Main.dedServ)
+				return;
+			ToggleHudKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle Debug HUD", Keys.F8);
+			SetArenaCenterKeybind = KeybindLoader.RegisterKeybind(Mod, "Set Arena Center", Keys.F9);
+		}
+
+		public override void Unload()
+		{
+			ToggleHudKeybind = null;
+			SetArenaCenterKeybind = null;
+			Snapshot = new GameStateSnapshot();
+		}
+
+		public override void OnWorldLoad() => arenaCenter = null;
+
+		public override void PostUpdateEverything()
+		{
+			if (Main.dedServ || Main.gameMenu)
+				return;
+
+			Player player = Main.LocalPlayer;
+			arenaCenter ??= player.Center;
+
+			if (ToggleHudKeybind.JustPressed)
+				showHud = !showHud;
+
+			if (SetArenaCenterKeybind.JustPressed) {
+				arenaCenter = player.Center;
+				Main.NewText($"Arena center set ({player.Center.X / 16f:F0}, {player.Center.Y / 16f:F0} tiles)", Color.LightGreen);
+			}
+
+			Snapshot = GameStateSnapshot.Capture(player, arenaCenter.Value, ArenaHalfWidth, ArenaHalfHeight);
+		}
+
+		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
+		{
+			int index = layers.FindIndex(l => l.Name == "Vanilla: Mouse Text");
+			if (index < 0)
+				return;
+
+			layers.Insert(index, new LegacyGameInterfaceLayer("TerrabotStateTracker: Debug HUD", () => {
+				if (showHud && !Main.gameMenu && arenaCenter.HasValue)
+					StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value);
+				return true;
+			}, InterfaceScaleType.UI));
+		}
+	}
+}
