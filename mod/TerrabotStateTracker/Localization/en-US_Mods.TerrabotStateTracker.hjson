@@ -2,3 +2,10 @@ Keybinds: {
 	"Set Arena Center.DisplayName": Set  Arena  Center
 	"Toggle Debug HUD.DisplayName": Toggle  Debug  H U D
 }
+
+Items: {
+	Recenter: {
+		DisplayName: Recenter
+		Tooltip: Sets the arena center to where you are standing.
+	}
+}

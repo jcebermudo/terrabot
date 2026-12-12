@@ -49,12 +49,17 @@ namespace TerrabotStateTracker
 			if (ToggleHudKeybind.JustPressed)
 				showHud = !showHud;
 
-			if (SetArenaCenterKeybind.JustPressed) {
-				arenaCenter = player.Center;
-				Main.NewText($"Arena center set ({player.Center.X / 16f:F0}, {player.Center.Y / 16f:F0} tiles)", Color.LightGreen);
-			}
+			if (SetArenaCenterKeybind.JustPressed)
+				SetArenaCenter(player.Center);
 
 			Snapshot = GameStateSnapshot.Capture(player, arenaCenter.Value, ArenaHalfWidth, ArenaHalfHeight);
+		}
+
+		/// <summary>Used by the F9 keybind and the Recenter item.</summary>
+		public void SetArenaCenter(Vector2 center)
+		{
+			arenaCenter = center;
+			Main.NewText($"Arena center set ({center.X / 16f:F0}, {center.Y / 16f:F0} tiles)", Color.LightGreen);
 		}
 
 		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
