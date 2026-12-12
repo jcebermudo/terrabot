@@ -72,7 +72,8 @@ namespace TerrabotStateTracker
 				HpRatio = player.statLifeMax2 > 0 ? (float)player.statLife / player.statLifeMax2 : 0f,
 				WingRatio = player.wingTimeMax > 0 ? player.wingTime / player.wingTimeMax : 0f,
 				DashDelay = Math.Clamp(player.dashDelay / 30f, -1f, 1f),
-				Grounded = player.velocity.Y == 0f,
+				Grounded = player.velocity.Y == 0f && player.jump == 0
+					&& Collision.SolidCollision(player.position + new Vector2(0f, player.height), player.width, 2, true),
 				Immune = player.immuneTime > 0,
 				WeaponReady = player.itemAnimation == 0,
 			};
@@ -140,7 +141,7 @@ namespace TerrabotStateTracker
 				f[k++] = b.Dx; f[k++] = b.Dy;
 				f[k++] = b.Vx; f[k++] = b.Vy;
 				f[k++] = b.HpRatio;
-				f[k++] = b.Ai0; f[k++] = b.Ai1;
+				f[k++] = SignedLog(b.Ai0); f[k++] = SignedLog(b.Ai1);
 				f[k++] = b.Direction;
 			}
 			else {
@@ -160,6 +161,9 @@ namespace TerrabotStateTracker
 			}
 			return f;
 		}
+
+		/// <summary>sign(x) * log(1+|x|) / log(1001), clamped to -1..1. Keeps small enum-like values distinct and tames timers up to ~1000.</summary>
+		static float SignedLog(float x) => MathF.Sign(x) * MathF.Min(1f, MathF.Log(1f + MathF.Abs(x)) / MathF.Log(1001f));
 
 		static string[] BuildFeatureNames()
 		{

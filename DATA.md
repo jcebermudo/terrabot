@@ -6,6 +6,32 @@ One CSV row per 4 game ticks (15 Hz). 69 columns, in this order. Values are `F4`
 input regardless of where the fight happens. Each row is (state, action, outcome) so we can train a world model
 (predict next state from state + action) offline on human play before going live.
 
+## How recording works (in plain words)
+
+1. **You play, the mod watches.** Press **P** (or click **Record**) and fight the boss as normal. 15 times a second the mod takes a
+   "snapshot" of the fight: where you are, where the boss and nearby attacks are, and what buttons you pressed in the last
+   moment. Each snapshot becomes one row.
+2. **Rows stay in memory while you fight,** so saving to disk never makes the game stutter.
+3. **A fight is one "episode".** It ends when the boss dies, you die or the boss leaves. The last row of an episode has `done`
+   set, so the data shows how it ended (win or loss). Then a new episode starts.
+4. **Click Extract** to save everything to a CSV file in `TerrariaAI_Demos/`.
+
+## How it helps training
+
+The goal is an AI that can beat the boss. Learning that from scratch by trial and error would need thousands of lost fights.
+Human demos give it a head start:
+
+- **Learn the game's rules.** Each row says "in this situation, this action was taken, and this is what happened". The
+  JEPA world model learns to predict what comes next from the current state and an action: how the boss moves, how attacks
+  travel, how you move when you jump or dash. It learns this from real fights, not guesses.
+- **Learn what good play looks like.** The actions are from a human who is winning (or learning to), so the AI can copy
+  useful habits such as when to dodge and when to attack.
+- **Learn what matters.** `boss_hp`, `player_hp` and `done` tell it which situations lead to progress and which to losing.
+
+This is the pre-training step. Afterwards we connect the game to Python live over a socket, and the AI practices on its own,
+starting from what it learned here instead of from nothing. More and better demos (more fights, clean wins) mean a better
+starting point.
+
 ## Index
 
 | Column | Meaning | Why |
@@ -24,7 +50,7 @@ input regardless of where the fight happens. Each row is (state, action, outcome
 | `p_hp` | Life / max life | Survival pressure |
 | `p_wing` | Wing time left / max | Whether flight is available |
 | `p_dash_delay` | Dash cooldown / 30, clamped to -1..1 | Whether a dash is ready |
-| `p_grounded` | 1 if Y velocity is 0 | Whether jump is available |
+| `p_grounded` | 1 if Y velocity is 0, not mid-jump, and there is a solid tile or platform just below the feet | Whether jump is available |
 | `p_immune` | 1 during invincibility frames | The player can't be hit, so dodging matters less |
 | `p_weapon_ready` | 1 if not mid-swing | Whether the player can attack |
 
@@ -35,7 +61,7 @@ input regardless of where the fight happens. Each row is (state, action, outcome
 | `b_dx`, `b_dy` | Boss position minus player position, / 1000 | Where to dodge or aim |
 | `b_vx`, `b_vy` | Boss velocity / 20 | Predicts movement and dashes |
 | `b_hp` | Life / max life | Fight progress |
-| `b_ai0`, `b_ai1` | Raw AI state values | Hints at the boss's current attack phase |
+| `b_ai0`, `b_ai1` | Boss AI values on a signed log scale: sign(x) * log(1+\|x\|) / log(1001), clamped to -1..1 (raw values are timers or counters that can reach hundreds) | Hints at the boss's current attack phase |
 | `b_dir` | Facing direction (-1 or 1) | Which way attacks go |
 
 **Threats (8 slots x 5 floats = 40, nearest first, zero-padded)**
@@ -64,4 +90,4 @@ Hostile projectiles and non-boss hostile NPCs, sorted by distance to the player.
 |---|---|---|
 | `boss_hp` | Boss life in HP (0 if none) | Real damage numbers for reward signals |
 | `player_hp` | Player life in HP | Same, for damage taken |
-| `done` | 0 ongoing, 1 boss defeated, -1 player died or boss despawned | Marks where an episode ends and whether it was a win |
+| `done` | 0 ongoing, 1 boss defeated, -1 player died or boss despawned | Marks where an episode ends and whether it was a win. The boss counts as gone only when no boss NPC is left. Time spent dead is not recorded. |

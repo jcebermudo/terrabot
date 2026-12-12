@@ -38,7 +38,11 @@ namespace TerrabotStateTracker
 		int prevDashDelay;
 		bool hadBoss;
 		int bossIndex = -1;
+		int bossType;
 		bool wasDead;
+		// After an episode ends, ignore any boss still on screen (it may be despawning after the
+		// player died) until the arena is clear and the player is alive again.
+		bool waitForClear;
 
 		public void Toggle()
 		{
@@ -58,6 +62,7 @@ namespace TerrabotStateTracker
 			ResetWindow();
 			hadBoss = false;
 			bossIndex = -1;
+			waitForClear = false;
 			wasDead = Main.LocalPlayer.dead;
 			prevDashDelay = Main.LocalPlayer.dashDelay;
 			Main.NewText($"Demo recording started (episode {episodeId}).", Color.LightGreen);
@@ -93,16 +98,27 @@ namespace TerrabotStateTracker
 			if (player.dead && !wasDead) {
 				done = -1;
 			}
-			else if (hadBoss && bossIndex >= 0) {
-				NPC boss = Main.npc[bossIndex];
-				if (!boss.active || !boss.boss)
-					done = boss.life <= 0 ? 1 : -1; // died vs. despawned
+			else if (hadBoss && !snap.HasBoss) {
+				// No boss NPC left at all (so a single dead segment of a multi-part boss doesn't count).
+				// Win if the last tracked NPC is dead, otherwise it despawned.
+				NPC last = Main.npc[bossIndex];
+				done = last.type == bossType && last.life <= 0 ? 1 : -1;
 			}
 			wasDead = player.dead;
 
-			if (snap.HasBoss) {
+			if (waitForClear && !snap.HasBoss && !player.dead)
+				waitForClear = false;
+
+			if (snap.HasBoss && !waitForClear) {
 				hadBoss = true;
 				bossIndex = snap.BossNpcIndex;
+				bossType = Main.npc[bossIndex].type;
+			}
+
+			// Don't record the time spent dead; the death itself was already written as done = -1.
+			if (player.dead && done == 0) {
+				ResetWindow();
+				return;
 			}
 
 			ticksInWindow++;
@@ -118,6 +134,7 @@ namespace TerrabotStateTracker
 				step = 0;
 				hadBoss = false;
 				bossIndex = -1;
+				waitForClear = true;
 			}
 		}
 

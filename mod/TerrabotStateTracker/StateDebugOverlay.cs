@@ -45,7 +45,7 @@ namespace TerrabotStateTracker
 					BossState b = s.Boss;
 					lines.Add(($"BOSS: {b.Name}", head));
 					lines.Add(($"rel  {b.Dx:F2}, {b.Dy:F2}   vel  {b.Vx:F2}, {b.Vy:F2}", body));
-					lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2}   dir {b.Direction}", body));
+					lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2} (raw)   dir {b.Direction}", body));
 				}
 				else {
 					lines.Add(("BOSS: None", head));
@@ -72,7 +72,8 @@ namespace TerrabotStateTracker
 			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * lines.Count) + Pad * 2);
 			sb.Draw(pixel, box, Color.Black * 0.6f);
 
-			Point mouse = Main.MouseScreen.ToPoint();
+			// This layer is drawn with UI scaling, so bring the mouse into the same space.
+			Point mouse = Vector2.Transform(Main.MouseScreen, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
 			bool clicked = Main.mouseLeft && Main.mouseLeftRelease;
 
 			// Keep clicks on the panel from swinging/firing the held item.
