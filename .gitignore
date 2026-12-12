@@ -2,3 +2,7 @@
 tmodloader.md
 tmodloader/
 tmodloader_index.py
+bin/
+obj/
+*.tmod
+.idea/
