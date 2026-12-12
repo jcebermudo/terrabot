@@ -11,6 +11,9 @@ namespace TerrabotStateTracker
 	{
 		public static ModKeybind ToggleHudKeybind { get; private set; }
 		public static ModKeybind SetArenaCenterKeybind { get; private set; }
+		public static ModKeybind ToggleRecordKeybind { get; private set; }
+
+		public DemoRecorder Recorder { get; } = new DemoRecorder();
 
 		/// <summary>Latest snapshot; the future AI bridge can read this directly.</summary>
 		public static GameStateSnapshot Snapshot { get; private set; } = new GameStateSnapshot();
@@ -27,16 +30,20 @@ namespace TerrabotStateTracker
 				return;
 			ToggleHudKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle Debug HUD", Keys.F8);
 			SetArenaCenterKeybind = KeybindLoader.RegisterKeybind(Mod, "Set Arena Center", Keys.F9);
+			ToggleRecordKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle Demo Recording", Keys.P);
 		}
 
 		public override void Unload()
 		{
 			ToggleHudKeybind = null;
 			SetArenaCenterKeybind = null;
+			ToggleRecordKeybind = null;
 			Snapshot = new GameStateSnapshot();
 		}
 
 		public override void OnWorldLoad() => arenaCenter = null;
+
+		public override void OnWorldUnload() => Recorder.Stop();
 
 		public override void PostUpdateEverything()
 		{
@@ -53,6 +60,10 @@ namespace TerrabotStateTracker
 				SetArenaCenter(player.Center);
 
 			Snapshot = GameStateSnapshot.Capture(player, arenaCenter.Value, ArenaHalfWidth, ArenaHalfHeight);
+
+			if (ToggleRecordKeybind.JustPressed)
+				Recorder.Toggle();
+			Recorder.Tick(player, Snapshot);
 		}
 
 		/// <summary>Used by the F9 keybind and the Recenter item.</summary>
@@ -70,7 +81,7 @@ namespace TerrabotStateTracker
 
 			layers.Insert(index, new LegacyGameInterfaceLayer("TerrabotStateTracker: Debug HUD", () => {
 				if (showHud && !Main.gameMenu && arenaCenter.HasValue)
-					StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value);
+					StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value, Recorder);
 				return true;
 			}, InterfaceScaleType.UI));
 		}

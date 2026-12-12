@@ -1,6 +1,7 @@
 Keybinds: {
 	"Set Arena Center.DisplayName": Set  Arena  Center
 	"Toggle Debug HUD.DisplayName": Toggle  Debug  H U D
+	"Toggle Demo Recording.DisplayName": Toggle Demo Recording
 }
 
 Items: {

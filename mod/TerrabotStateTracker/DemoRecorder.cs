@@ -1,0 +1,187 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using Microsoft.Xna.Framework;
+using Terraria;
+
+namespace TerrabotStateTracker
+{
+	/// <summary>
+	/// Records human demonstrations at 15 Hz (one row per 4 game ticks) into memory, then dumps them to CSV.
+	/// No drawing and no keybinds here, so the same state/action layout can be reused by the TCP bridge.
+	///
+	/// Row: episode_id, step, 58 state floats, 6 action floats, boss_hp, player_hp, done.
+	/// done: 0 ongoing, 1 boss defeated, -1 player died or boss despawned. A done row is written the moment it
+	/// is detected (so it can land off the 4-tick grid), then a new episode starts.
+	/// </summary>
+	public class DemoRecorder
+	{
+		public const int SampleEveryTicks = 4;
+
+		static readonly string[] ActionNames = { "move_x", "jump", "dash", "attack", "aim_dx", "aim_dy" };
+		static readonly string[] OutcomeNames = { "boss_hp", "player_hp", "done" };
+
+		readonly List<string> rows = new();
+
+		public bool IsRecording { get; private set; }
+		public int RowCount => rows.Count;
+
+		int episodeId;
+		int step;
+		int ticksInWindow;
+
+		// Inputs latched across the current 4-tick window.
+		bool anyLeft, anyRight, anyJump, anyAttack;
+		float dash;
+
+		int prevDashDelay;
+		bool hadBoss;
+		int bossIndex = -1;
+		bool wasDead;
+
+		public void Toggle()
+		{
+			if (IsRecording)
+				Stop();
+			else
+				Start();
+		}
+
+		public void Start()
+		{
+			if (IsRecording)
+				return;
+			IsRecording = true;
+			episodeId++;
+			step = 0;
+			ResetWindow();
+			hadBoss = false;
+			bossIndex = -1;
+			wasDead = Main.LocalPlayer.dead;
+			prevDashDelay = Main.LocalPlayer.dashDelay;
+			Main.NewText($"Demo recording started (episode {episodeId}).", Color.LightGreen);
+		}
+
+		public void Stop()
+		{
+			if (!IsRecording)
+				return;
+			IsRecording = false;
+			Main.NewText($"Demo recording stopped. {rows.Count} rows buffered.", Color.Orange);
+		}
+
+		/// <summary>Call once per game tick with the snapshot captured this tick.</summary>
+		public void Tick(Player player, GameStateSnapshot snap)
+		{
+			if (!IsRecording)
+				return;
+
+			// Latch inputs every tick so brief taps inside the window are kept.
+			anyLeft |= player.controlLeft;
+			anyRight |= player.controlRight;
+			anyJump |= player.controlJump;
+			anyAttack |= player.controlUseItem;
+
+			// A dash starts when dashDelay leaves 0 (-1 on its first frame, then a 20/30 tick cooldown).
+			// dashTime is only the double-tap window, so it is not used.
+			if (prevDashDelay == 0 && player.dashDelay != 0)
+				dash = player.direction >= 0 ? 1f : -1f;
+			prevDashDelay = player.dashDelay;
+
+			int done = 0;
+			if (player.dead && !wasDead) {
+				done = -1;
+			}
+			else if (hadBoss && bossIndex >= 0) {
+				NPC boss = Main.npc[bossIndex];
+				if (!boss.active || !boss.boss)
+					done = boss.life <= 0 ? 1 : -1; // died vs. despawned
+			}
+			wasDead = player.dead;
+
+			if (snap.HasBoss) {
+				hadBoss = true;
+				bossIndex = snap.BossNpcIndex;
+			}
+
+			ticksInWindow++;
+			if (ticksInWindow < SampleEveryTicks && done == 0)
+				return;
+
+			rows.Add(BuildRow(player, snap, done));
+			step++;
+			ResetWindow();
+
+			if (done != 0) {
+				episodeId++;
+				step = 0;
+				hadBoss = false;
+				bossIndex = -1;
+			}
+		}
+
+		string BuildRow(Player player, GameStateSnapshot snap, int done)
+		{
+			float moveX = anyLeft == anyRight ? 0f : (anyLeft ? -1f : 1f);
+
+			Vector2 aim = Main.MouseWorld - player.Center;
+			if (aim.LengthSquared() > 0f)
+				aim.Normalize();
+			else
+				aim = Vector2.Zero;
+
+			int bossHp = snap.HasBoss ? Math.Max(0, Main.npc[snap.BossNpcIndex].life) : 0;
+
+			var sb = new System.Text.StringBuilder(512);
+			sb.Append(episodeId).Append(',').Append(step);
+			foreach (float v in snap.ToFloatArray())
+				sb.Append(',').Append(F(v));
+			foreach (float v in new[] { moveX, anyJump ? 1f : 0f, dash, anyAttack ? 1f : 0f, aim.X, aim.Y })
+				sb.Append(',').Append(F(v));
+			sb.Append(',').Append(bossHp).Append(',').Append(player.statLife).Append(',').Append(done);
+			return sb.ToString();
+		}
+
+		static string F(float v) => v.ToString("F4", CultureInfo.InvariantCulture);
+
+		void ResetWindow()
+		{
+			ticksInWindow = 0;
+			anyLeft = anyRight = anyJump = anyAttack = false;
+			dash = 0f;
+		}
+
+		public static string Header()
+		{
+			var cols = new List<string> { "episode_id", "step" };
+			cols.AddRange(GameStateSnapshot.FeatureNames);
+			cols.AddRange(ActionNames);
+			cols.AddRange(OutcomeNames);
+			return string.Join(",", cols);
+		}
+
+		public void ExtractToCsv()
+		{
+			if (rows.Count == 0) {
+				Main.NewText("Demo recorder: nothing to extract (0 rows).", Color.Orange);
+				return;
+			}
+
+			try {
+				string dir = Path.Combine(Main.SavePath, "TerrariaAI_Demos");
+				Directory.CreateDirectory(dir);
+				string path = Path.Combine(dir, $"demo_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+				File.WriteAllText(path, Header() + "\n" + string.Join("\n", rows) + "\n");
+
+				int count = rows.Count;
+				rows.Clear();
+				Main.NewText($"Saved {count} rows to {path}", Color.LightGreen);
+			}
+			catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+				// Keep the buffer so nothing is lost; the user can retry.
+				Main.NewText($"Demo export failed: {e.Message} (rows kept in memory)", Color.Red);
+			}
+		}
+	}
+}

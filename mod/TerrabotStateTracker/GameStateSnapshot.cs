@@ -42,6 +42,17 @@ namespace TerrabotStateTracker
 	public class GameStateSnapshot
 	{
 		public const int MaxThreats = 8;
+		public const int PlayerFloats = 10;
+		public const int BossFloats = 8;
+		public const int FloatsPerThreat = 5;
+		/// <summary>10 player + 8 boss + 8 threats * 5 = 58.</summary>
+		public const int StateSize = PlayerFloats + BossFloats + MaxThreats * FloatsPerThreat;
+
+		/// <summary>Column names, in exactly the order ToFloatArray() writes values.</summary>
+		public static readonly string[] FeatureNames = BuildFeatureNames();
+
+		/// <summary>Index into Main.npc of the tracked boss, or -1.</summary>
+		public int BossNpcIndex = -1;
 
 		public PlayerState Player;
 		public bool HasBoss;
@@ -75,6 +86,7 @@ namespace TerrabotStateTracker
 				Vector2 d = (boss.Center - player.Center) / 1000f;
 				Vector2 v = boss.velocity / 20f;
 				s.HasBoss = true;
+				s.BossNpcIndex = i;
 				s.Boss = new BossState {
 					Name = boss.GivenOrTypeName,
 					Dx = d.X, Dy = d.Y,
@@ -105,6 +117,60 @@ namespace TerrabotStateTracker
 				s.Threats.Add(found[i].threat);
 
 			return s;
+		}
+
+		/// <summary>Flat model input: player, boss (zeros if none), then threats nearest-first, zero-padded to 8 slots.</summary>
+		public float[] ToFloatArray()
+		{
+			var f = new float[StateSize];
+			int k = 0;
+
+			PlayerState p = Player;
+			f[k++] = p.PosX; f[k++] = p.PosY;
+			f[k++] = p.VelX; f[k++] = p.VelY;
+			f[k++] = p.HpRatio;
+			f[k++] = p.WingRatio;
+			f[k++] = p.DashDelay;
+			f[k++] = p.Grounded ? 1f : 0f;
+			f[k++] = p.Immune ? 1f : 0f;
+			f[k++] = p.WeaponReady ? 1f : 0f;
+
+			if (HasBoss) {
+				BossState b = Boss;
+				f[k++] = b.Dx; f[k++] = b.Dy;
+				f[k++] = b.Vx; f[k++] = b.Vy;
+				f[k++] = b.HpRatio;
+				f[k++] = b.Ai0; f[k++] = b.Ai1;
+				f[k++] = b.Direction;
+			}
+			else {
+				k += BossFloats;
+			}
+
+			for (int i = 0; i < MaxThreats; i++) {
+				if (i < Threats.Count) {
+					ThreatState t = Threats[i];
+					f[k++] = t.IsProjectile ? 1f : 0f;
+					f[k++] = t.Dx; f[k++] = t.Dy;
+					f[k++] = t.Vx; f[k++] = t.Vy;
+				}
+				else {
+					k += FloatsPerThreat;
+				}
+			}
+			return f;
+		}
+
+		static string[] BuildFeatureNames()
+		{
+			var n = new List<string> {
+				"p_pos_x", "p_pos_y", "p_vel_x", "p_vel_y", "p_hp", "p_wing", "p_dash_delay", "p_grounded", "p_immune", "p_weapon_ready",
+				"b_dx", "b_dy", "b_vx", "b_vy", "b_hp", "b_ai0", "b_ai1", "b_dir",
+			};
+			for (int i = 0; i < MaxThreats; i++)
+				foreach (string c in new[] { "is_proj", "dx", "dy", "vx", "vy" })
+					n.Add($"t{i}_{c}");
+			return n.ToArray();
 		}
 
 		static (float, ThreatState) MakeThreat(Player player, Vector2 center, Vector2 velocity, bool isProjectile)
