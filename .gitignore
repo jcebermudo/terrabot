@@ -1,0 +1,4 @@
+# Local tModLoader docs index (rebuild: python3 -I tmodloader_index.py)
+tmodloader.md
+tmodloader/
+tmodloader_index.py
