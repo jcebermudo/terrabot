@@ -124,11 +124,13 @@ def main():
     p.add_argument("--weights", default=HERE / "checkpoints/ac_jepa.pt")
     p.add_argument("--npz", default=HERE / "data/processed/terraria_eoc_clean.npz")
     p.add_argument("--device", default="cpu", choices=["cpu", "mps", "cuda"])
-    p.add_argument("--H", type=int, default=8, help="planning horizon; model was trained on 8-step rollouts")
-    p.add_argument("--N", type=int, default=128)
+    p.add_argument("--H", type=int, default=8, help="with --planning: steps to look ahead (model was trained on 8)")
+    p.add_argument("--N", type=int, default=128, help="with --planning: action variations tried per round")
     p.add_argument("--leash", type=float, default=0.45,
                    help="if |p_pos_x| goes past this, walk back toward the arena center (demos stayed within about 0.45); 0 = off")
-    p.add_argument("--J", type=int, default=3, help="planning rounds; 0 = play the imitation policy only")
+    p.add_argument("--planning", type=int, nargs="?", const=3, default=0, metavar="ROUNDS",
+                   help="plan with the world model (3 rounds, or give a number). Without it the server plays the "
+                        "imitation policy only, which works best until the world model learns what actions do")
     args = p.parse_args()
 
     device = torch.device(args.device)
@@ -137,14 +139,15 @@ def main():
     ckpt = torch.load(args.weights, map_location=device)
     model = TerrariaACJEPA().to(device).eval()
     model.load_state_dict(ckpt["model"])
-    planner = PolicyPriorMPPI(model, device, H=args.H, N=args.N, J=args.J)
+    planner = PolicyPriorMPPI(model, device, H=args.H, N=args.N, J=args.planning)
     print(f"Loaded {args.weights} (epoch {ckpt['epoch']})")
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(1)
-    print(f"Listening on {args.host}:{args.port} | device={device} H={args.H} N={args.N} J={args.J}")
+    mode = f"planning ({args.planning} rounds, H={args.H}, N={args.N})" if args.planning else "policy only"
+    print(f"Listening on {args.host}:{args.port} | device={device} | {mode}")
 
     while True:
         conn, addr = srv.accept()
