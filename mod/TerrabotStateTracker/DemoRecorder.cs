@@ -23,6 +23,14 @@ namespace TerrabotStateTracker
 		static readonly string[] OutcomeNames = { "boss_hp", "player_hp", "done" };
 
 		readonly List<string> rows = new();
+		readonly string filePrefix, label;
+
+		/// <param name="filePrefix">CSV name prefix: demo_ for human demos, ai_ for AI runs.</param>
+		public DemoRecorder(string filePrefix = "demo", string label = "Demo")
+		{
+			this.filePrefix = filePrefix;
+			this.label = label;
+		}
 
 		public bool IsRecording { get; private set; }
 		public int RowCount => rows.Count;
@@ -65,7 +73,7 @@ namespace TerrabotStateTracker
 			waitForClear = false;
 			wasDead = Main.LocalPlayer.dead;
 			prevDashDelay = Main.LocalPlayer.dashDelay;
-			Main.NewText($"Demo recording started (episode {episodeId}).", Color.LightGreen);
+			Main.NewText($"{label} recording started (episode {episodeId}).", Color.LightGreen);
 		}
 
 		public void Stop()
@@ -73,7 +81,7 @@ namespace TerrabotStateTracker
 			if (!IsRecording)
 				return;
 			IsRecording = false;
-			Main.NewText($"Demo recording stopped. {rows.Count} rows buffered.", Color.Orange);
+			Main.NewText($"{label} recording stopped. {rows.Count} rows buffered.", Color.Orange);
 		}
 
 		/// <summary>Call once per game tick with the snapshot captured this tick.</summary>
@@ -181,14 +189,14 @@ namespace TerrabotStateTracker
 		public void ExtractToCsv()
 		{
 			if (rows.Count == 0) {
-				Main.NewText("Demo recorder: nothing to extract (0 rows).", Color.Orange);
+				Main.NewText($"{label} recorder: nothing to extract (0 rows).", Color.Orange);
 				return;
 			}
 
 			try {
 				string dir = Path.Combine(Main.SavePath, "TerrariaAI_Demos");
 				Directory.CreateDirectory(dir);
-				string path = Path.Combine(dir, $"demo_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
+				string path = Path.Combine(dir, $"{filePrefix}_{DateTime.Now:yyyyMMdd_HHmmss}.csv");
 				File.WriteAllText(path, Header() + "\n" + string.Join("\n", rows) + "\n");
 
 				int count = rows.Count;
@@ -197,7 +205,7 @@ namespace TerrabotStateTracker
 			}
 			catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
 				// Keep the buffer so nothing is lost; the user can retry.
-				Main.NewText($"Demo export failed: {e.Message} (rows kept in memory)", Color.Red);
+				Main.NewText($"{label} export failed: {e.Message} (rows kept in memory)", Color.Red);
 			}
 		}
 	}

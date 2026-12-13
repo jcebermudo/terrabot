@@ -23,11 +23,15 @@ namespace TerrabotStateTracker
 
 		public static bool Enabled { get; private set; }
 
+		/// <summary>Records every AI run to ai_&lt;timestamp&gt;.csv (same columns as the demos), saved when the AI stops.</summary>
+		public static readonly DemoRecorder Log = new("ai", "AI run");
+
 		static TcpClient client;
 		static NetworkStream stream;
 		static int inFlight;       // 1 while a background request is running
 		static volatile bool lost; // set by the background task, reported on the main thread
 		static int ticks;
+		static bool heldAttack;
 		static readonly float[] action = (float[])Idle.Clone();
 		static readonly object actionLock = new();
 
@@ -47,6 +51,7 @@ namespace TerrabotStateTracker
 					Array.Copy(Idle, action, Idle.Length);
 				ticks = 0;
 				lost = false;
+				Log.Start();
 				Enabled = true;
 				Main.NewText($"AI agent on ({Host}:{Port})", Color.LimeGreen);
 			}
@@ -59,6 +64,10 @@ namespace TerrabotStateTracker
 		public static void Disconnect()
 		{
 			Enabled = false;
+			if (Log.IsRecording) {
+				Log.Stop();
+				Log.ExtractToCsv();
+			}
 			stream?.Dispose();
 			client?.Dispose();
 			stream = null;
@@ -87,7 +96,16 @@ namespace TerrabotStateTracker
 			player.controlLeft = a[0] < -0.5f;
 			player.controlRight = a[0] > 0.5f;
 			player.controlJump = a[1] > 0.5f;
-			player.controlUseItem = a[3] > 0.5f;
+			// AI runs showed the weapon fires right after a fresh press, then sits idle while attack stays held.
+			// So when the weapon is idle and attack was already held, release for one tick to re-press.
+			bool attack = a[3] > 0.5f;
+			if (attack && heldAttack && player.itemAnimation == 0)
+				attack = false;
+			heldAttack = attack;
+			player.controlUseItem = attack;
+			// Clicking a UI element (like the AI Play button) sets delayUseItem, which blocks item use until
+			// attack is released. The AI holds attack, so clear it or the player never fires.
+			player.delayUseItem = false;
 			// a[2] (dash) is ignored: the demos never dash and the server always sends 0.
 
 			// Point the cursor 200 px from the player along the aim vector (same direction the recorder logs).

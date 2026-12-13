@@ -72,6 +72,7 @@ namespace TerrabotStateTracker
 			if (ToggleRecordKeybind.JustPressed)
 				Recorder.Toggle();
 			Recorder.Tick(player, Snapshot);
+			AgentClient.Log.Tick(player, Snapshot);
 
 			if (ToggleAgentKeybind.JustPressed)
 				AgentClient.Toggle();
