@@ -30,7 +30,7 @@ class ThreatSetEncoder(nn.Module):
 
 
 class StateEncoder(nn.Module):
-    def __init__(self, ego_boss_dim: int = 18, threat_dim: int = 64, latent_dim: int = 64):
+    def __init__(self, ego_boss_dim: int = 19, threat_dim: int = 64, latent_dim: int = 64):
         super().__init__()
         self.eb_in = nn.Sequential(nn.Linear(ego_boss_dim, 128), nn.LayerNorm(128), nn.SiLU())
         self.eb_res = nn.Sequential(
@@ -52,7 +52,7 @@ class TerrariaACJEPA(nn.Module):
     def __init__(self, latent_dim: int = 64, action_emb_dim: int = 32, gru_hidden: int = 128):
         super().__init__()
         self.latent_dim = latent_dim
-        self.encoder = StateEncoder(18, 64, latent_dim)
+        self.encoder = StateEncoder(19, 64, latent_dim)
         self.action_encoder = nn.Sequential(
             nn.Linear(6, 64), nn.SiLU(), nn.Linear(64, action_emb_dim)
         )

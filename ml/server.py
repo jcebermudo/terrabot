@@ -1,7 +1,7 @@
 """Live AC-JEPA + MPPI controller for the TerrabotStateTracker mod.
 
 Protocol (TCP, little-endian float32, one request in flight):
-  mod -> server: 58 floats (232 bytes), same order as the CSV state columns
+  mod -> server: 59 floats (236 bytes), same order as the CSV state columns
   server -> mod: 6 floats (24 bytes): move_x, jump, dash, attack, aim_dx, aim_dy
 
 Run from ml/:  python server.py   (then press the agent key in game)
@@ -19,9 +19,10 @@ import torch.nn.functional as F
 from model import TerrariaACJEPA
 
 HERE = Path(__file__).resolve().parent
-STATE_FMT, ACTION_FMT = "<58f", "<6f"
-STATE_BYTES = struct.calcsize(STATE_FMT)  # 232
-B_HP = 14  # index of b_hp in the 58-float state
+STATE_FMT, ACTION_FMT = "<59f", "<6f"
+STATE_BYTES = struct.calcsize(STATE_FMT)  # 236
+EB = 19  # player (10) + boss (9) floats; the rest are 8 threats x 5
+B_HP = 14  # index of b_hp in the 59-float state
 
 
 def recv_exact(conn, n):
@@ -35,9 +36,9 @@ def recv_exact(conn, n):
 
 
 def preprocess(raw, eb_mean, eb_std):
-    """Same steps as training: z-score ego+boss, sort threats by distance, presence mask."""
-    eb = (raw[:18] - eb_mean) / eb_std
-    th = raw[18:].reshape(8, 5)
+    """Same steps as training: z-score player+boss, sort threats by distance, presence mask."""
+    eb = (raw[:EB] - eb_mean) / eb_std
+    th = raw[EB:].reshape(8, 5)
     present = np.any(np.abs(th[:, 1:]) > 1e-8, axis=-1)
     order = np.argsort(np.where(present, np.hypot(th[:, 1], th[:, 2]), np.inf))
     return eb[None], th[order][None], present[order].astype(np.float32)[None]
