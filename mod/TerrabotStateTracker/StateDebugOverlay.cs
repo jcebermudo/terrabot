@@ -31,7 +31,7 @@ namespace TerrabotStateTracker
 
 			int buttonRow = -1;
 			if (!Collapsed) {
-				string ai = AgentClient.Enabled ? "   AI: ON" : "";
+				string ai = AgentClient.Enabled ? "   AI: ON" : AgentClient.Takeover.IsRecording ? $"   TAKE-OVER: {AgentClient.Takeover.RowCount}" : "";
 				lines.Add((rec.IsRecording ? $"STATUS: REC   Rows: {rec.RowCount}{ai}" : $"STATUS: IDLE   Rows: {rec.RowCount}{ai}", rec.IsRecording ? Color.Red : AgentClient.Enabled ? Color.LimeGreen : Color.Gray));
 				buttonRow = lines.Count;
 				lines.Add((" ", body)); // reserved row for the buttons
@@ -64,13 +64,15 @@ namespace TerrabotStateTracker
 			int recW = (int)(font.MeasureString(recLabel).X * Scale) + ButtonPadX * 2;
 			int extW = (int)(font.MeasureString(extractLabel).X * Scale) + ButtonPadX * 2;
 			int aiW = (int)(font.MeasureString("Stop AI").X * Scale) + ButtonPadX * 2;
+			string tkLabel = AgentClient.Takeover.IsRecording ? "Stop Take Over" : "Take Over";
+			int tkW = (int)(font.MeasureString("Stop Take Over").X * Scale) + ButtonPadX * 2;
 
 			float lineH = font.LineSpacing * Scale;
 			float width = 0f;
 			foreach (var (text, _) in lines)
 				width = System.Math.Max(width, font.MeasureString(text).X * Scale);
 			if (!Collapsed)
-				width = System.Math.Max(width, recW + ButtonGap + extW + ButtonGap + aiW);
+				width = System.Math.Max(width, recW + ButtonGap + extW + ButtonGap + aiW + ButtonGap + tkW);
 
 			var origin = new Vector2(10f, 80f);
 			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * lines.Count) + Pad * 2);
@@ -108,6 +110,7 @@ namespace TerrabotStateTracker
 				var recRect = new Rectangle((int)origin.X + Pad, y, recW, h);
 				var extRect = new Rectangle(recRect.Right + ButtonGap, y, extW, h);
 				var aiRect = new Rectangle(extRect.Right + ButtonGap, y, aiW, h);
+				var tkRect = new Rectangle(aiRect.Right + ButtonGap, y, tkW, h);
 
 				Color recFill = rec.IsRecording ? new Color(190, 40, 40) : new Color(60, 70, 110);
 				if (DrawButton(sb, font, recRect, recLabel, recFill, mouse) && clicked)
@@ -117,6 +120,9 @@ namespace TerrabotStateTracker
 				Color aiFill = AgentClient.Enabled ? new Color(40, 150, 60) : new Color(60, 70, 110);
 				if (DrawButton(sb, font, aiRect, aiLabel, aiFill, mouse) && clicked)
 					AgentClient.Toggle();
+				Color tkFill = AgentClient.Takeover.IsRecording ? new Color(200, 120, 30) : new Color(60, 70, 110);
+				if (DrawButton(sb, font, tkRect, tkLabel, tkFill, mouse) && clicked)
+					AgentClient.ToggleTakeover();
 			}
 		}
 

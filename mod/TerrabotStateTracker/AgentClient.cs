@@ -26,6 +26,13 @@ namespace TerrabotStateTracker
 		/// <summary>Records every AI run to ai_&lt;timestamp&gt;.csv (same columns as the demos), saved when the AI stops.</summary>
 		public static readonly DemoRecorder Log = new("ai", "AI run");
 
+		/// <summary>
+		/// Take-over recording: you grab control from the AI (or just start playing) and your play is saved to
+		/// tkover_&lt;timestamp&gt;.csv when you stop. These teach the AI how to recover from the spots it gets
+		/// itself into, so clean.py trains on them like demos.
+		/// </summary>
+		public static readonly DemoRecorder Takeover = new("tkover", "Take-over");
+
 		static TcpClient client;
 		static NetworkStream stream;
 		static int inFlight;       // 1 while a background request is running
@@ -59,6 +66,29 @@ namespace TerrabotStateTracker
 				Disconnect();
 				Main.NewText("AI agent: can't connect. Start ml/server.py first.", Color.OrangeRed);
 			}
+		}
+
+		/// <summary>HUD Take Over button: first click stops the AI and starts recording you, second click saves.</summary>
+		public static void ToggleTakeover()
+		{
+			if (Takeover.IsRecording) {
+				StopTakeover();
+				return;
+			}
+			if (Enabled) {
+				Disconnect(); // also saves the AI run up to this moment
+				Main.NewText("AI agent off: you have control", Color.Yellow);
+			}
+			Takeover.Start();
+		}
+
+		/// <summary>Stop the take-over recording (if any) and save it.</summary>
+		public static void StopTakeover()
+		{
+			if (!Takeover.IsRecording)
+				return;
+			Takeover.Stop();
+			Takeover.ExtractToCsv();
 		}
 
 		public static void Disconnect()

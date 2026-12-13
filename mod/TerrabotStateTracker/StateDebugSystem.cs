@@ -51,6 +51,7 @@ namespace TerrabotStateTracker
 		{
 			Recorder.Stop();
 			AgentClient.Disconnect();
+			AgentClient.StopTakeover();
 		}
 
 		public override void PostUpdateEverything()
@@ -73,6 +74,7 @@ namespace TerrabotStateTracker
 				Recorder.Toggle();
 			Recorder.Tick(player, Snapshot);
 			AgentClient.Log.Tick(player, Snapshot);
+			AgentClient.Takeover.Tick(player, Snapshot);
 
 			if (ToggleAgentKeybind.JustPressed)
 				AgentClient.Toggle();
