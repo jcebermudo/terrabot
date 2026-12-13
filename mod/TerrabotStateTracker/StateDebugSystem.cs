@@ -12,6 +12,7 @@ namespace TerrabotStateTracker
 		public static ModKeybind ToggleHudKeybind { get; private set; }
 		public static ModKeybind SetArenaCenterKeybind { get; private set; }
 		public static ModKeybind ToggleRecordKeybind { get; private set; }
+		public static ModKeybind ToggleAgentKeybind { get; private set; }
 
 		public DemoRecorder Recorder { get; } = new DemoRecorder();
 
@@ -31,6 +32,7 @@ namespace TerrabotStateTracker
 			ToggleHudKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle Debug HUD", Keys.F8);
 			SetArenaCenterKeybind = KeybindLoader.RegisterKeybind(Mod, "Set Arena Center", Keys.F9);
 			ToggleRecordKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle Demo Recording", Keys.P);
+			ToggleAgentKeybind = KeybindLoader.RegisterKeybind(Mod, "Toggle AI Agent", Keys.O);
 		}
 
 		public override void Unload()
@@ -38,12 +40,18 @@ namespace TerrabotStateTracker
 			ToggleHudKeybind = null;
 			SetArenaCenterKeybind = null;
 			ToggleRecordKeybind = null;
+			ToggleAgentKeybind = null;
+			AgentClient.Disconnect();
 			Snapshot = new GameStateSnapshot();
 		}
 
 		public override void OnWorldLoad() => arenaCenter = null;
 
-		public override void OnWorldUnload() => Recorder.Stop();
+		public override void OnWorldUnload()
+		{
+			Recorder.Stop();
+			AgentClient.Disconnect();
+		}
 
 		public override void PostUpdateEverything()
 		{
@@ -64,6 +72,9 @@ namespace TerrabotStateTracker
 			if (ToggleRecordKeybind.JustPressed)
 				Recorder.Toggle();
 			Recorder.Tick(player, Snapshot);
+
+			if (ToggleAgentKeybind.JustPressed)
+				AgentClient.Toggle();
 		}
 
 		/// <summary>Used by the F9 keybind and the Recenter item.</summary>
