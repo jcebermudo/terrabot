@@ -168,7 +168,7 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
    send the game state (59 numbers) ───────────▶  1. normalize it the same way as in training
                                                   2. encode it into the model's 64-number summary
                                                   3. ask the imitation policy what you would do
-                                                  4. (planning mode only) try variations in the
+                                                  4. (split/full modes) try variations in the
                                                      world model and keep the best
    press keys + aim the mouse        ◀───────────  5. send back: move, jump, dash, attack, aim
    hold that action until the next reply
@@ -181,12 +181,13 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
 - **No boss, no action:** with no boss alive the player stands still.
 - **Wire format:** raw bytes, not JSON. 236 bytes in (59 float32), 24 bytes back (6 float32), little-endian.
 
-### Two modes
+### Three modes
 
-| Command | What drives the player | When to use |
-|---|---|---|
-| `python server.py` | **Policy only** (default): what the model thinks you would do | Now; it plays best |
-| `python server.py --planning` | Imitation **plus planning**: tries 128 variations in the world model, 3 rounds, keeps the best | Once the world model can tell good actions from bad (needs more varied data) |
+| Command | What drives the player |
+|---|---|
+| `python server.py` | **Split** (default): the policy attacks and aims; the world model plans movement and jumping (128 variations, 3 rounds, keeps the fewest predicted hits) |
+| `python server.py --mode policy` | **Policy only**: what the model thinks you would do, no planning |
+| `python server.py --mode full` | **Full planning**: the world model can change every action, including attack and aim |
 
 ### Taking over from the AI
 

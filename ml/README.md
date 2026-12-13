@@ -98,9 +98,10 @@ Then click **AI Play** in game. Options:
 
 | Option | Default | What it does |
 |---|---|---|
-| `--planning` | off | Plan with the world model, 3 rounds (`--planning 5` for 5). Without it: policy only (best for now) |
-| `--H` | `8` | With `--planning`: how many steps ahead it looks (the model was trained on 8-step rollouts) |
-| `--N` | `128` | With `--planning`: how many action variations it tries per round |
+| `--mode` | `split` | `split`: policy attacks and aims, world model plans movement. `policy`: policy only. `full`: world model plans everything |
+| `--rounds` | `3` | Planning rounds (`split` and `full`) |
+| `--H` | `8` | Planning: how many steps ahead it looks (the model was trained on 8-step rollouts) |
+| `--N` | `128` | Planning: how many action variations it tries per round |
 | `--leash` | `0.45` | Walk back toward the arena center past this distance (fraction of half the arena width). `0` = off |
 | `--device` | `cpu` | `cpu`, `mps` (Apple GPU) or `cuda`. CPU is fast enough (~5 ms per decision) |
 | `--port` | `5555` | The mod always connects to 5555 |

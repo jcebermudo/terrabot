@@ -53,7 +53,8 @@ class PolicyPriorMPPI:
     """
 
     def __init__(self, model, device, H=8, N=128, J=3, Q=16, tau=0.05,
-                 w_boss=5.0, w_player=8.0, w_hit=3.0, aim_sigma=0.35):
+                 w_boss=5.0, w_player=8.0, w_hit=3.0, aim_sigma=0.35, move_only=False):
+        self.move_only = move_only  # plan move + jump only; attack and aim stay the policy's
         self.model, self.device = model, device
         self.H, self.N, self.J, self.Q, self.tau = H, N, J, Q, tau
         self.w_boss, self.w_player, self.w_hit = w_boss, w_player, w_hit
@@ -74,6 +75,8 @@ class PolicyPriorMPPI:
         move = torch.stack(move).clamp(0.05, 0.95)
         btn = torch.stack(btn).clamp(0.05, 0.95)
         btn[:, 1] = 0.0  # dash off: the demos never dash
+        if self.move_only:
+            btn[:, 2] = (btn[:, 2] > 0.5).float()  # attack: no sampling, policy decides
         return move / move.sum(-1, keepdim=True), btn, torch.stack(theta)
 
     @torch.no_grad()
@@ -88,7 +91,7 @@ class PolicyPriorMPPI:
                 move_probs.unsqueeze(0).expand(self.N, -1, -1).reshape(-1, 3), 1
             ).view(self.N, self.H)
             btns = torch.bernoulli(btn_probs.unsqueeze(0).expand(self.N, -1, -1))
-            theta = aim_theta + self.aim_sigma * torch.randn(self.N, self.H, device=self.device)
+            theta = aim_theta + (0.0 if self.move_only else self.aim_sigma) * torch.randn(self.N, self.H, device=self.device)
             aim = torch.stack([torch.cos(theta), torch.sin(theta)], dim=-1)
             actions = torch.cat([(move_idx.float() - 1).unsqueeze(-1), btns, aim], dim=-1)
 
@@ -107,6 +110,9 @@ class PolicyPriorMPPI:
             move_probs = move / move.sum(-1, keepdim=True)
             btn_probs = (w * btns[elite]).sum(0).clamp(0.02, 0.98)
             btn_probs[:, 1] = 0.0
+            if self.move_only:
+                btn_probs[:, 2] = btns[0, :, 2]  # keep the policy's attack
+                continue  # keep the policy's aim
             mean_aim = (w * aim[elite]).sum(0)
             aim_theta = torch.atan2(mean_aim[:, 1], mean_aim[:, 0])
 
@@ -124,13 +130,14 @@ def main():
     p.add_argument("--weights", default=HERE / "checkpoints/ac_jepa.pt")
     p.add_argument("--npz", default=HERE / "data/processed/terraria_eoc_clean.npz")
     p.add_argument("--device", default="cpu", choices=["cpu", "mps", "cuda"])
-    p.add_argument("--H", type=int, default=8, help="with --planning: steps to look ahead (model was trained on 8)")
-    p.add_argument("--N", type=int, default=128, help="with --planning: action variations tried per round")
+    p.add_argument("--H", type=int, default=8, help="planning: steps to look ahead (model was trained on 8)")
+    p.add_argument("--N", type=int, default=128, help="planning: action variations tried per round")
     p.add_argument("--leash", type=float, default=0.45,
                    help="if |p_pos_x| goes past this, walk back toward the arena center (demos stayed within about 0.45); 0 = off")
-    p.add_argument("--planning", type=int, nargs="?", const=3, default=0, metavar="ROUNDS",
-                   help="plan with the world model (3 rounds, or give a number). Without it the server plays the "
-                        "imitation policy only, which works best until the world model learns what actions do")
+    p.add_argument("--mode", default="split", choices=["split", "policy", "full"],
+                   help="split: policy attacks and aims, world model plans movement and jumping. "
+                        "policy: imitation policy only. full: world model plans every action")
+    p.add_argument("--rounds", type=int, default=3, help="planning rounds (split and full modes)")
     args = p.parse_args()
 
     device = torch.device(args.device)
@@ -139,14 +146,18 @@ def main():
     ckpt = torch.load(args.weights, map_location=device)
     model = TerrariaACJEPA().to(device).eval()
     model.load_state_dict(ckpt["model"])
-    planner = PolicyPriorMPPI(model, device, H=args.H, N=args.N, J=args.planning)
+    planner = PolicyPriorMPPI(model, device, H=args.H, N=args.N, J=0 if args.mode == "policy" else args.rounds,
+                              move_only=args.mode == "split")
     print(f"Loaded {args.weights} (epoch {ckpt['epoch']})")
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(1)
-    mode = f"planning ({args.planning} rounds, H={args.H}, N={args.N})" if args.planning else "policy only"
+    mode = {"split": "split (policy: attack + aim, world model: movement)", "policy": "policy only",
+            "full": "full planning"}[args.mode]
+    if args.mode != "policy":
+        mode += f" | {args.rounds} rounds, H={args.H}, N={args.N}"
     print(f"Listening on {args.host}:{args.port} | device={device} | {mode}")
 
     while True:
