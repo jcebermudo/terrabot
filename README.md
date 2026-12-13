@@ -4,7 +4,9 @@ Monorepo for the Terrabot project.
 
 | Folder | What |
 |---|---|
-| `mod/TerrabotStateTracker/` | tModLoader mod (C#, .NET 8). Reads live game state and draws a debug HUD. |
+| `mod/TerrabotStateTracker/` | tModLoader mod (C#, .NET 8). Reads live game state, draws a debug HUD, records demos, and connects to the AI server. |
+| `ml/` | Python side: cleans demos, trains the model, runs the AI server. See `ml/README.md`. |
+| `notes/` | Design notes (data columns, boss setup). |
 
 ## Setup (macOS and Windows)
 
@@ -87,6 +89,7 @@ If you move or rename the repo folder later, delete the link (`Remove-Item "$mod
 | F8 | Show / hide the debug HUD |
 | F9 | Set the arena center to where you stand |
 | P | Start / stop recording a demo |
+| O | Turn the AI agent on / off (needs `ml/server.py` running) |
 
 Rebind them under Settings → Controls. The HUD also has clickable **Record / Stop** and **Extract** buttons, and its title
 bar collapses the panel.
@@ -110,3 +113,61 @@ Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`).
 
 Each row has 69 columns: `episode_id`, `step`, 58 state floats, 6 action floats, then `boss_hp`, `player_hp`, `done`
 (`1` boss defeated, `-1` player died or boss despawned, `0` otherwise). Column names are in the CSV header.
+
+## Letting the AI play
+
+The model runs in Python, but the game runs in C#. They talk over a local network connection (TCP) on your own
+computer. Nothing leaves your machine.
+
+### How it works
+
+```
+ Terraria (mod)                                  Python (ml/server.py)
+ ──────────────                                  ─────────────────────
+ every 4 ticks (15 times a second):
+   read the game state (58 numbers) ──────────▶  1. normalize the state like in training
+                                                 2. encode it into the model's "latent" summary
+                                                 3. imagine 128 short action plans with the model
+                                                 4. keep the plans that hurt the boss most
+                                                    and keep the player safest
+   press keys + aim the mouse       ◀──────────  5. send back the first action of the best plan
+   hold that action until the next reply
+```
+
+- **State:** the same 58 numbers the demo recorder writes to the CSV (player, boss, 8 nearest threats).
+- **Action:** 6 numbers: move left/right, jump, dash, attack, and an aim direction. The mod turns them into key presses
+  and points the cursor 200 px from the player in the aim direction. Dash is always off, because the demos never dash.
+- **Speed:** 15 decisions a second, the same rate the demos were recorded at, so one model step equals one game step.
+  A reply takes about 5 ms.
+- **The game never waits.** The network call runs in the background. If a reply is late, the player keeps doing the
+  last action.
+- **No boss, no action.** When no boss is alive, the server tells the player to stand still.
+- **Format:** raw bytes, not JSON: 232 bytes in (58 float32), 24 bytes back (6 float32), little-endian.
+
+### Run it
+
+1. Build the mod (Setup step 5) and set up the Python environment (`ml/README.md`).
+2. Make sure a trained model exists: `ml/checkpoints/ac_jepa.pt` (run `ml/notebooks/jepa.ipynb`).
+3. Start the server and leave the terminal open:
+   ```sh
+   cd ml
+   source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
+   python server.py
+   ```
+   It prints `Listening on 127.0.0.1:5555`.
+4. In game, go to the arena, summon the boss, and press **O**. Chat shows `AI agent on`.
+5. Press **O** again to take control back. Leaving the world also turns it off.
+
+Every 100 steps the server prints how long it took and the last action, so you can see it working.
+
+### Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `AI agent: can't connect` | Start `python server.py` first, then press O |
+| `AI agent: lost connection` | The server stopped or crashed. Check its terminal, restart it, press O again |
+| Server error loading the checkpoint | The model in `ml/model.py` must match the notebook that trained it |
+| `Address already in use` | An old server is still running. Close that terminal (or press Ctrl+C in it) and start again |
+
+The agent only plays as well as the model. With 20 demos it mostly attacks and drifts right, so treat this as a test
+that everything is connected, not as a finished bot.
