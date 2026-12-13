@@ -11,7 +11,7 @@ namespace TerrabotStateTracker
 	/// Records human demonstrations at 15 Hz (one row per 4 game ticks) into memory, then dumps them to CSV.
 	/// No drawing and no keybinds here, so the same state/action layout can be reused by the TCP bridge.
 	///
-	/// Row: episode_id, step, 58 state floats, 6 action floats, boss_hp, player_hp, done.
+	/// Row: episode_id, step, 59 state floats, 6 action floats, boss_hp, player_hp, done.
 	/// done: 0 ongoing, 1 boss defeated, -1 player died or boss despawned. A done row is written the moment it
 	/// is detected (so it can land off the 4-tick grid), then a new episode starts.
 	/// </summary>

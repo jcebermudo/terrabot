@@ -33,6 +33,7 @@ namespace TerrabotStateTracker
 		public float HpRatio;
 		public float Ai0, Ai1;
 		public int Direction;
+		public bool Visible;      // clear line from player to boss (no blocks in between)
 	}
 
 	/// <summary>
@@ -43,9 +44,9 @@ namespace TerrabotStateTracker
 	{
 		public const int MaxThreats = 8;
 		public const int PlayerFloats = 10;
-		public const int BossFloats = 8;
+		public const int BossFloats = 9;
 		public const int FloatsPerThreat = 5;
-		/// <summary>10 player + 8 boss + 8 threats * 5 = 58.</summary>
+		/// <summary>10 player + 9 boss + 8 threats * 5 = 59.</summary>
 		public const int StateSize = PlayerFloats + BossFloats + MaxThreats * FloatsPerThreat;
 
 		/// <summary>Column names, in exactly the order ToFloatArray() writes values.</summary>
@@ -96,6 +97,8 @@ namespace TerrabotStateTracker
 					Ai0 = boss.ai[0],
 					Ai1 = boss.ai[1],
 					Direction = boss.direction,
+					// False when the boss is inside blocks (the Eye burrows) or behind a wall: bullets would hit terrain.
+					Visible = Collision.CanHitLine(player.position, player.width, player.height, boss.position, boss.width, boss.height),
 				};
 				break;
 			}
@@ -143,6 +146,7 @@ namespace TerrabotStateTracker
 				f[k++] = b.HpRatio;
 				f[k++] = SignedLog(b.Ai0); f[k++] = SignedLog(b.Ai1);
 				f[k++] = b.Direction;
+				f[k++] = b.Visible ? 1f : 0f;
 			}
 			else {
 				k += BossFloats;
@@ -169,7 +173,7 @@ namespace TerrabotStateTracker
 		{
 			var n = new List<string> {
 				"p_pos_x", "p_pos_y", "p_vel_x", "p_vel_y", "p_hp", "p_wing", "p_dash_delay", "p_grounded", "p_immune", "p_weapon_ready",
-				"b_dx", "b_dy", "b_vx", "b_vy", "b_hp", "b_ai0", "b_ai1", "b_dir",
+				"b_dx", "b_dy", "b_vx", "b_vy", "b_hp", "b_ai0", "b_ai1", "b_dir", "b_visible",
 			};
 			for (int i = 0; i < MaxThreats; i++)
 				foreach (string c in new[] { "is_proj", "dx", "dy", "vx", "vy" })

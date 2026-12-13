@@ -10,7 +10,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// TCP client for ml/server.py. Every DemoRecorder.SampleEveryTicks ticks (15 Hz, same as the demos)
-	/// it sends the 58-float snapshot and receives 6 action floats:
+	/// it sends the 59-float snapshot and receives 6 action floats:
 	/// move_x, jump, dash, attack, aim_dx, aim_dy. The network call runs on a background task,
 	/// so the game never waits; the last received action is held until the next one arrives.
 	/// Floats go over the wire in machine byte order, which is little-endian on every platform tML runs on.

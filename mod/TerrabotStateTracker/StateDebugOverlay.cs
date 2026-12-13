@@ -47,7 +47,7 @@ namespace TerrabotStateTracker
 					BossState b = s.Boss;
 					lines.Add(($"BOSS: {b.Name}", head));
 					lines.Add(($"rel  {b.Dx:F2}, {b.Dy:F2}   vel  {b.Vx:F2}, {b.Vy:F2}", body));
-					lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2} (raw)   dir {b.Direction}", body));
+					lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2} (raw)   dir {b.Direction}   visible {b.Visible}", body));
 				}
 				else {
 					lines.Add(("BOSS: None", head));
