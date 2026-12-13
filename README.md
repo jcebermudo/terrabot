@@ -29,7 +29,7 @@ An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by
 |---|---|---|
 | 1. Set up | once | Install, link and build the mod ([Setup](#setup-macos-and-windows)), then the Python environment ([`ml/README.md`](ml/README.md#1-set-up-python)) |
 | 2. Record | in game | Fight the boss with recording on, click **Extract** after each fight ([Recording](#recording-your-fights)) |
-| 3. Train | Python | Copy the CSVs into `ml/data/raw/`, run the two notebooks ([`ml/README.md`](ml/README.md#3-train)) |
+| 3. Train | Python | Copy the CSVs into `ml/data/raw/`, run `python clean.py` then `python train.py` ([`ml/README.md`](ml/README.md#3-train)) |
 | 4. Play | both | Start `python server.py`, click **AI Play** in game ([Letting the AI play](#letting-the-ai-play)) |
 | 5. Review | Python | Copy the AI's `ai_*.csv` runs into `ml/data/raw/` and compare them with your demos |
 
@@ -198,7 +198,7 @@ Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<
 |---|---|
 | `AI agent: can't connect` | Start `python server.py` first, then click AI Play |
 | `AI agent: lost connection` | The server stopped or crashed. Check its terminal, restart it, click AI Play again |
-| Server error loading the checkpoint (`size mismatch`) | The model was trained with older code. Re-run both notebooks ([`ml/README.md`](ml/README.md#3-train)) |
+| Server error loading the checkpoint (`size mismatch`) | The model was trained with older code. Re-run `clean.py` and `train.py` ([`ml/README.md`](ml/README.md#3-train)) |
 | `Address already in use` | An old server is still running. Press Ctrl+C in its terminal (or close it) and start again |
 | The player runs off or shoots at nothing | Check the arena center (F9 in the middle). Positions far from where you recorded confuse the model |
 

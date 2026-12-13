@@ -4,10 +4,11 @@ The Python side of Terrabot: turn your recorded fights into a dataset, train the
 
 | File / folder | What it is |
 |---|---|
-| `notebooks/data_cleaning.ipynb` | Step 1: raw CSVs → one cleaned dataset (`data/processed/terraria_eoc_clean.npz`) |
-| `notebooks/jepa.ipynb` | Step 2: trains the model → `checkpoints/ac_jepa.pt` |
+| `clean.py` | Step 1: raw CSVs → one cleaned dataset (`data/processed/terraria_eoc_clean.npz`) |
+| `train.py` | Step 2: trains the model → `checkpoints/ac_jepa.pt` |
 | `server.py` | Plays the game: receives the live state from the mod, sends back actions |
-| `model.py` | The model classes, copied from `jepa.ipynb` so `server.py` can load them |
+| `model.py` | The model itself, shared by `train.py` and `server.py` |
+| `notebooks/` | The original notebooks these scripts came from. Kept for reference and experiments; the scripts are what to run |
 | `data/raw/` | Your `demo_*.csv` recordings and the AI's `ai_*.csv` runs |
 | `data/processed/` | The cleaned `.npz` dataset |
 | `checkpoints/` | Trained model weights (`.pt`) |
@@ -61,16 +62,31 @@ On Windows the files are in `Documents\My Games\Terraria\tModLoader\TerrariaAI_D
 
 ## 3. Train
 
-Start Jupyter with the environment active, then open the notebooks in `notebooks/`:
+With the environment active, from `ml/`:
 
 ```bash
-jupyter notebook
+python clean.py
+python train.py
 ```
 
-1. **Run all cells in `data_cleaning.ipynb`.** It prints a table with one line per fight: `kept`, or why it was skipped (`skipped_old_format`, too short, wrong boss HP, missing steps).
-2. **Run all cells in `jepa.ipynb`.** It trains for up to 20 epochs (a few seconds each) and stops early when the score on held-out fights stops improving. The best epoch is saved to `checkpoints/ac_jepa.pt`, overwriting the previous one.
+1. **`clean.py`** prints a table with one line per fight: `kept`, or why it was skipped (`skipped_old_format`, too short, wrong boss HP, missing steps), then how many wins and losses were saved.
+2. **`train.py`** trains for up to 20 epochs (a few seconds each) and stops early when the score on held-out fights stops improving. The best epoch is saved to `checkpoints/ac_jepa.pt`, overwriting the previous one.
 
-Re-run both notebooks whenever you add new demos. Restart a running `server.py` afterwards so it loads the new model.
+Both scripts work from any folder. Options (all optional):
+
+| Script | Option | Default | What it does |
+|---|---|---|---|
+| `clean.py` | `--raw` | `data/raw/demo_*.csv` | Which CSVs to read (a pattern) |
+| | `--out` | `data/processed/terraria_eoc_clean.npz` | Where to save the dataset |
+| | `--boss-hp` | `2800` | Keep only fights with this boss max HP. `0` = keep all |
+| | `--min-steps` | `100` | Drop fights shorter than this |
+| `train.py` | `--epochs` | `20` | Maximum epochs |
+| | `--val` | `4` | Whole fights held out for validation. You need more fights than this |
+| | `--patience` | `4` | Stop after this many epochs without improvement |
+| | `--ckpt` | `checkpoints/ac_jepa.pt` | Where to save. Use a new name to keep an older model |
+| | `--npz`, `--batch`, `--lr`, `--seed` | | Dataset path, batch size, learning rate, random seed |
+
+Re-run both scripts whenever you add new demos. Restart a running `server.py` afterwards so it loads the new model.
 
 ## 4. Play
 
@@ -122,7 +138,7 @@ Every 100 steps it prints how long a decision took and the last action.
 
 Training combines several goals: predict future latents 8 steps ahead, keep the latents varied (VICReg) and smooth over time, recover actions (inverse model), read HP and hits (readouts), and copy your actions (policy). Four whole fights are held out to measure progress fairly.
 
-**Keep `model.py` in sync.** It is a copy of the model classes in `jepa.ipynb` (cells 2–4). If you change the model in the notebook, copy the change into `model.py` too, or the server can't load the checkpoint.
+**Changing the model means retraining.** `model.py` defines the architecture for both training and the server, so a checkpoint only loads into the version of `model.py` it was trained with.
 
 ## Data format
 
