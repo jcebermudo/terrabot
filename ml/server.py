@@ -43,48 +43,51 @@ def preprocess(raw, eb_mean, eb_std):
     return eb[None], th[order][None], present[order].astype(np.float32)[None]
 
 
-class WarmStartHybridMPPI:
+class PolicyPriorMPPI:
+    """MPPI that starts from the imitation policy instead of random actions.
+
+    1. Roll the policy forward through the world model for H steps: that is the starting plan.
+    2. Sample N variations around it, imagine each with the model, keep the Q cheapest, refit. Repeat J times.
+    With J=0 it just plays the imitation policy.
+    """
+
     def __init__(self, model, device, H=8, N=128, J=3, Q=16, tau=0.05,
                  w_boss=5.0, w_player=8.0, w_hit=3.0, aim_sigma=0.35):
         self.model, self.device = model, device
         self.H, self.N, self.J, self.Q, self.tau = H, N, J, Q, tau
         self.w_boss, self.w_player, self.w_hit = w_boss, w_player, w_hit
         self.aim_sigma = aim_sigma
-        self.prev_boss_hp = 0.0
-        self.reset()
 
-    def _prior(self, rows):
-        # [jump, dash, attack]; dash is off because the demos never dash
-        return torch.tensor([0.15, 0.0, 0.80], device=self.device).repeat(rows, 1)
-
-    def reset(self):
-        self.move_probs = torch.full((self.H, 3), 1 / 3, device=self.device)
-        self.btn_probs = self._prior(self.H)
-        self.aim_theta = torch.zeros(self.H, device=self.device)
-
-    def _warm_shift(self):
-        # Reuse last plan shifted by one step; pad the end with the prior.
-        self.move_probs = torch.cat([self.move_probs[1:], torch.full((1, 3), 1 / 3, device=self.device)])
-        self.btn_probs = torch.cat([self.btn_probs[1:], self._prior(1)])
-        self.aim_theta = torch.cat([self.aim_theta[1:], self.aim_theta[-1:]])
+    def _policy_prior(self, z0):
+        move, btn, theta = [], [], []
+        z, h = z0, None
+        for _ in range(self.H):
+            mv_logits, btn_logits, aim = self.model.act(z)
+            mp, bp = F.softmax(mv_logits, -1)[0], torch.sigmoid(btn_logits)[0]
+            move.append(mp)
+            btn.append(bp)
+            theta.append(torch.atan2(aim[0, 1], aim[0, 0]))
+            a = torch.cat([(mp.argmax() - 1).float().view(1), (bp > 0.5).float(), aim[0]])
+            z, h = self.model.predict_next(z, a.unsqueeze(0), h)
+        # Clamp so sampling still explores a little around the policy.
+        move = torch.stack(move).clamp(0.05, 0.95)
+        btn = torch.stack(btn).clamp(0.05, 0.95)
+        btn[:, 1] = 0.0  # dash off: the demos never dash
+        return move / move.sum(-1, keepdim=True), btn, torch.stack(theta)
 
     @torch.no_grad()
     def plan(self, z0, boss_hp):
-        if boss_hp <= 0.0 or boss_hp > self.prev_boss_hp + 0.25:  # no boss, or a new fight
-            self.reset()
-        else:
-            self._warm_shift()
-        self.prev_boss_hp = boss_hp
         if boss_hp <= 0.0:
-            return np.array([0, 0, 0, 0, 1, 0], dtype=np.float32)  # idle
+            return np.array([0, 0, 0, 0, 1, 0], dtype=np.float32)  # no boss: idle
 
+        move_probs, btn_probs, aim_theta = self._policy_prior(z0)
         z_start = z0.expand(self.N, -1)
         for _ in range(self.J):
             move_idx = torch.multinomial(
-                self.move_probs.unsqueeze(0).expand(self.N, -1, -1).reshape(-1, 3), 1
+                move_probs.unsqueeze(0).expand(self.N, -1, -1).reshape(-1, 3), 1
             ).view(self.N, self.H)
-            btns = torch.bernoulli(self.btn_probs.unsqueeze(0).expand(self.N, -1, -1))
-            theta = self.aim_theta + self.aim_sigma * torch.randn(self.N, self.H, device=self.device)
+            btns = torch.bernoulli(btn_probs.unsqueeze(0).expand(self.N, -1, -1))
+            theta = aim_theta + self.aim_sigma * torch.randn(self.N, self.H, device=self.device)
             aim = torch.stack([torch.cos(theta), torch.sin(theta)], dim=-1)
             actions = torch.cat([(move_idx.float() - 1).unsqueeze(-1), btns, aim], dim=-1)
 
@@ -92,23 +95,24 @@ class WarmStartHybridMPPI:
             costs = torch.zeros(self.N, device=self.device)
             for t in range(self.H):
                 z, h = self.model.predict_next(z, actions[:, t], h)
-                b_hp, p_hp, imm_logit, dmg_logit = self.model.readout(z)
+                _, p_hp, imm_logit, dmg_logit, boss_hit_logit = self.model.readout(z)
                 hurt = torch.sigmoid(dmg_logit) + 0.3 * torch.sigmoid(imm_logit)
-                costs += self.w_boss * b_hp - self.w_player * p_hp + self.w_hit * hurt
+                # Reward hitting the boss each step; boss HP itself changes too slowly to plan with.
+                costs += -self.w_boss * torch.sigmoid(boss_hit_logit) - self.w_player * p_hp + self.w_hit * hurt
 
             elite_costs, elite = torch.topk(costs, k=self.Q, largest=False)
             w = F.softmax(-elite_costs / self.tau, dim=0)[:, None, None]
-            move = (w * F.one_hot(move_idx[elite], 3).float()).sum(0).clamp(0.05, 0.90)
-            self.move_probs = move / move.sum(-1, keepdim=True)
-            self.btn_probs = (w * btns[elite]).sum(0).clamp(0.02, 0.98)
-            self.btn_probs[:, 1] = 0.0
+            move = (w * F.one_hot(move_idx[elite], 3).float()).sum(0).clamp(0.05, 0.95)
+            move_probs = move / move.sum(-1, keepdim=True)
+            btn_probs = (w * btns[elite]).sum(0).clamp(0.02, 0.98)
+            btn_probs[:, 1] = 0.0
             mean_aim = (w * aim[elite]).sum(0)
-            self.aim_theta = torch.atan2(mean_aim[:, 1], mean_aim[:, 0])
+            aim_theta = torch.atan2(mean_aim[:, 1], mean_aim[:, 0])
 
         a = np.empty(6, dtype=np.float32)
-        a[0] = self.move_probs[0].argmax().item() - 1
-        a[1:4] = (self.btn_probs[0] > 0.5).float().cpu().numpy()
-        a[4], a[5] = np.cos(self.aim_theta[0].item()), np.sin(self.aim_theta[0].item())
+        a[0] = move_probs[0].argmax().item() - 1
+        a[1:4] = (btn_probs[0] > 0.5).float().cpu().numpy()
+        a[4], a[5] = np.cos(aim_theta[0].item()), np.sin(aim_theta[0].item())
         return a
 
 
@@ -121,7 +125,9 @@ def main():
     p.add_argument("--device", default="cpu", choices=["cpu", "mps", "cuda"])
     p.add_argument("--H", type=int, default=8, help="planning horizon; model was trained on 8-step rollouts")
     p.add_argument("--N", type=int, default=128)
-    p.add_argument("--J", type=int, default=3)
+    p.add_argument("--leash", type=float, default=0.45,
+                   help="if |p_pos_x| goes past this, walk back toward the arena center (demos stayed within about 0.45); 0 = off")
+    p.add_argument("--J", type=int, default=3, help="planning rounds; 0 = play the imitation policy only")
     args = p.parse_args()
 
     device = torch.device(args.device)
@@ -130,7 +136,7 @@ def main():
     ckpt = torch.load(args.weights, map_location=device)
     model = TerrariaACJEPA().to(device).eval()
     model.load_state_dict(ckpt["model"])
-    planner = WarmStartHybridMPPI(model, device, H=args.H, N=args.N, J=args.J)
+    planner = PolicyPriorMPPI(model, device, H=args.H, N=args.N, J=args.J)
     print(f"Loaded {args.weights} (epoch {ckpt['epoch']})")
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -142,7 +148,6 @@ def main():
     while True:
         conn, addr = srv.accept()
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-        planner.reset()
         print(f"Mod connected: {addr}")
         steps, lat = 0, []
         try:
@@ -153,6 +158,10 @@ def main():
                 with torch.no_grad():
                     z0 = model.encoder(eb, th, mask)
                 action = planner.plan(z0, float(state[B_HP]))
+                # ponytail: hard rule, not learned. The model never saw states outside the demo range, so it can't
+                # find its way back once it leaves; remove when demos/AI runs cover the whole arena.
+                if args.leash and abs(state[0]) > args.leash:
+                    action[0] = -np.sign(state[0])
                 conn.sendall(struct.pack(ACTION_FMT, *action.tolist()))
                 lat.append((time.perf_counter() - t0) * 1000)
                 steps += 1
