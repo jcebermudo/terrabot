@@ -68,9 +68,14 @@ class TerrariaACJEPA(nn.Module):
         self.idm_btns = nn.Linear(64, 3)
         self.idm_aim = nn.Linear(64, 2)
 
-        # Combat readout head from z_t: [b_hp, p_hp, p_immune_logit, dmg_logit]
+        # Combat readout head from z_t: [b_hp, p_hp, p_immune_logit, dmg_logit, boss_hit_logit]
         self.combat_head = nn.Sequential(
-            nn.Linear(latent_dim, 64), nn.SiLU(), nn.Linear(64, 4)
+            nn.Linear(latent_dim, 64), nn.SiLU(), nn.Linear(64, 5)
+        )
+
+        # Behavior-cloning policy from z_t: copies the human action (used as the planner's starting guess)
+        self.policy = nn.Sequential(
+            nn.Linear(latent_dim, 128), nn.SiLU(), nn.Linear(128, 64), nn.SiLU(), nn.Linear(64, 8)
         )
 
     def predict_next(self, z_t, a_t, h_t=None):
@@ -83,4 +88,9 @@ class TerrariaACJEPA(nn.Module):
 
     def readout(self, z):
         out = self.combat_head(z)
-        return torch.sigmoid(out[..., 0]), torch.sigmoid(out[..., 1]), out[..., 2], out[..., 3]
+        return torch.sigmoid(out[..., 0]), torch.sigmoid(out[..., 1]), out[..., 2], out[..., 3], out[..., 4]
+
+    def act(self, z):
+        """Policy: move logits (3: left/none/right), [jump, dash, attack] logits (3), unit aim vector (2)."""
+        out = self.policy(z)
+        return out[..., :3], out[..., 3:6], F.normalize(out[..., 6:8], dim=-1)
