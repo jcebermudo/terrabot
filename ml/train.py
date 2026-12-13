@@ -1,0 +1,241 @@
+"""Step 2 of training: teach the model from the dataset made by clean.py.
+
+Run from anywhere:  python ml/train.py
+
+What goes in:   ml/data/processed/terraria_eoc_clean.npz
+What comes out: ml/checkpoints/ac_jepa.pt  (the best epoch; overwritten each run)
+
+The fights are cut into short overlapping 16-step clips. A few whole fights are held out
+("validation") to check the model on fights it never trained on. After every pass over the
+training clips (an "epoch") the model is scored on those held-out fights; the best one is
+saved, and training stops early once the score stops improving.
+"""
+import argparse
+import time
+from pathlib import Path
+
+import numpy as np
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from torch.utils.data import DataLoader, Dataset, Subset
+
+from model import TerrariaACJEPA
+
+HERE = Path(__file__).resolve().parent
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 1. Dataset: the .npz file -> 16-step clips
+# ──────────────────────────────────────────────────────────────────────────────
+
+class TerrariaTrajectoryDataset(Dataset):
+    """Serves overlapping 16-step clips that never cross from one fight into the next.
+
+    A fight of 1,000 steps gives 985 clips: starting at step 0, 1, 2, ..., 984.
+    Each clip is a tuple of 5 tensors, all with 16 rows (one per step):
+      ego_boss (16, 19), threats (16, 8, 5), threat_mask (16, 8), actions (16, 6), aux (16, 5)
+    """
+
+    def __init__(self, npz_path, seq_len=16):
+        data = np.load(npz_path)
+        # Z-score player+boss numbers with the stats clean.py saved (server.py does the same live).
+        self.ego_boss = (data["ego_boss"] - data["eb_mean"]) / data["eb_std"]
+        self.threats = data["threats"]          # (N, 8, 5) already on a small scale, no z-score
+        self.threat_mask = data["threat_mask"]  # (N, 8)    1 = slot used, 0 = empty
+        self.actions = data["actions"]          # (N, 6)    [move_x, jump, dash, attack, aim_dx, aim_dy]
+        self.aux = data["aux"]                  # (N, 5)    [b_hp, p_hp, p_immune, player_hit, boss_hit]
+        self.ep_starts = data["ep_starts"]      # row where each fight starts
+        self.seq_len = seq_len
+
+        # Every row a clip may start at, without running past the end of its fight.
+        self.valid_starts = []
+        for start, length in zip(data["ep_starts"], data["ep_lengths"]):
+            if length >= seq_len:
+                self.valid_starts.extend(range(int(start), int(start + length - seq_len + 1)))
+
+    def __len__(self):
+        return len(self.valid_starts)
+
+    def __getitem__(self, idx):
+        s = self.valid_starts[idx]
+        e = s + self.seq_len
+        return tuple(torch.from_numpy(x[s:e]) for x in
+                     (self.ego_boss, self.threats, self.threat_mask, self.actions, self.aux))
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 2. Losses: what "good" means for the model
+# ──────────────────────────────────────────────────────────────────────────────
+# Training adds up several losses (errors). Each pushes the model toward one skill.
+# The weights (alpha, beta, ...) set how much each one counts.
+
+def vicreg_loss(z_flat, gamma=1.0, eps=1e-4):
+    """Stops the "collapse" shortcut, where the encoder outputs the same z for every state.
+
+    That would make prediction trivially perfect ("next z = same z") but useless. So:
+      - variance term:   every one of the 64 latent numbers must vary across states
+                         (standard deviation of at least `gamma`),
+      - covariance term: latent numbers shouldn't copy each other (no redundant dimensions).
+    """
+    std = torch.sqrt(z_flat.var(dim=0, unbiased=False) + eps)
+    l_var = F.relu(gamma - std).mean()        # only penalize dimensions with std below gamma
+    zc = z_flat - z_flat.mean(dim=0, keepdim=True)
+    n, d = zc.shape
+    cov = (zc.T @ zc) / max(n - 1, 1)         # (64, 64) how much each pair moves together
+    off_diag = cov - torch.diag(torch.diag(cov))
+    return l_var, (off_diag ** 2).sum() / (d * (d - 1))
+
+
+def move_classes(move_x):
+    """Turn move_x {-1, 0, 1} into class numbers {0, 1, 2} (left, none, right)."""
+    return (move_x.round().long() + 1).clamp(0, 2)
+
+
+def compute_losses(model, batch, K=8, alpha=16.0, beta=8.0, delta=12.0, omega=2.0, aux_w=5.0, bc_w=2.0):
+    """All losses for one batch of clips. Returns (total loss to minimize, dict of parts for printing).
+
+    K = how many steps ahead the world model must predict.
+    """
+    eb, th, mask, act, aux = batch           # each has shape (B clips, T=16 steps, ...)
+    T = eb.shape[1]
+    z = model.encoder(eb, th, mask)          # (B, T, 64): a latent for every step of every clip
+
+    # --- 1. Prediction: imagine K steps ahead and compare with what really happened ---
+    # Start from every step that still has K real steps after it, feed in the real actions,
+    # and compare each imagined z with the real encoded z.
+    # .detach() on the target = "don't change the target to match the guess". Without it, the
+    # easiest fix would be to make all latents alike instead of predicting better.
+    l_pred, h = 0.0, None
+    max_start = T - K
+    z_hat = z[:, :max_start].reshape(-1, model.latent_dim)          # starting points
+    for k in range(1, K + 1):
+        a_step = act[:, k - 1 : max_start + k - 1].reshape(-1, 6)   # the action taken at step k-1
+        z_hat, h = model.predict_next(z_hat, a_step, h)              # imagine one more step
+        z_target = z[:, k : max_start + k].reshape(-1, model.latent_dim).detach()
+        l_pred = l_pred + F.mse_loss(z_hat, z_target)
+    l_pred = l_pred / K
+
+    # --- 2. Keep the latents healthy ---
+    l_var, l_cov = vicreg_loss(z.reshape(-1, model.latent_dim))   # no collapse (see vicreg_loss)
+    l_sim = F.mse_loss(z[:, :-1], z[:, 1:])                       # neighboring steps should be similar
+
+    # --- 3. Inverse model: from (z_t, z_t+1), guess the action taken in between ---
+    idm_feat = model.idm_trunk(torch.cat([z[:, :-1], z[:, 1:]], dim=-1))
+    a_gt = act[:, :-1]                                            # the real actions
+    l_idm = (
+        F.cross_entropy(model.idm_move(idm_feat).reshape(-1, 3), move_classes(a_gt[..., 0]).reshape(-1))  # move
+        + F.binary_cross_entropy_with_logits(model.idm_btns(idm_feat), a_gt[..., 1:4])                     # buttons
+        + F.mse_loss(F.normalize(model.idm_aim(idm_feat), dim=-1), a_gt[..., 4:6])                         # aim
+    )
+
+    # --- 4. Readouts: HP and hit events must be readable from z ---
+    b_hp, p_hp, p_imm_logit, dmg_logit, boss_hit_logit = model.readout(z)
+    l_aux = (
+        F.mse_loss(b_hp, aux[..., 0])                                       # boss HP
+        + F.mse_loss(p_hp, aux[..., 1])                                     # player HP
+        + F.binary_cross_entropy_with_logits(p_imm_logit, aux[..., 2])      # player immune
+        + F.binary_cross_entropy_with_logits(dmg_logit, aux[..., 3])        # player got hit
+        + F.binary_cross_entropy_with_logits(boss_hit_logit, aux[..., 4])   # boss got hit
+    )
+
+    # --- 5. Imitation: predict the human's action from z_t ---
+    mv_logits, btn_logits, aim_pred = model.act(z)
+    l_bc = (
+        F.cross_entropy(mv_logits.reshape(-1, 3), move_classes(act[..., 0]).reshape(-1))
+        + F.binary_cross_entropy_with_logits(btn_logits, act[..., 1:4])
+        + F.mse_loss(aim_pred, act[..., 4:6])
+    )
+
+    total = l_pred + alpha * l_var + beta * l_cov + delta * l_sim + omega * l_idm + aux_w * l_aux + bc_w * l_bc
+    return total, {
+        "total": total.item(), "pred": l_pred.item(), "var": l_var.item(), "cov": l_cov.item(),
+        "sim": l_sim.item(), "idm": l_idm.item(), "aux": l_aux.item(), "bc": l_bc.item(),
+    }
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 3. Training loop
+# ──────────────────────────────────────────────────────────────────────────────
+
+def train(npz, ckpt, epochs=20, batch=128, lr=1e-3, n_val=4, patience=4, seed=0):
+    # Use the GPU if there is one (cuda on NVIDIA, mps on Apple), otherwise the CPU.
+    device = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    torch.manual_seed(seed)
+
+    # --- Split train / validation by WHOLE fights ---
+    # Clips overlap heavily, so a random clip split would put almost the same clip in both sets
+    # and make validation look better than it is. Holding out whole fights avoids that.
+    ds = TerrariaTrajectoryDataset(npz)
+    n_eps = len(ds.ep_starts)
+    if n_eps <= n_val:
+        raise SystemExit(f"Only {n_eps} fights in {npz}; need more than --val ({n_val}). Record more demos.")
+    clip_ep = np.searchsorted(ds.ep_starts, ds.valid_starts, side="right") - 1   # fight number of each clip
+    val_eps = np.random.default_rng(seed).permutation(n_eps)[:n_val]            # same fights every run (seed)
+    is_val = np.isin(clip_ep, val_eps)
+    train_dl = DataLoader(Subset(ds, np.where(~is_val)[0]), batch_size=batch, shuffle=True, drop_last=True)
+    val_dl = DataLoader(Subset(ds, np.where(is_val)[0]), batch_size=batch)
+    print(f"device={device}  fights={n_eps}  train clips={(~is_val).sum()}  val clips={is_val.sum()}  "
+          f"val fights={sorted(val_eps.tolist())}")
+
+    model = TerrariaACJEPA().to(device)
+    opt = torch.optim.AdamW(model.parameters(), lr=lr)   # the optimizer: adjusts the weights each batch
+    Path(ckpt).parent.mkdir(parents=True, exist_ok=True)
+
+    def run_epoch(dl, is_train):
+        """One pass over a data loader. Trains if is_train, otherwise only measures. Returns average losses."""
+        model.train(is_train)
+        sums, n = {}, 0
+        with torch.set_grad_enabled(is_train):           # no gradient bookkeeping when only measuring
+            for b in dl:
+                loss, d = compute_losses(model, [t.to(device) for t in b])
+                if is_train:
+                    opt.zero_grad()                       # clear the previous batch's gradients
+                    loss.backward()                       # work out how each weight affects the loss
+                    nn.utils.clip_grad_norm_(model.parameters(), 1.0)  # cap huge updates for stability
+                    opt.step()                            # nudge the weights to lower the loss
+                for k, v in d.items():
+                    sums[k] = sums.get(k, 0.0) + v
+                n += 1
+        return {k: v / n for k, v in sums.items()}
+
+    # --- Train, keep the best epoch, stop early ---
+    best, bad = float("inf"), 0
+    for epoch in range(1, epochs + 1):
+        t0 = time.time()
+        tr, va = run_epoch(train_dl, True), run_epoch(val_dl, False)
+
+        # Score = the losses that measure real skills on held-out fights. 'total' isn't used because
+        # it's dominated by the VICReg terms, which behave differently on small validation batches.
+        score = va["pred"] + va["idm"] + va["aux"] + va["bc"]
+        saved = ""
+        if score < best:
+            best, bad = score, 0
+            torch.save({"model": model.state_dict(), "epoch": epoch, "val": va}, ckpt)
+            saved = " *saved*"
+        else:
+            bad += 1
+        print(f"epoch {epoch:2d} | train {tr['total']:.3f} pred {tr['pred']:.3f} | "
+              f"val {va['total']:.3f} pred {va['pred']:.3f} idm {va['idm']:.3f} aux {va['aux']:.3f} "
+              f"bc {va['bc']:.3f} | score {score:.3f} | {time.time() - t0:.0f}s{saved}")
+
+        # No improvement for `patience` epochs = the model has started memorizing the training
+        # fights instead of learning general play ("overfitting"). Stop.
+        if bad >= patience:
+            print(f"early stop: no improvement for {patience} epochs")
+            break
+    print(f"Best score {best:.3f}, saved to {ckpt}")
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--npz", default=HERE / "data/processed/terraria_eoc_clean.npz")
+    p.add_argument("--ckpt", default=HERE / "checkpoints/ac_jepa.pt", help="where to save the best model (overwritten)")
+    p.add_argument("--epochs", type=int, default=20)
+    p.add_argument("--batch", type=int, default=128, help="clips per training step")
+    p.add_argument("--lr", type=float, default=1e-3, help="learning rate: how big each weight update is")
+    p.add_argument("--val", type=int, default=4, help="number of whole fights held out for validation")
+    p.add_argument("--patience", type=int, default=4, help="stop after this many epochs without improvement")
+    p.add_argument("--seed", type=int, default=0, help="fixes the random choices so runs are repeatable")
+    a = p.parse_args()
+    train(a.npz, a.ckpt, a.epochs, a.batch, a.lr, a.val, a.patience, a.seed)
