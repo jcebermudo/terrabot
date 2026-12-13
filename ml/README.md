@@ -121,6 +121,8 @@ Every 100 steps it prints how long a decision took and the last action.
 
 ## The model
 
+A plain-language walkthrough is in [`notes/ARCHITECTURE.md`](../notes/ARCHITECTURE.md).
+
 `TerrariaACJEPA`, about 227k parameters. Everything works on a 64-number summary of the state (the **latent**, `z`).
 
 ```

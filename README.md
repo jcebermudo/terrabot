@@ -21,7 +21,7 @@ An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by
 |---|---|
 | `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, recorder, AI client |
 | `ml/` | The Python side: data cleaning, training, and the AI server. See [`ml/README.md`](ml/README.md) |
-| `notes/` | Design notes: [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
+| `notes/` | [How the model works](notes/ARCHITECTURE.md), [the action plan](notes/PLAN.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
 
 ## The full loop at a glance
 
@@ -211,6 +211,8 @@ Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<
 
 ## Status
 
-- The imitation policy works best: it got the Eye down to 31% HP before dying. It doesn't dodge well yet.
-- Planning doesn't help yet: the world model barely reacts to actions, because the demos show almost no contrast (you always attacked and aimed at the boss).
-- The state now includes **line of sight to the boss** (`b_visible`), so the AI can learn not to shoot into the ground. Demos recorded before this change are skipped; new demos are needed.
+- **Model:** one combined model. The policy (copies you) and the world model (JEPA, imagines the future) share one encoder and are trained together. See [notes/ARCHITECTURE.md](notes/ARCHITECTURE.md).
+- **Data:** 50 demos + 4 take-overs (76k steps).
+- **Combat is good:** the policy aims at the boss 99% of the time. Best AI run so far: the Eye down to 15% HP.
+- **Movement is weak:** the world model can't tell good moves from bad yet, because the demos almost never show a bad move leading to a hit (less than 1% of steps include a hit).
+- **Plan:** test split mode, add a surroundings tracker (nearby blocks), collect AI and exploration runs so the world model sees consequences. See [notes/PLAN.md](notes/PLAN.md).
