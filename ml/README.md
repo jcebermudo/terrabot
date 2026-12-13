@@ -63,3 +63,17 @@ Copy them into `data/raw/`.
 - Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos`
 
 Episode IDs restart each game session. Treat (file, `episode_id`) as the key.
+
+## Running the live agent
+
+The mod sends the game state to `server.py` over TCP (`127.0.0.1:5555`) 15 times a second. The server plans with the trained model and replies with an action.
+
+1. Train a model first, so `checkpoints/ac_jepa.pt` exists (`notebooks/jepa.ipynb`).
+2. Start the server from `ml/` with the environment active:
+   ```bash
+   python server.py
+   ```
+3. In game, summon the boss and press **O**. Press **O** again to take control back.
+
+`model.py` is a copy of the model classes in `jepa.ipynb`. If you change the model in the notebook, copy the change into `model.py` too, or the checkpoint won't load.
+
