@@ -1,0 +1,6 @@
+data/raw/*
+data/processed/*
+checkpoints/*
+!**/.gitkeep
+.ipynb_checkpoints/
+.venv/
