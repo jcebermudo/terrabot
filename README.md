@@ -91,7 +91,7 @@ If you move or rename the repo folder later, delete the link (`Remove-Item "$mod
 | P | Start / stop recording a demo |
 | O | Turn the AI agent on / off (needs `ml/server.py` running) |
 
-Rebind them under Settings → Controls. The HUD also has clickable **Record / Stop** and **Extract** buttons, and its title
+Rebind them under Settings → Controls. The HUD also has clickable **Record / Stop**, **Extract** and **AI Play / Stop AI** buttons, and its title
 bar collapses the panel.
 
 ### Troubleshooting
@@ -155,10 +155,14 @@ computer. Nothing leaves your machine.
    python server.py
    ```
    It prints `Listening on 127.0.0.1:5555`.
-4. In game, go to the arena, summon the boss, and press **O**. Chat shows `AI agent on`.
+4. In game, go to the arena, summon the boss, and press **O** (or click **AI Play** on the HUD). Chat shows `AI agent on`.
 5. Press **O** again to take control back. Leaving the world also turns it off.
 
 Every 100 steps the server prints how long it took and the last action, so you can see it working.
+
+Every AI run is recorded automatically and saved when the AI stops (O, the button, leaving the world, or a lost
+connection) as `TerrariaAI_Demos/ai_<timestamp>.csv`, next to the demos and with the same columns. The `ai_` prefix keeps
+these runs out of training, which only reads `demo_*.csv`.
 
 ### Troubleshooting
 
