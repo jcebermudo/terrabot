@@ -4,6 +4,7 @@ using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
+using Terraria.GameInput;
 
 namespace TerrabotStateTracker
 {
@@ -30,7 +31,8 @@ namespace TerrabotStateTracker
 
 			int buttonRow = -1;
 			if (!Collapsed) {
-				lines.Add((rec.IsRecording ? $"STATUS: REC   Rows: {rec.RowCount}" : $"STATUS: IDLE   Rows: {rec.RowCount}", rec.IsRecording ? Color.Red : Color.Gray));
+				string ai = AgentClient.Enabled ? "   AI: ON" : "";
+				lines.Add((rec.IsRecording ? $"STATUS: REC   Rows: {rec.RowCount}{ai}" : $"STATUS: IDLE   Rows: {rec.RowCount}{ai}", rec.IsRecording ? Color.Red : AgentClient.Enabled ? Color.LimeGreen : Color.Gray));
 				buttonRow = lines.Count;
 				lines.Add((" ", body)); // reserved row for the buttons
 
@@ -58,26 +60,32 @@ namespace TerrabotStateTracker
 
 			string recLabel = rec.IsRecording ? "Stop" : "Record";
 			const string extractLabel = "Extract";
+			string aiLabel = AgentClient.Enabled ? "Stop AI" : "AI Play";
 			int recW = (int)(font.MeasureString(recLabel).X * Scale) + ButtonPadX * 2;
 			int extW = (int)(font.MeasureString(extractLabel).X * Scale) + ButtonPadX * 2;
+			int aiW = (int)(font.MeasureString("Stop AI").X * Scale) + ButtonPadX * 2;
 
 			float lineH = font.LineSpacing * Scale;
 			float width = 0f;
 			foreach (var (text, _) in lines)
 				width = System.Math.Max(width, font.MeasureString(text).X * Scale);
 			if (!Collapsed)
-				width = System.Math.Max(width, recW + ButtonGap + extW);
+				width = System.Math.Max(width, recW + ButtonGap + extW + ButtonGap + aiW);
 
 			var origin = new Vector2(10f, 80f);
 			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * lines.Count) + Pad * 2);
 			sb.Draw(pixel, box, Color.Black * 0.6f);
 
 			// This layer is drawn with UI scaling, so bring the mouse into the same space.
-			Point mouse = Vector2.Transform(Main.MouseScreen, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
+			// Use the real mouse: while the AI plays it moves Main.mouseX/Y to aim.
+			var realMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
+			Point mouse = Vector2.Transform(realMouse, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
 			bool clicked = Main.mouseLeft && Main.mouseLeftRelease;
 
 			// Keep clicks on the panel from swinging/firing the held item.
-			if (box.Contains(mouse))
+			// Not while the AI plays: mouseInterface makes Terraria block item use until attack is released,
+			// and the AI holds attack, so it would never fire again.
+			if (box.Contains(mouse) && !AgentClient.Enabled)
 				Main.LocalPlayer.mouseInterface = true;
 
 			// Header = collapse button.
@@ -99,12 +107,16 @@ namespace TerrabotStateTracker
 				int h = (int)lineH;
 				var recRect = new Rectangle((int)origin.X + Pad, y, recW, h);
 				var extRect = new Rectangle(recRect.Right + ButtonGap, y, extW, h);
+				var aiRect = new Rectangle(extRect.Right + ButtonGap, y, aiW, h);
 
 				Color recFill = rec.IsRecording ? new Color(190, 40, 40) : new Color(60, 70, 110);
 				if (DrawButton(sb, font, recRect, recLabel, recFill, mouse) && clicked)
 					rec.Toggle();
 				if (DrawButton(sb, font, extRect, extractLabel, new Color(60, 70, 110), mouse) && clicked)
 					rec.ExtractToCsv();
+				Color aiFill = AgentClient.Enabled ? new Color(40, 150, 60) : new Color(60, 70, 110);
+				if (DrawButton(sb, font, aiRect, aiLabel, aiFill, mouse) && clicked)
+					AgentClient.Toggle();
 			}
 		}
 
