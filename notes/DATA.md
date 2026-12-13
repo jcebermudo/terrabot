@@ -1,6 +1,6 @@
 # Recorded data
 
-One CSV row per 4 game ticks (15 Hz). 69 columns, in this order. Values are `F4`, invariant culture.
+One CSV row per 4 game ticks (15 Hz). 70 columns, in this order. Values are `F4`, invariant culture.
 
 **Why this shape:** everything is relative to the player or arena and scaled to roughly -1..1, so a model sees a stable
 input regardless of where the fight happens. Each row is (state, action, outcome) so we can train a world model
@@ -39,7 +39,7 @@ starting point.
 | `episode_id` | Fight counter; goes up when recording starts or an episode ends | Keeps sequences separate so the model never learns across two fights |
 | `step` | Row number within the episode, from 0 | Gives time order |
 
-## State (58 floats)
+## State (59 floats)
 
 **Player (10)**
 
@@ -54,7 +54,7 @@ starting point.
 | `p_immune` | 1 during invincibility frames | The player can't be hit, so dodging matters less |
 | `p_weapon_ready` | 1 if not mid-swing | Whether the player can attack |
 
-**Boss (8, all 0 if no boss)**
+**Boss (9, all 0 if no boss)**
 
 | Column | Meaning | Why |
 |---|---|---|
@@ -63,6 +63,7 @@ starting point.
 | `b_hp` | Life / max life | Fight progress |
 | `b_ai0`, `b_ai1` | Boss AI values on a signed log scale: sign(x) * log(1+\|x\|) / log(1001), clamped to -1..1 (raw values are timers or counters that can reach hundreds) | Hints at the boss's current attack phase |
 | `b_dir` | Facing direction (-1 or 1) | Which way attacks go |
+| `b_visible` | 1 if nothing blocks the line from player to boss, 0 if blocks are in the way (the Eye burrowing, walls) | Shooting at a boss inside blocks only hits terrain. Added after the first 20 demos; files without it are skipped |
 
 **Threats (8 slots x 5 floats = 40, nearest first, zero-padded)**
 

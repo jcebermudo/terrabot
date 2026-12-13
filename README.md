@@ -111,7 +111,7 @@ Click **Extract** to write the buffered rows to `<tModLoader save folder>/Terrar
 (macOS: `~/Library/Application Support/Terraria/tModLoader/TerrariaAI_Demos/`,
 Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`).
 
-Each row has 69 columns: `episode_id`, `step`, 58 state floats, 6 action floats, then `boss_hp`, `player_hp`, `done`
+Each row has 70 columns: `episode_id`, `step`, 59 state floats, 6 action floats, then `boss_hp`, `player_hp`, `done`
 (`1` boss defeated, `-1` player died or boss despawned, `0` otherwise). Column names are in the CSV header.
 
 ## Letting the AI play
@@ -125,7 +125,7 @@ computer. Nothing leaves your machine.
  Terraria (mod)                                  Python (ml/server.py)
  ──────────────                                  ─────────────────────
  every 4 ticks (15 times a second):
-   read the game state (58 numbers) ──────────▶  1. normalize the state like in training
+   read the game state (59 numbers) ──────────▶  1. normalize the state like in training
                                                  2. encode it into the model's "latent" summary
                                                  3. imagine 128 short action plans with the model
                                                  4. keep the plans that hurt the boss most
@@ -134,7 +134,7 @@ computer. Nothing leaves your machine.
    hold that action until the next reply
 ```
 
-- **State:** the same 58 numbers the demo recorder writes to the CSV (player, boss, 8 nearest threats).
+- **State:** the same 59 numbers the demo recorder writes to the CSV (player, boss, 8 nearest threats).
 - **Action:** 6 numbers: move left/right, jump, dash, attack, and an aim direction. The mod turns them into key presses
   and points the cursor 200 px from the player in the aim direction. Dash is always off, because the demos never dash.
 - **Speed:** 15 decisions a second, the same rate the demos were recorded at, so one model step equals one game step.
@@ -142,7 +142,7 @@ computer. Nothing leaves your machine.
 - **The game never waits.** The network call runs in the background. If a reply is late, the player keeps doing the
   last action.
 - **No boss, no action.** When no boss is alive, the server tells the player to stand still.
-- **Format:** raw bytes, not JSON: 232 bytes in (58 float32), 24 bytes back (6 float32), little-endian.
+- **Format:** raw bytes, not JSON: 236 bytes in (59 float32), 24 bytes back (6 float32), little-endian.
 
 ### Run it
 
