@@ -1,12 +1,37 @@
 # terrabot
 
-Monorepo for the Terrabot project.
+An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by watching you play.
 
-| Folder | What |
+1. **You play.** A tModLoader mod records the fight 15 times a second: where you, the boss and its attacks are, and what you pressed.
+2. **It learns.** Python turns those recordings into a dataset and trains a small model that copies your play and predicts what happens next.
+3. **It plays.** The mod sends the live game state to the model, and the model sends back which keys to press and where to aim.
+
+```
+┌──────────── Terraria + mod (C#) ────────────┐           ┌────────────── Python (ml/) ──────────────┐
+│ reads the game state (59 numbers)            │           │                                          │
+│ records your fights ──────────── demo_*.csv ─┼──────────▶│ clean the data  → train the model        │
+│                                              │           │                                          │
+│ AI Play: sends the state 15x a second ───────┼── TCP ───▶│ server.py picks an action                │
+│          presses keys + aims ◀───────────────┼───────────┤                                          │
+│          logs the AI's run ─────── ai_*.csv  │           │                                          │
+└──────────────────────────────────────────────┘           └──────────────────────────────────────────┘
+```
+
+| Folder | What's in it |
 |---|---|
-| `mod/TerrabotStateTracker/` | tModLoader mod (C#, .NET 8). Reads live game state, draws a debug HUD, records demos, and connects to the AI server. |
-| `ml/` | Python side: cleans demos, trains the model, runs the AI server. See `ml/README.md`. |
-| `notes/` | Design notes (data columns, boss setup). |
+| `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, recorder, AI client |
+| `ml/` | The Python side: data cleaning, training, and the AI server. See [`ml/README.md`](ml/README.md) |
+| `notes/` | Design notes: [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
+
+## The full loop at a glance
+
+| Step | Where | What you do |
+|---|---|---|
+| 1. Set up | once | Install, link and build the mod ([Setup](#setup-macos-and-windows)), then the Python environment ([`ml/README.md`](ml/README.md#1-set-up-python)) |
+| 2. Record | in game | Fight the boss with recording on, click **Extract** after each fight ([Recording](#recording-your-fights)) |
+| 3. Train | Python | Copy the CSVs into `ml/data/raw/`, run the two notebooks ([`ml/README.md`](ml/README.md#3-train)) |
+| 4. Play | both | Start `python server.py`, click **AI Play** in game ([Letting the AI play](#letting-the-ai-play)) |
+| 5. Review | Python | Copy the AI's `ai_*.csv` runs into `ml/data/raw/` and compare them with your demos |
 
 ## Setup (macOS and Windows)
 
@@ -17,8 +42,9 @@ Linux isn't covered yet: the paths and the link command differ.
 - [Git](https://git-scm.com/downloads)
 - Terraria (Steam)
 - tModLoader (Steam, free, listed separately from Terraria)
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0) (install version **8**; a newer SDK alone won't work)
-- Optional: the Cheat Sheet mod (in-game Workshop → Download Mods), to spawn the Recenter item
+- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0). Install version **8**: a newer SDK alone won't work.
+- [Python 3.10+](https://www.python.org/downloads/), for training and the AI server
+- Optional: the Cheat Sheet mod (in game: Workshop → Download Mods), to spawn items like the Recenter item
 
 ### 2. Let tModLoader create its folders
 
@@ -30,15 +56,13 @@ This creates the `ModSources` folder and the `tModLoader.targets` file that the 
 ### 3. Clone the repo
 
 ```sh
-git clone <repo-url>
+git clone https://github.com/jcebermudo/terrabot.git
 cd terrabot
 ```
 
 ### 4. Link the mod into tModLoader
 
-tModLoader only builds mods found in its own `ModSources` folder, but the code lives in this repo. A **symlink** (a
-shortcut at the file-system level) makes tModLoader see the repo folder as if it were inside `ModSources`. No copying, so
-edits you make in the repo show up in the game right away. Run the command for your system from the repo root.
+tModLoader only builds mods inside its own `ModSources` folder, but the code lives in this repo. A **symlink** (a shortcut at the file-system level) makes tModLoader see the repo folder as if it were inside `ModSources`. Nothing is copied, so your edits show up in the game right away. Run the command for your system from the repo root.
 
 **macOS** (Terminal):
 
@@ -47,7 +71,7 @@ ln -sfn "$PWD/mod/TerrabotStateTracker" \
   "$HOME/Library/Application Support/Terraria/tModLoader/ModSources/TerrabotStateTracker"
 ```
 
-Check that it worked. You should see an arrow pointing into your repo:
+Check it. You should see an arrow pointing into your repo:
 
 ```sh
 ls -l "$HOME/Library/Application Support/Terraria/tModLoader/ModSources"
@@ -56,22 +80,20 @@ ls -l "$HOME/Library/Application Support/Terraria/tModLoader/ModSources"
 
 **Windows** (PowerShell):
 
-Windows only lets you make symlinks if you turn on **Developer Mode** (Settings → System → For developers) or run PowerShell
-as administrator. Then:
+Windows only allows symlinks with **Developer Mode** on (Settings → System → For developers) or in an administrator PowerShell. Then:
 
 ```powershell
 $modSources = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'My Games\Terraria\tModLoader\ModSources'
 New-Item -ItemType SymbolicLink -Path "$modSources\TerrabotStateTracker" -Target "$PWD\mod\TerrabotStateTracker"
 ```
 
-Check that it worked. The `Target` column should show your repo folder:
+Check it. The `Target` column should show your repo folder:
 
 ```powershell
 Get-Item "$modSources\TerrabotStateTracker" | Select-Object LinkType, Target
 ```
 
-If you move or rename the repo folder later, delete the link (`Remove-Item "$modSources\TerrabotStateTracker"` on Windows, or
-`rm` on macOS, without a trailing `/`) and create it again, because the link points at the old path.
+If you move or rename the repo later, delete the link (`Remove-Item "$modSources\TerrabotStateTracker"` on Windows, `rm` without a trailing `/` on macOS) and create it again: it still points at the old path.
 
 ### 5. Build and load the mod
 
@@ -80,7 +102,7 @@ If you move or rename the repo folder later, delete the link (`Remove-Item "$mod
 3. Find **TerrabotStateTracker** and click **Build + Reload**.
 4. Create or enter a world. The debug HUD appears at the top left.
 
-(You may see the mod listed twice. That's harmless: both entries are the same code.)
+Rebuild (step 3) every time the C# code changes, for example after a `git pull`. You may see the mod listed twice; that's harmless, both entries are the same code.
 
 ### Controls
 
@@ -88,90 +110,100 @@ If you move or rename the repo folder later, delete the link (`Remove-Item "$mod
 |---|---|
 | F8 | Show / hide the debug HUD |
 | F9 | Set the arena center to where you stand |
-| P | Start / stop recording a demo |
-| O | Turn the AI agent on / off (needs `ml/server.py` running) |
+| P | Start / stop recording |
+| O | Turn the AI on / off (needs `ml/server.py` running) |
 
-Rebind them under Settings → Controls. The HUD also has clickable **Record / Stop**, **Extract** and **AI Play / Stop AI** buttons, and its title
-bar collapses the panel.
+Rebind them under Settings → Controls. The HUD also has **Record / Stop**, **Extract** and **AI Play / Stop AI** buttons. Click its title bar to collapse it.
 
-### Troubleshooting
+### Troubleshooting the mod
 
 | Problem | Fix |
 |---|---|
 | `TML003: Please close tModLoader` when building from a terminal | Quit tModLoader first, or build from inside the game |
 | `NETSDK1127` or a missing .NET error | Install the .NET 8 SDK (step 1) |
-| The mod doesn't appear in Develop Mods | Check the link from step 4 and that you launched tModLoader once (step 2) |
+| The mod doesn't appear in Develop Mods | Check the link from step 4, and that you launched tModLoader once (step 2) |
 
-Terminal build (optional): `dotnet build mod/TerrabotStateTracker/TerrabotStateTracker.csproj`. Building from inside the game is easier.
+Terminal build (optional): `dotnet build mod/TerrabotStateTracker/TerrabotStateTracker.csproj`. Building in game is easier.
 
-## Recording human demos
+## Recording your fights
 
-In game, press **P** (or use the Record / Stop button on the debug HUD) to record at 15 Hz, one row per 4 game ticks.
-Click **Extract** to write the buffered rows to `<tModLoader save folder>/TerrariaAI_Demos/demo_<timestamp>.csv`
-(macOS: `~/Library/Application Support/Terraria/tModLoader/TerrariaAI_Demos/`,
-Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`).
+The fight setup (Journey mode, gear, arena) is in [`notes/EOC_SETUP.md`](notes/EOC_SETUP.md).
 
-Each row has 70 columns: `episode_id`, `step`, 59 state floats, 6 action floats, then `boss_hp`, `player_hp`, `done`
-(`1` boss defeated, `-1` player died or boss despawned, `0` otherwise). Column names are in the CSV header.
+1. Stand in the **middle of the arena** and press **F9**. Positions are measured from this point, so use the same spot every time.
+2. Press **P** (or click **Record**) and summon the boss.
+3. Fight. A fight ends when the boss dies, you die or the boss leaves.
+4. Click **Extract** to save. Do this **after every fight**: recordings live in memory until then, so a crash loses everything since the last Extract.
+
+Files go to `TerrariaAI_Demos/demo_<timestamp>.csv` in the tModLoader folder:
+
+- macOS: `~/Library/Application Support/Terraria/tModLoader/TerrariaAI_Demos/`
+- Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`
+
+Each row is one moment (every 4 game ticks): 59 state numbers, your 6 inputs, then boss HP, player HP and `done` (`1` boss killed, `-1` you died or the boss left, `0` still fighting). [`notes/DATA.md`](notes/DATA.md) explains every column.
+
+**Tips for useful demos:** the AI can only learn what you show it. Vary your play: move around the whole arena, use platforms, get hit sometimes, and when the Eye burrows into the ground, stop shooting and reposition instead of firing into the dirt.
 
 ## Letting the AI play
 
-The model runs in Python, but the game runs in C#. They talk over a local network connection (TCP) on your own
-computer. Nothing leaves your machine.
-
-### How it works
-
-```
- Terraria (mod)                                  Python (ml/server.py)
- ──────────────                                  ─────────────────────
- every 4 ticks (15 times a second):
-   read the game state (59 numbers) ──────────▶  1. normalize the state like in training
-                                                 2. encode it into the model's "latent" summary
-                                                 3. imagine 128 short action plans with the model
-                                                 4. keep the plans that hurt the boss most
-                                                    and keep the player safest
-   press keys + aim the mouse       ◀──────────  5. send back the first action of the best plan
-   hold that action until the next reply
-```
-
-- **State:** the same 59 numbers the demo recorder writes to the CSV (player, boss, 8 nearest threats).
-- **Action:** 6 numbers: move left/right, jump, dash, attack, and an aim direction. The mod turns them into key presses
-  and points the cursor 200 px from the player in the aim direction. Dash is always off, because the demos never dash.
-- **Speed:** 15 decisions a second, the same rate the demos were recorded at, so one model step equals one game step.
-  A reply takes about 5 ms.
-- **The game never waits.** The network call runs in the background. If a reply is late, the player keeps doing the
-  last action.
-- **No boss, no action.** When no boss is alive, the server tells the player to stand still.
-- **Format:** raw bytes, not JSON: 236 bytes in (59 float32), 24 bytes back (6 float32), little-endian.
+The model runs in Python and the game runs in C#. They talk over a TCP connection on your own computer (`127.0.0.1:5555`); nothing leaves your machine.
 
 ### Run it
 
-1. Build the mod (Setup step 5) and set up the Python environment (`ml/README.md`).
-2. Make sure a trained model exists: `ml/checkpoints/ac_jepa.pt` (run `ml/notebooks/jepa.ipynb`).
-3. Start the server and leave the terminal open:
+1. Train a model first, so `ml/checkpoints/ac_jepa.pt` exists ([`ml/README.md`](ml/README.md#3-train)).
+2. Start the server and leave the terminal open:
    ```sh
    cd ml
    source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
-   python server.py
+   python server.py --J 0
    ```
    It prints `Listening on 127.0.0.1:5555`.
-4. In game, go to the arena, summon the boss, and press **O** (or click **AI Play** on the HUD). Chat shows `AI agent on`.
-5. Press **O** again to take control back. Leaving the world also turns it off.
+3. In game: press **F9** in the middle of the arena, summon the boss, then click **AI Play** (or press **O**). Chat shows `AI agent on`.
+4. Click **Stop AI** (or press **O**) to take control back. Leaving the world also stops it.
 
-Every 100 steps the server prints how long it took and the last action, so you can see it working.
+### How a decision is made
 
-Every AI run is recorded automatically and saved when the AI stops (O, the button, leaving the world, or a lost
-connection) as `TerrariaAI_Demos/ai_<timestamp>.csv`, next to the demos and with the same columns. The `ai_` prefix keeps
-these runs out of training, which only reads `demo_*.csv`.
+```
+ Terraria (mod)                                   Python (ml/server.py)
+ every 4 ticks (15x a second):
+   send the game state (59 numbers) ───────────▶  1. normalize it the same way as in training
+                                                  2. encode it into the model's 64-number summary
+                                                  3. ask the imitation policy what you would do
+                                                  4. (planning mode only) try variations in the
+                                                     world model and keep the best
+   press keys + aim the mouse        ◀───────────  5. send back: move, jump, dash, attack, aim
+   hold that action until the next reply
+```
 
-### Troubleshooting
+- **The game never waits.** The network call runs in the background. If a reply is late, the player keeps doing the last action. A reply takes about 5 ms.
+- **Aim** is turned into a cursor position 200 px from the player in the aim direction.
+- **Attack** is re-pressed whenever the weapon goes idle, because Terraria stops firing if the AI only holds the button.
+- **Leash:** if the player strays past 45% of the arena width from the center, the server walks it back. The model has never seen positions outside the arena and gets lost there.
+- **No boss, no action:** with no boss alive the player stands still.
+- **Wire format:** raw bytes, not JSON. 236 bytes in (59 float32), 24 bytes back (6 float32), little-endian.
+
+### Two modes
+
+| Command | What drives the player | When to use |
+|---|---|---|
+| `python server.py --J 0` | **Imitation only**: what the model thinks you would do | Default for now; it plays best |
+| `python server.py` | Imitation **plus planning**: tries 128 variations in the world model, 3 rounds, keeps the best | Once the world model can tell good actions from bad (needs more varied data) |
+
+### AI runs are recorded
+
+Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<timestamp>.csv`, with the same columns as your demos. The `ai_` prefix keeps these runs out of training, which only reads `demo_*.csv`. Copy them into `ml/data/raw/` to compare the AI's play with yours.
+
+### Troubleshooting the AI
 
 | Problem | Fix |
 |---|---|
-| `AI agent: can't connect` | Start `python server.py` first, then press O |
-| `AI agent: lost connection` | The server stopped or crashed. Check its terminal, restart it, press O again |
-| Server error loading the checkpoint | The model in `ml/model.py` must match the notebook that trained it |
-| `Address already in use` | An old server is still running. Close that terminal (or press Ctrl+C in it) and start again |
+| `AI agent: can't connect` | Start `python server.py` first, then click AI Play |
+| `AI agent: lost connection` | The server stopped or crashed. Check its terminal, restart it, click AI Play again |
+| Server error loading the checkpoint (`size mismatch`) | The model was trained with older code. Re-run both notebooks ([`ml/README.md`](ml/README.md#3-train)) |
+| `Address already in use` | An old server is still running. Press Ctrl+C in its terminal (or close it) and start again |
+| The player runs off or shoots at nothing | Check the arena center (F9 in the middle). Positions far from where you recorded confuse the model |
 
-The agent only plays as well as the model. With 20 demos it mostly attacks and drifts right, so treat this as a test
-that everything is connected, not as a finished bot.
+## Status
+
+- The imitation policy works best: it got the Eye down to 31% HP before dying. It doesn't dodge well yet.
+- Planning doesn't help yet: the world model barely reacts to actions, because the demos show almost no contrast (you always attacked and aimed at the boss).
+- The state now includes **line of sight to the boss** (`b_visible`), so the AI can learn not to shoot into the ground. Demos recorded before this change are skipped; new demos are needed.
