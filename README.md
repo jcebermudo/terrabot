@@ -113,7 +113,7 @@ Rebuild (step 3) every time the C# code changes, for example after a `git pull`.
 | P | Start / stop recording |
 | O | Turn the AI on / off (needs `ml/server.py` running) |
 
-Rebind them under Settings → Controls. The HUD also has **Record / Stop**, **Extract** and **AI Play / Stop AI** buttons. Click its title bar to collapse it.
+Rebind them under Settings → Controls. The HUD also has **Record / Stop**, **Extract**, **AI Play / Stop AI** and **Take Over** buttons. Click its title bar to collapse it.
 
 ### Troubleshooting the mod
 
@@ -154,7 +154,7 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
    ```sh
    cd ml
    source .venv/bin/activate        # Windows: .venv\Scripts\Activate.ps1
-   python server.py --J 0
+   python server.py
    ```
    It prints `Listening on 127.0.0.1:5555`.
 3. In game: press **F9** in the middle of the arena, summon the boss, then click **AI Play** (or press **O**). Chat shows `AI agent on`.
@@ -185,8 +185,14 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
 
 | Command | What drives the player | When to use |
 |---|---|---|
-| `python server.py --J 0` | **Imitation only**: what the model thinks you would do | Default for now; it plays best |
-| `python server.py` | Imitation **plus planning**: tries 128 variations in the world model, 3 rounds, keeps the best | Once the world model can tell good actions from bad (needs more varied data) |
+| `python server.py` | **Policy only** (default): what the model thinks you would do | Now; it plays best |
+| `python server.py --planning` | Imitation **plus planning**: tries 128 variations in the world model, 3 rounds, keeps the best | Once the world model can tell good actions from bad (needs more varied data) |
+
+### Taking over from the AI
+
+When the AI gets into trouble (frozen, cornered, losing in phase 2), click **Take Over**. The AI stops, you get control, and your play is recorded. Click **Stop Take Over** when you've recovered (or the fight ends): it's saved as `TerrariaAI_Demos/tkover_<timestamp>.csv`.
+
+Take-overs teach the AI how to get out of the situations *it* gets itself into, which normal demos rarely show. `clean.py` trains on them together with your demos, so copy them into `ml/data/raw/` too. Take-overs shorter than about 7 seconds (100 steps) are skipped.
 
 ### AI runs are recorded
 

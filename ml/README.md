@@ -56,7 +56,7 @@ cp ~/Library/Application\ Support/Terraria/tModLoader/TerrariaAI_Demos/*.csv dat
 
 On Windows the files are in `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`.
 
-- Only `demo_*.csv` files are used for training. `ai_*.csv` files (the AI's own runs) are kept for review.
+- `demo_*.csv` (your fights) and `tkover_*.csv` (you taking over from the AI) are used for training. `ai_*.csv` files (the AI's own runs) are kept for review only.
 - Files recorded before the line-of-sight input (`b_visible`) existed are skipped automatically.
 - Episode IDs restart when the game restarts, so two files can both have an "episode 1". That's fine: each file is processed on its own.
 
@@ -76,7 +76,7 @@ Both scripts work from any folder. Options (all optional):
 
 | Script | Option | Default | What it does |
 |---|---|---|---|
-| `clean.py` | `--raw` | `data/raw/demo_*.csv` | Which CSVs to read (a pattern) |
+| `clean.py` | `--raw` | `data/raw/demo_*.csv data/raw/tkover_*.csv` | Which CSVs to read (one or more patterns) |
 | | `--out` | `data/processed/terraria_eoc_clean.npz` | Where to save the dataset |
 | | `--boss-hp` | `2800` | Keep only fights with this boss max HP. `0` = keep all |
 | | `--min-steps` | `100` | Drop fights shorter than this |
@@ -91,16 +91,16 @@ Re-run both scripts whenever you add new demos. Restart a running `server.py` af
 ## 4. Play
 
 ```bash
-python server.py --J 0
+python server.py
 ```
 
 Then click **AI Play** in game. Options:
 
 | Option | Default | What it does |
 |---|---|---|
-| `--J` | `3` | Planning rounds. `0` = play the imitation policy only (best for now) |
-| `--H` | `8` | How many steps ahead planning looks (the model was trained on 8-step rollouts) |
-| `--N` | `128` | How many action variations planning tries per round |
+| `--planning` | off | Plan with the world model, 3 rounds (`--planning 5` for 5). Without it: policy only (best for now) |
+| `--H` | `8` | With `--planning`: how many steps ahead it looks (the model was trained on 8-step rollouts) |
+| `--N` | `128` | With `--planning`: how many action variations it tries per round |
 | `--leash` | `0.45` | Walk back toward the arena center past this distance (fraction of half the arena width). `0` = off |
 | `--device` | `cpu` | `cpu`, `mps` (Apple GPU) or `cuda`. CPU is fast enough (~5 ms per decision) |
 | `--port` | `5555` | The mod always connects to 5555 |
