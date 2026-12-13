@@ -2,7 +2,9 @@
 
 Run from anywhere:  python ml/clean.py
 
-What goes in:   ml/data/raw/demo_*.csv   (one or more fights per file, one row per 15 Hz step)
+What goes in:   ml/data/raw/demo_*.csv    your recorded fights (one row per 15 Hz step)
+                ml/data/raw/tkover_*.csv  take-overs: you rescuing the AI mid-fight
+                (ai_*.csv, the AI's own runs, are NOT used)
 What comes out: ml/data/processed/terraria_eoc_clean.npz
 
 Each fight ("episode") is cut down to the part where the boss is alive, checked, split into
@@ -86,9 +88,13 @@ def clean_episode(g, target_boss_max_hp, min_active_steps):
     if len(active_idx) < min_active_steps:
         return None, None  # silently skipped: not worth a line in the table
 
-    # Different boss HP = different difficulty, which would confuse the model.
-    boss_max_hp = int(g.loc[active_idx, "boss_hp"].max())
-    if target_boss_max_hp is not None and boss_max_hp != target_boss_max_hp:
+    # Different boss max HP = different difficulty, which would confuse the model.
+    # Max HP = HP / HP ratio (b_hp). This works even when recording started mid-fight (take-overs),
+    # where the highest HP seen is below the max. Median, because b_hp is rounded to 4 decimals.
+    alive = g.loc[active_idx]
+    ratio_ok = alive["b_hp"] > 0.05
+    boss_max_hp = int(round((alive["boss_hp"][ratio_ok] / alive["b_hp"][ratio_ok]).median()))
+    if target_boss_max_hp is not None and abs(boss_max_hp - target_boss_max_hp) > 0.01 * target_boss_max_hp:
         return None, f"skipped_hp_{boss_max_hp}"
 
     # From the first to the last boss-alive row, plus the row where the boss dies (done == 1).
@@ -144,11 +150,11 @@ def clean_episode(g, target_boss_max_hp, min_active_steps):
 # 4. Clean all files and save
 # ──────────────────────────────────────────────────────────────────────────────
 
-def clean(csv_pattern, output_npz, target_boss_max_hp=2800, min_active_steps=100):
-    files = sorted(glob.glob(str(csv_pattern)))
-    print(f"Found {len(files)} files matching {csv_pattern}")
+def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=100):
+    files = sorted({f for pattern in csv_patterns for f in glob.glob(str(pattern))})
+    print(f"Found {len(files)} files matching {' '.join(map(str, csv_patterns))}")
     if not files:
-        raise SystemExit("No demo files found. Copy demo_*.csv into ml/data/raw/ first.")
+        raise SystemExit("No demo files found. Copy demo_*.csv / tkover_*.csv into ml/data/raw/ first.")
 
     kept = {"ego_boss": [], "threats": [], "threat_mask": [], "actions": [], "aux": []}
     ep_lengths, outcomes, manifest = [], [], []
@@ -205,14 +211,15 @@ def clean(csv_pattern, output_npz, target_boss_max_hp=2800, min_active_steps=100
         eb_mean=eb_mean,
         eb_std=eb_std,
     )
-    wins = sum(o == 1 for o in outcomes)
-    print(f"\nSaved {output_npz}: {len(ep_lengths)} episodes ({wins} wins, {len(outcomes) - wins} losses), "
-          f"{len(merged['ego_boss'])} steps.")
+    wins, deaths = outcomes.count(1), outcomes.count(-1)
+    print(f"\nSaved {output_npz}: {len(ep_lengths)} episodes ({wins} wins, {deaths} deaths, "
+          f"{len(outcomes) - wins - deaths} unfinished), {len(merged['ego_boss'])} steps.")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--raw", default=HERE / "data/raw/demo_*.csv", help="glob of demo CSVs")
+    p.add_argument("--raw", nargs="+", default=[HERE / "data/raw/demo_*.csv", HERE / "data/raw/tkover_*.csv"],
+                   help="one or more file patterns to read (default: demos and take-overs in data/raw/)")
     p.add_argument("--out", default=HERE / "data/processed/terraria_eoc_clean.npz")
     p.add_argument("--boss-hp", type=int, default=2800, help="keep only fights with this boss max HP; 0 = keep all")
     p.add_argument("--min-steps", type=int, default=100, help="drop fights shorter than this many steps")
