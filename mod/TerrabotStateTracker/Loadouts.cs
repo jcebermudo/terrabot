@@ -8,14 +8,17 @@ namespace TerrabotStateTracker
 {
 	/// <summary>A fixed set of stats and gear, so every fight against one boss starts the same.</summary>
 	/// <param name="Armor">Head, body, legs.</param>
-	public record Loadout(string Name, int MaxLife, int MaxMana, int Weapon, int Ammo, int[] Armor, int[] Accessories);
+	/// <param name="Extras">Other items and their stack sizes, placed in the hotbar after the weapon.</param>
+	public record Loadout(string Name, int MaxLife, int MaxMana, int Weapon, int Ammo, int[] Armor, int[] Accessories,
+		(int Type, int Stack)[] Extras);
 
 	public static class Loadouts
 	{
 		public static readonly Loadout[] All = {
 			new("Eye of Cthulhu", 100, 1, ItemID.GoldBow, ItemID.FlamingArrow,
 				new int[] { ItemID.GoldHelmet, ItemID.GoldChainmail, ItemID.GoldGreaves },
-				new int[] { ItemID.HermesBoots, ItemID.CloudinaBottle, ItemID.Shackle, ItemID.BandofRegeneration }),
+				new int[] { ItemID.HermesBoots, ItemID.CloudinaBottle, ItemID.Shackle, ItemID.BandofRegeneration },
+				new (int, int)[] { (ItemID.SuspiciousLookingEye, 9999) }),           // to summon the boss
 		};
 
 		/// <summary>The set applied last, or null (reset when leaving the world). Its ammo is never used up,
@@ -39,6 +42,10 @@ namespace TerrabotStateTracker
 			p.inventory[0].SetDefaults(l.Weapon);                // hotbar slot 1
 			p.inventory[54].SetDefaults(l.Ammo);                 // first ammo slot
 			p.inventory[54].stack = p.inventory[54].maxStack;
+			for (int k = 0; k < l.Extras.Length; k++) {
+				p.inventory[1 + k].SetDefaults(l.Extras[k].Type);  // hotbar slots 2, 3, ...
+				p.inventory[1 + k].stack = l.Extras[k].Stack;
+			}
 			for (int k = 0; k < l.Armor.Length; k++)
 				p.armor[k].SetDefaults(l.Armor[k]);              // armor slots 0-2
 			for (int k = 0; k < l.Accessories.Length; k++)
