@@ -3,7 +3,8 @@
 **Goal:** one model that can beat a boss whatever state the player is in: any gear, any HP, any buffs or debuffs,
 with or without potions, in the boss's natural environment.
 
-`PLAN.md` covers the next few weeks on the Eye of Cthulhu. This file is the long view.
+`PLAN.md` covers the next few weeks on the Eye of Cthulhu. This file is the long view. The model design for it is
+explained in [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md).
 
 ## Where we are
 

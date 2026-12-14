@@ -1,6 +1,6 @@
 # Model architecture
 
-How the Terrabot model is built, how it learns, and how it decides what to do. Code: [`ml/model.py`](../ml/model.py) (the model), [`ml/train.py`](../ml/train.py) (training), [`ml/server.py`](../ml/server.py) (playing).
+How the Terrabot model is built, how it learns, and how it decides what to do. This is today's model; the planned next version is taught in [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md). Code: [`ml/model.py`](../ml/model.py) (the model), [`ml/train.py`](../ml/train.py) (training), [`ml/server.py`](../ml/server.py) (playing).
 
 ## The short version
 

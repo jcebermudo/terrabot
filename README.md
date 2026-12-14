@@ -21,7 +21,7 @@ An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by
 |---|---|
 | `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, loadouts, recorder, AI client |
 | `ml/` | The Python side: data cleaning, training, and the AI server. See [`ml/README.md`](ml/README.md) |
-| `notes/` | [How the model works](notes/ARCHITECTURE.md), [the action plan](notes/PLAN.md), [the long-term roadmap](notes/ROADMAP.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
+| `notes/` | [How the model works](notes/ARCHITECTURE.md), [the new design](notes/ARCHITECTURE_V2.md), [the action plan](notes/PLAN.md), [the long-term roadmap](notes/ROADMAP.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
 
 ## The full loop at a glance
 
