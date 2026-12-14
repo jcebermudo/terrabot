@@ -1,15 +1,14 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
-using System.Text;
-using System.Threading.Tasks;
+// TerrabotStateTracker.cs: the mod's entry point.
+//
+// tModLoader needs exactly one class that extends Mod. It has nothing to do here:
+// the real work is in StateDebugSystem (runs every tick), GameStateSnapshot (reads the game),
+// DemoRecorder and RawState (CSV recording), AgentClient (AI play), Loadouts and StateDebugOverlay (HUD).
+
 using Terraria.ModLoader;
 
 namespace TerrabotStateTracker
 {
-	// Please read https://github.com/tModLoader/tModLoader/wiki/Basic-tModLoader-Modding-Guide#mod-skeleton-contents for more information about the various files in a mod.
 	public class TerrabotStateTracker : Mod
 	{
-
 	}
 }

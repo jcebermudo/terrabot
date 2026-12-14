@@ -1,3 +1,12 @@
+// StateDebugSystem.cs: the hub that runs everything once per tick.
+//
+// tModLoader calls this ModSystem automatically. Each tick it:
+//   1. reads the keybinds (F8 HUD, F9 arena center, P record, O AI),
+//   2. takes a fresh GameStateSnapshot,
+//   3. feeds it to the three recorders (demo, AI run, take-over).
+// It also adds the HUD (StateDebugOverlay) to the game's UI layers,
+// and cleans up when you leave the world or the mod unloads.
+
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Input;
@@ -9,14 +18,17 @@ namespace TerrabotStateTracker
 {
 	public class StateDebugSystem : ModSystem
 	{
+		// ── 1. Keybinds and state ───────────────────────────────────────────
+
 		public static ModKeybind ToggleHudKeybind { get; private set; }
 		public static ModKeybind SetArenaCenterKeybind { get; private set; }
 		public static ModKeybind ToggleRecordKeybind { get; private set; }
 		public static ModKeybind ToggleAgentKeybind { get; private set; }
 
+		/// <summary>Records your demos (the Record button / P key).</summary>
 		public DemoRecorder Recorder { get; } = new DemoRecorder();
 
-		/// <summary>Latest snapshot; the future AI bridge can read this directly.</summary>
+		/// <summary>Latest snapshot. AgentClient reads it to feed the AI.</summary>
 		public static GameStateSnapshot Snapshot { get; private set; } = new GameStateSnapshot();
 
 		public static float ArenaHalfWidth = 1600f;
@@ -24,6 +36,8 @@ namespace TerrabotStateTracker
 
 		bool showHud = true;
 		Vector2? arenaCenter; // null until set; defaults to the player's spawn position
+
+		// ── 2. Loading, unloading, entering and leaving a world ─────────────
 
 		public override void Load()
 		{
@@ -54,6 +68,8 @@ namespace TerrabotStateTracker
 			AgentClient.Disconnect();
 			AgentClient.StopTakeover();
 		}
+
+		// ── 3. Every tick ───────────────────────────────────────────────────
 
 		public override void PostUpdateEverything()
 		{
@@ -88,8 +104,11 @@ namespace TerrabotStateTracker
 			Main.NewText($"Arena center set ({center.X / 16f:F0}, {center.Y / 16f:F0} tiles)", Color.LightGreen);
 		}
 
+		// ── 4. Adding the HUD to the screen ─────────────────────────────────
+
 		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 		{
+			// Draw just under the mouse tooltip, so the HUD never covers it.
 			int index = layers.FindIndex(l => l.Name == "Vanilla: Mouse Text");
 			if (index < 0)
 				return;

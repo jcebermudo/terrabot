@@ -1,3 +1,12 @@
+// StateDebugOverlay.cs: the on-screen debug HUD.
+//
+// StateDebugSystem calls three draw methods each frame:
+//   Draw          - the main panel: snapshot values plus Record / Extract / AI Play / Take Over buttons
+//   DrawLoadouts  - one button per loadout (Loadouts.cs), next to the main panel
+//   DrawTileGrid  - the 16x16 tile grid the recorder saves, below the main panel
+// Only drawing and clicks live here. Delete this file (and the layer in StateDebugSystem)
+// to remove the HUD; the reader and recorders don't depend on it.
+
 using System.Collections.Generic;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -11,62 +20,45 @@ namespace TerrabotStateTracker
 	/// <summary>Draw + clicks only. Delete this file (and the layer in StateDebugSystem) to remove the HUD; the reader and recorder don't depend on it.</summary>
 	public static class StateDebugOverlay
 	{
+		// ── 1. Layout settings and colors ───────────────────────────────────
+
 		const float Scale = 0.8f;
 		const int Pad = 6;
 		const int ButtonPadX = 12;
 		const int ButtonGap = 8;
+		const int Cell = 6; // tile grid square size, in pixels
+
+		static readonly Color ButtonIdle = new(60, 70, 110);
+
+		/// <summary>Colors for tile codes 1-6 (index 0 unused). Air is not drawn.</summary>
+		static readonly Color[] TileColors = {
+			Color.Transparent,
+			new Color(139, 90, 43),   // 1 safe solid: brown
+			Color.Transparent,        // 2 air
+			new Color(210, 180, 140), // 3 platform: tan
+			new Color(60, 120, 255),  // 4 water: blue
+			Color.Red,                // 5 dangerous block
+			Color.Orange,             // 6 lava
+		};
 
 		/// <summary>Click the header to collapse/expand. UI-only state.</summary>
 		public static bool Collapsed;
+
+		// ── 2. Main panel ───────────────────────────────────────────────────
 
 		/// <summary>Draws the debug panel and returns its box.</summary>
 		public static Rectangle Draw(SpriteBatch sb, GameStateSnapshot s, Vector2 arenaCenter, DemoRecorder rec)
 		{
 			var font = FontAssets.MouseText.Value;
 			Texture2D pixel = TextureAssets.MagicPixel.Value;
-			Color head = Color.Gold, body = Color.White;
 
-			var lines = new List<(string text, Color color)>();
-			string recTag = rec.IsRecording ? $"  REC {rec.RowCount}" : "";
-			lines.Add(((Collapsed ? "[+] STATE DEBUG" : "[-] STATE DEBUG") + recTag, rec.IsRecording ? Color.Red : Color.Cyan));
+			var lines = BuildPanelLines(s, arenaCenter, rec, out int buttonRow);
 
-			int buttonRow = -1;
-			if (!Collapsed) {
-				string ai = AgentClient.Enabled ? "   AI: ON" : AgentClient.Takeover.IsRecording ? $"   TAKE-OVER: {AgentClient.Takeover.RowCount}" : "";
-				lines.Add((rec.IsRecording ? $"STATUS: REC   Rows: {rec.RowCount}{ai}" : $"STATUS: IDLE   Rows: {rec.RowCount}{ai}", rec.IsRecording ? Color.Red : AgentClient.Enabled ? Color.LimeGreen : Color.Gray));
-				buttonRow = lines.Count;
-				lines.Add((" ", body)); // reserved row for the buttons
-
-				PlayerState p = s.Player;
-				lines.Add(("PLAYER", head));
-				lines.Add(($"pos  {p.PosX:F2}, {p.PosY:F2}   vel  {p.VelX:F2}, {p.VelY:F2}", body));
-				lines.Add(($"hp {p.HpRatio:F2}   wings {p.WingRatio:F2}   dash {p.DashDelay:F2}", body));
-				lines.Add(($"grounded {p.Grounded}   immune {p.Immune}   weaponReady {p.WeaponReady}", body));
-				lines.Add(($"arena center {arenaCenter.X / 16f:F0}, {arenaCenter.Y / 16f:F0} (tiles)", Color.Gray));
-
-				if (s.HasBoss) {
-					BossState b = s.Boss;
-					lines.Add(($"BOSS: {b.Name}", head));
-					lines.Add(($"rel  {b.Dx:F2}, {b.Dy:F2}   vel  {b.Vx:F2}, {b.Vy:F2}", body));
-					lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2} (raw)   dir {b.Direction}   visible {b.Visible}", body));
-				}
-				else {
-					lines.Add(("BOSS: None", head));
-				}
-
-				lines.Add(($"THREATS ({s.Threats.Count}/{GameStateSnapshot.MaxThreats})", head));
-				foreach (ThreatState t in s.Threats)
-					lines.Add(($"{(t.IsProjectile ? "proj" : "npc ")}  d {t.Dx:F2}, {t.Dy:F2}   v {t.Vx:F2}, {t.Vy:F2}", body));
-			}
-
-			string recLabel = rec.IsRecording ? "Stop" : "Record";
-			const string extractLabel = "Extract";
-			string aiLabel = AgentClient.Enabled ? "Stop AI" : "AI Play";
-			int recW = (int)(font.MeasureString(recLabel).X * Scale) + ButtonPadX * 2;
-			int extW = (int)(font.MeasureString(extractLabel).X * Scale) + ButtonPadX * 2;
-			int aiW = (int)(font.MeasureString("Stop AI").X * Scale) + ButtonPadX * 2;
-			string tkLabel = AgentClient.Takeover.IsRecording ? "Stop Take Over" : "Take Over";
-			int tkW = (int)(font.MeasureString("Stop Take Over").X * Scale) + ButtonPadX * 2;
+			// Fixed button widths (sized for the longer label) so they don't jump around when toggled.
+			int recW = ButtonWidth(font, rec.IsRecording ? "Stop" : "Record");
+			int extW = ButtonWidth(font, "Extract");
+			int aiW = ButtonWidth(font, "Stop AI");
+			int tkW = ButtonWidth(font, "Stop Take Over");
 
 			float lineH = font.LineSpacing * Scale;
 			float width = 0f;
@@ -102,72 +94,68 @@ namespace TerrabotStateTracker
 				var extRect = new Rectangle(recRect.Right + ButtonGap, y, extW, h);
 				var aiRect = new Rectangle(extRect.Right + ButtonGap, y, aiW, h);
 				var tkRect = new Rectangle(aiRect.Right + ButtonGap, y, tkW, h);
-
-				Color recFill = rec.IsRecording ? new Color(190, 40, 40) : new Color(60, 70, 110);
-				if (DrawButton(sb, font, recRect, recLabel, recFill, mouse) && clicked)
-					rec.Toggle();
-				if (DrawButton(sb, font, extRect, extractLabel, new Color(60, 70, 110), mouse) && clicked)
-					rec.ExtractToCsv();
-				Color aiFill = AgentClient.Enabled ? new Color(40, 150, 60) : new Color(60, 70, 110);
-				if (DrawButton(sb, font, aiRect, aiLabel, aiFill, mouse) && clicked)
-					AgentClient.Toggle();
-				Color tkFill = AgentClient.Takeover.IsRecording ? new Color(200, 120, 30) : new Color(60, 70, 110);
-				if (DrawButton(sb, font, tkRect, tkLabel, tkFill, mouse) && clicked)
-					AgentClient.ToggleTakeover();
+				DrawPanelButtons(sb, font, rec, recRect, extRect, aiRect, tkRect, mouse, clicked);
 			}
 			return box;
 		}
 
-		const int Cell = 6;
-
-		/// <summary>Colors for tile codes 1-6 (index 0 unused). Air is not drawn.</summary>
-		static readonly Color[] TileColors = {
-			Color.Transparent,
-			new Color(139, 90, 43),   // 1 safe solid: brown
-			Color.Transparent,        // 2 air
-			new Color(210, 180, 140), // 3 platform: tan
-			new Color(60, 120, 255),  // 4 water: blue
-			Color.Red,                // 5 dangerous block
-			Color.Orange,             // 6 lava
-		};
-
-		/// <summary>The 16x16 tile grid the recorder saves, as colored squares. The player's cell is outlined.</summary>
-		public static void DrawTileGrid(SpriteBatch sb, GameStateSnapshot s, Vector2 origin)
+		/// <summary>The panel's text lines. buttonRow is the blank line kept for the buttons, or -1 when collapsed.</summary>
+		static List<(string text, Color color)> BuildPanelLines(GameStateSnapshot s, Vector2 arenaCenter, DemoRecorder rec, out int buttonRow)
 		{
-			Texture2D pixel = TextureAssets.MagicPixel.Value;
-			int n = GameStateSnapshot.TileGrid;
-			var box = new Rectangle((int)origin.X, (int)origin.Y, n * Cell + Pad * 2, n * Cell + Pad * 2);
-			sb.Draw(pixel, box, Color.Black * 0.6f);
-			for (int r = 0; r < n; r++)
-				for (int c = 0; c < n; c++) {
-					int code = s.Tiles[r * n + c];
-					if (code > 0 && code < TileColors.Length)
-						sb.Draw(pixel, new Rectangle(box.X + Pad + c * Cell, box.Y + Pad + r * Cell, Cell - 1, Cell - 1), TileColors[code]);
-				}
-			// Player's cell: row 8, col 8.
-			var p = new Rectangle(box.X + Pad + n / 2 * Cell - 1, box.Y + Pad + n / 2 * Cell - 1, Cell + 1, Cell + 1);
-			foreach (Rectangle edge in new[] {
-				new Rectangle(p.X, p.Y, p.Width, 1), new Rectangle(p.X, p.Bottom - 1, p.Width, 1),
-				new Rectangle(p.X, p.Y, 1, p.Height), new Rectangle(p.Right - 1, p.Y, 1, p.Height) })
-				sb.Draw(pixel, edge, Color.Lime);
+			Color head = Color.Gold, body = Color.White;
+			var lines = new List<(string text, Color color)>();
+			string recTag = rec.IsRecording ? $"  REC {rec.RowCount}" : "";
+			lines.Add(((Collapsed ? "[+] STATE DEBUG" : "[-] STATE DEBUG") + recTag, rec.IsRecording ? Color.Red : Color.Cyan));
+
+			buttonRow = -1;
+			if (Collapsed)
+				return lines;
+
+			string ai = AgentClient.Enabled ? "   AI: ON" : AgentClient.Takeover.IsRecording ? $"   TAKE-OVER: {AgentClient.Takeover.RowCount}" : "";
+			lines.Add((rec.IsRecording ? $"STATUS: REC   Rows: {rec.RowCount}{ai}" : $"STATUS: IDLE   Rows: {rec.RowCount}{ai}", rec.IsRecording ? Color.Red : AgentClient.Enabled ? Color.LimeGreen : Color.Gray));
+			buttonRow = lines.Count;
+			lines.Add((" ", body));
+
+			PlayerState p = s.Player;
+			lines.Add(("PLAYER", head));
+			lines.Add(($"pos  {p.PosX:F2}, {p.PosY:F2}   vel  {p.VelX:F2}, {p.VelY:F2}", body));
+			lines.Add(($"hp {p.HpRatio:F2}   wings {p.WingRatio:F2}   dash {p.DashDelay:F2}", body));
+			lines.Add(($"grounded {p.Grounded}   immune {p.Immune}   weaponReady {p.WeaponReady}", body));
+			lines.Add(($"arena center {arenaCenter.X / 16f:F0}, {arenaCenter.Y / 16f:F0} (tiles)", Color.Gray));
+
+			if (s.HasBoss) {
+				BossState b = s.Boss;
+				lines.Add(($"BOSS: {b.Name}", head));
+				lines.Add(($"rel  {b.Dx:F2}, {b.Dy:F2}   vel  {b.Vx:F2}, {b.Vy:F2}", body));
+				lines.Add(($"hp {b.HpRatio:F2}   ai0 {b.Ai0:F2}   ai1 {b.Ai1:F2} (raw)   dir {b.Direction}   visible {b.Visible}", body));
+			}
+			else {
+				lines.Add(("BOSS: None", head));
+			}
+
+			lines.Add(($"THREATS ({s.Threats.Count}/{GameStateSnapshot.MaxThreats})", head));
+			foreach (ThreatState t in s.Threats)
+				lines.Add(($"{(t.IsProjectile ? "proj" : "npc ")}  d {t.Dx:F2}, {t.Dy:F2}   v {t.Vx:F2}, {t.Vy:F2}", body));
+			return lines;
 		}
 
-		/// <summary>Mouse position in UI space, and whether the left button was just clicked.</summary>
-		static Point PanelMouse(Rectangle box, out bool clicked)
+		static void DrawPanelButtons(SpriteBatch sb, DynamicSpriteFont font, DemoRecorder rec,
+			Rectangle recRect, Rectangle extRect, Rectangle aiRect, Rectangle tkRect, Point mouse, bool clicked)
 		{
-			// This layer is drawn with UI scaling, so bring the mouse into the same space.
-			// Use the real mouse: while the AI plays it moves Main.mouseX/Y to aim.
-			var realMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
-			Point mouse = Vector2.Transform(realMouse, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
-			clicked = Main.mouseLeft && Main.mouseLeftRelease;
-
-			// Keep clicks on the panel from swinging/firing the held item.
-			// Not while the AI plays: mouseInterface makes Terraria block item use until attack is released,
-			// and the AI holds attack, so it would never fire again.
-			if (box.Contains(mouse) && !AgentClient.Enabled)
-				Main.LocalPlayer.mouseInterface = true;
-			return mouse;
+			Color recFill = rec.IsRecording ? new Color(190, 40, 40) : ButtonIdle;
+			if (DrawButton(sb, font, recRect, rec.IsRecording ? "Stop" : "Record", recFill, mouse) && clicked)
+				rec.Toggle();
+			if (DrawButton(sb, font, extRect, "Extract", ButtonIdle, mouse) && clicked)
+				rec.ExtractToCsv();
+			Color aiFill = AgentClient.Enabled ? new Color(40, 150, 60) : ButtonIdle;
+			if (DrawButton(sb, font, aiRect, AgentClient.Enabled ? "Stop AI" : "AI Play", aiFill, mouse) && clicked)
+				AgentClient.Toggle();
+			Color tkFill = AgentClient.Takeover.IsRecording ? new Color(200, 120, 30) : ButtonIdle;
+			if (DrawButton(sb, font, tkRect, AgentClient.Takeover.IsRecording ? "Stop Take Over" : "Take Over", tkFill, mouse) && clicked)
+				AgentClient.ToggleTakeover();
 		}
+
+		// ── 3. Loadout panel ────────────────────────────────────────────────
 
 		/// <summary>Loadout waiting for its second click, or -1. Expires after 5 s, so a click made long ago
 		/// (then the HUD hidden, or the world left) can't turn a later single click into a wipe.</summary>
@@ -206,7 +194,7 @@ namespace TerrabotStateTracker
 			for (int i = 0; i < Loadouts.All.Length; i++) {
 				pos.Y += lineH + ButtonGap;
 				var r = new Rectangle((int)pos.X, (int)pos.Y, (int)width, (int)lineH);
-				Color fill = busy ? new Color(50, 50, 50) : armed == i ? new Color(190, 40, 40) : new Color(60, 70, 110);
+				Color fill = busy ? new Color(50, 50, 50) : armed == i ? new Color(190, 40, 40) : ButtonIdle;
 				if (DrawButton(sb, font, r, armed == i ? confirm : Loadouts.All[i].Name, fill, mouse) && clicked && !busy) {
 					hitAny = true;
 					if (armed == i) {
@@ -222,6 +210,50 @@ namespace TerrabotStateTracker
 			if (clicked && !hitAny)
 				armed = -1; // clicking anywhere else cancels
 		}
+
+		// ── 4. Tile grid ────────────────────────────────────────────────────
+
+		/// <summary>The 16x16 tile grid the recorder saves, as colored squares. The player's cell is outlined.</summary>
+		public static void DrawTileGrid(SpriteBatch sb, GameStateSnapshot s, Vector2 origin)
+		{
+			Texture2D pixel = TextureAssets.MagicPixel.Value;
+			int n = GameStateSnapshot.TileGrid;
+			var box = new Rectangle((int)origin.X, (int)origin.Y, n * Cell + Pad * 2, n * Cell + Pad * 2);
+			sb.Draw(pixel, box, Color.Black * 0.6f);
+			for (int r = 0; r < n; r++)
+				for (int c = 0; c < n; c++) {
+					int code = s.Tiles[r * n + c];
+					if (code > 0 && code < TileColors.Length)
+						sb.Draw(pixel, new Rectangle(box.X + Pad + c * Cell, box.Y + Pad + r * Cell, Cell - 1, Cell - 1), TileColors[code]);
+				}
+			// Player's cell: row 8, col 8.
+			var p = new Rectangle(box.X + Pad + n / 2 * Cell - 1, box.Y + Pad + n / 2 * Cell - 1, Cell + 1, Cell + 1);
+			foreach (Rectangle edge in new[] {
+				new Rectangle(p.X, p.Y, p.Width, 1), new Rectangle(p.X, p.Bottom - 1, p.Width, 1),
+				new Rectangle(p.X, p.Y, 1, p.Height), new Rectangle(p.Right - 1, p.Y, 1, p.Height) })
+				sb.Draw(pixel, edge, Color.Lime);
+		}
+
+		// ── 5. Shared helpers: mouse and buttons ────────────────────────────
+
+		/// <summary>Mouse position in UI space, and whether the left button was just clicked.</summary>
+		static Point PanelMouse(Rectangle box, out bool clicked)
+		{
+			// This layer is drawn with UI scaling, so bring the mouse into the same space.
+			// Use the real mouse: while the AI plays it moves Main.mouseX/Y to aim.
+			var realMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
+			Point mouse = Vector2.Transform(realMouse, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
+			clicked = Main.mouseLeft && Main.mouseLeftRelease;
+
+			// Keep clicks on the panel from swinging/firing the held item.
+			// Not while the AI plays: mouseInterface makes Terraria block item use until attack is released,
+			// and the AI holds attack, so it would never fire again.
+			if (box.Contains(mouse) && !AgentClient.Enabled)
+				Main.LocalPlayer.mouseInterface = true;
+			return mouse;
+		}
+
+		static int ButtonWidth(DynamicSpriteFont font, string label) => (int)(font.MeasureString(label).X * Scale) + ButtonPadX * 2;
 
 		/// <summary>Draws a button and returns true if the mouse is over it.</summary>
 		static bool DrawButton(SpriteBatch sb, DynamicSpriteFont font, Rectangle r, string label, Color fill, Point mouse)

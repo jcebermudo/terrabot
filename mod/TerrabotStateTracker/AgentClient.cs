@@ -1,3 +1,12 @@
+// AgentClient.cs: lets the trained AI play.
+//
+// It talks to the Python server (ml/server.py) over a local TCP connection.
+// Every few ticks it sends the 59 numbers from GameStateSnapshot.ToFloatArray()
+// and gets back 7 numbers saying what to press. It then presses those buttons for the player.
+//
+// It also owns two recorders (DemoRecorder): one logs every AI run, the other logs your play
+// when you take over from the AI. StateDebugSystem ticks them; StateDebugOverlay has the buttons.
+
 using System;
 using System.Net.Sockets;
 using System.Threading;
@@ -10,16 +19,20 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// TCP client for ml/server.py. Every DemoRecorder.SampleEveryTicks ticks (15 Hz, same as the demos)
-	/// it sends the 59-float snapshot and receives 6 action floats:
-	/// move_x, jump, dash, attack, aim_dx, aim_dy. The network call runs on a background task,
+	/// it sends the 59-float snapshot and receives 7 action floats:
+	/// move_x, jump, dash, attack, aim_dx, aim_dy, heal. The network call runs on a background task,
 	/// so the game never waits; the last received action is held until the next one arrives.
 	/// Floats go over the wire in machine byte order, which is little-endian on every platform tML runs on.
 	/// </summary>
 	public static class AgentClient
 	{
+		// ── 1. Settings and state ───────────────────────────────────────────
+
 		const string Host = "127.0.0.1";
 		const int Port = 5555;
-		static readonly float[] Idle = { 0f, 0f, 0f, 0f, 1f, 0f };
+		const int ActionSize = 7;
+		/// <summary>Do nothing, aim right. Used until the first reply arrives.</summary>
+		static readonly float[] Idle = { 0f, 0f, 0f, 0f, 1f, 0f, 0f };
 
 		public static bool Enabled { get; private set; }
 
@@ -35,12 +48,15 @@ namespace TerrabotStateTracker
 
 		static TcpClient client;
 		static NetworkStream stream;
-		static int inFlight;       // 1 while a background request is running
-		static volatile bool lost; // set by the background task, reported on the main thread
+		static int requestInFlight;      // 1 while a background request is running (used with Interlocked)
+		static volatile bool connectionLost; // set by the background task, reported on the main thread
 		static int ticks;
-		static bool heldAttack;
+		static bool attackHeldLastTick;
+		// The latest action from the server. Written by the background task, read by the game thread.
 		static readonly float[] action = (float[])Idle.Clone();
 		static readonly object actionLock = new();
+
+		// ── 2. Turning the AI on and off ────────────────────────────────────
 
 		public static void Toggle()
 		{
@@ -57,7 +73,7 @@ namespace TerrabotStateTracker
 				lock (actionLock)
 					Array.Copy(Idle, action, Idle.Length);
 				ticks = 0;
-				lost = false;
+				connectionLost = false;
 				Log.Start();
 				Enabled = true;
 				Main.NewText($"AI agent on ({Host}:{Port})", Color.LimeGreen);
@@ -67,6 +83,22 @@ namespace TerrabotStateTracker
 				Main.NewText("AI agent: can't connect. Start ml/server.py first.", Color.OrangeRed);
 			}
 		}
+
+		/// <summary>Turns the AI off, saves its run log, and closes the connection.</summary>
+		public static void Disconnect()
+		{
+			Enabled = false;
+			if (Log.IsRecording) {
+				Log.Stop();
+				Log.ExtractToCsv();
+			}
+			stream?.Dispose();
+			client?.Dispose();
+			stream = null;
+			client = null;
+		}
+
+		// ── 3. Take-over recording ──────────────────────────────────────────
 
 		/// <summary>HUD Take Over button: first click stops the AI and starts recording you, second click saves.</summary>
 		public static void ToggleTakeover()
@@ -91,52 +123,49 @@ namespace TerrabotStateTracker
 			Takeover.ExtractToCsv();
 		}
 
-		public static void Disconnect()
-		{
-			Enabled = false;
-			if (Log.IsRecording) {
-				Log.Stop();
-				Log.ExtractToCsv();
-			}
-			stream?.Dispose();
-			client?.Dispose();
-			stream = null;
-			client = null;
-		}
+		// ── 4. Every tick: ask the server, then press the buttons ───────────
 
 		/// <summary>Called every tick from AgentPlayer.SetControls for the local player.</summary>
 		public static void Tick(Player player)
 		{
-			if (lost) {
+			if (connectionLost) {
 				Disconnect();
 				Main.NewText("AI agent: lost connection to the server", Color.OrangeRed);
 				return;
 			}
 
-			if (++ticks % DemoRecorder.SampleEveryTicks == 0 && Interlocked.CompareExchange(ref inFlight, 1, 0) == 0) {
+			// Only one request at a time: if the last one hasn't answered yet, skip this sample.
+			if (++ticks % DemoRecorder.SampleEveryTicks == 0 && Interlocked.CompareExchange(ref requestInFlight, 1, 0) == 0) {
 				float[] state = StateDebugSystem.Snapshot.ToFloatArray();
-				NetworkStream s = stream;
-				Task.Run(() => Exchange(s, state));
+				NetworkStream currentStream = stream;
+				Task.Run(() => Exchange(currentStream, state));
 			}
 
 			float[] a;
 			lock (actionLock)
 				a = (float[])action.Clone();
+			ApplyAction(player, a);
+		}
 
+		/// <summary>Turns the 7 action numbers into the player's controls and cursor position.</summary>
+		static void ApplyAction(Player player, float[] a)
+		{
 			player.controlLeft = a[0] < -0.5f;
 			player.controlRight = a[0] > 0.5f;
 			player.controlJump = a[1] > 0.5f;
 			// AI runs showed the weapon fires right after a fresh press, then sits idle while attack stays held.
 			// So when the weapon is idle and attack was already held, release for one tick to re-press.
 			bool attack = a[3] > 0.5f;
-			if (attack && heldAttack && player.itemAnimation == 0)
+			if (attack && attackHeldLastTick && player.itemAnimation == 0)
 				attack = false;
-			heldAttack = attack;
+			attackHeldLastTick = attack;
 			player.controlUseItem = attack;
 			// Clicking a UI element (like the AI Play button) sets delayUseItem, which blocks item use until
 			// attack is released. The AI holds attack, so clear it or the player never fires.
 			player.delayUseItem = false;
 			// a[2] (dash) is ignored: the demos never dash and the server always sends 0.
+			// Quick Heal drinks a potion on the press, not while held, and potion sickness blocks spamming anyway.
+			player.controlQuickHeal = a[6] > 0.5f;
 
 			// Point the cursor 200 px from the player along the aim vector (same direction the recorder logs).
 			Vector2 aim = player.Center - Main.screenPosition + new Vector2(a[4], a[5]) * 200f;
@@ -144,6 +173,9 @@ namespace TerrabotStateTracker
 			Main.mouseY = (int)Math.Clamp(aim.Y, 0, Main.screenHeight - 1);
 		}
 
+		// ── 5. The network exchange (runs on a background task) ─────────────
+
+		/// <summary>Sends the state floats, waits for 7 action floats, and stores them as the new action.</summary>
 		static void Exchange(NetworkStream s, float[] state)
 		{
 			try {
@@ -151,24 +183,25 @@ namespace TerrabotStateTracker
 				Buffer.BlockCopy(state, 0, send, 0, send.Length);
 				s.Write(send, 0, send.Length);
 
-				var reply = new byte[6 * sizeof(float)];
+				var reply = new byte[ActionSize * sizeof(float)];
 				s.ReadExactly(reply, 0, reply.Length);
-				var a = new float[6];
-				Buffer.BlockCopy(reply, 0, a, 0, reply.Length);
+				var received = new float[ActionSize];
+				Buffer.BlockCopy(reply, 0, received, 0, reply.Length);
 				lock (actionLock)
-					Array.Copy(a, action, 6);
+					Array.Copy(received, action, ActionSize);
 			}
 			catch (Exception) {
 				// Only report if this is still the live connection (not one we closed on purpose).
 				if (s == stream)
-					lost = true;
+					connectionLost = true;
 			}
 			finally {
-				Interlocked.Exchange(ref inFlight, 0);
+				Interlocked.Exchange(ref requestInFlight, 0);
 			}
 		}
 	}
 
+	/// <summary>Hooks AgentClient into the game's per-tick control step.</summary>
 	public class AgentPlayer : ModPlayer
 	{
 		public override void SetControls()

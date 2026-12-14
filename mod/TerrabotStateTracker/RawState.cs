@@ -1,3 +1,10 @@
+// RawState.cs: the extra "full state" CSV columns, for the next model.
+//
+// DemoRecorder writes these at the end of every row, after the 59 model inputs and the tile grid.
+// Unlike GameStateSnapshot, nothing here is scaled: positions are world pixels, HP is real HP,
+// items and buffs are their game IDs. Python (clean.py) decides how to scale them later.
+// Column list: notes/DATA.md, "Full state". Names and Append() must stay in the same order.
+
 using System;
 using System.Collections.Generic;
 using System.Globalization;
@@ -16,7 +23,12 @@ namespace TerrabotStateTracker
 	/// </summary>
 	public static class RawState
 	{
+		// ── 1. Column layout ────────────────────────────────────────────────
+
 		public const int HotbarSlots = 10, BuffSlots = 22, BossSlots = 16, ThreatSlots = 16;
+
+		/// <summary>Item kinds for the hotbar "kind" column.</summary>
+		public const int Empty = 0, Melee = 1, Ranged = 2, Magic = 3, Summon = 4, HealPotion = 5, Other = 6;
 
 		static readonly string[] PlayerCols = {
 			"pl_x", "pl_y", "pl_vx", "pl_vy", "pl_hp", "pl_hp_max", "pl_defense", "pl_dir",
@@ -31,39 +43,53 @@ namespace TerrabotStateTracker
 			"snow", "desert", "dungeon", "hallow", "beach", "graveyard",
 		};
 
-		/// <summary>Item kinds for the hotbar "kind" column.</summary>
-		public const int Empty = 0, Melee = 1, Ranged = 2, Magic = 3, Summon = 4, HealPotion = 5, Other = 6;
-
+		// Must come after the arrays above: static fields are set up in the order they're written.
 		public static readonly string[] Names = BuildNames();
+
+		static string[] BuildNames()
+		{
+			var names = new List<string>(PlayerCols);
+			for (int i = 0; i < HotbarSlots; i++) foreach (string c in ItemCols) names.Add($"hb{i}_{c}");
+			for (int i = 0; i < BuffSlots; i++) foreach (string c in BuffCols) names.Add($"bf{i}_{c}");
+			for (int i = 0; i < BossSlots; i++) foreach (string c in BossCols) names.Add($"bp{i}_{c}");
+			for (int i = 0; i < ThreatSlots; i++) foreach (string c in ThreatCols) names.Add($"th{i}_{c}");
+			names.Add("ctx_boss_id");
+			foreach (string b in Biomes) names.Add($"ctx_{b}");
+			names.Add("ctx_loadout");
+			names.Add("act_quick_heal");
+			names.Add("act_slot");
+			return names.ToArray();
+		}
+
+		// ── 2. Writing one row ──────────────────────────────────────────────
 
 		/// <summary>Last real hotbar slot (0-9). selectedItem is 58 while an item is held on the mouse cursor.</summary>
 		static int lastSlot;
 
-		static string[] BuildNames()
-		{
-			var n = new List<string>(PlayerCols);
-			for (int i = 0; i < HotbarSlots; i++) foreach (string c in ItemCols) n.Add($"hb{i}_{c}");
-			for (int i = 0; i < BuffSlots; i++) foreach (string c in BuffCols) n.Add($"bf{i}_{c}");
-			for (int i = 0; i < BossSlots; i++) foreach (string c in BossCols) n.Add($"bp{i}_{c}");
-			for (int i = 0; i < ThreatSlots; i++) foreach (string c in ThreatCols) n.Add($"th{i}_{c}");
-			n.Add("ctx_boss_id");
-			foreach (string b in Biomes) n.Add($"ctx_{b}");
-			n.Add("ctx_loadout");
-			n.Add("act_quick_heal");
-			n.Add("act_slot");
-			return n.ToArray();
-		}
-
 		/// <summary>Appends one row of these columns (each preceded by a comma). Empty slots are all zeros.</summary>
 		public static void Append(StringBuilder sb, Player p, int bossNpcIndex, bool quickHeal)
 		{
-			// --- Player: world pixels, real values ---
+			AppendPlayer(sb, p);
+			AppendHotbar(sb, p);
+			AppendBuffs(sb, p);
+			AppendBossPartsAndThreats(sb, p);
+			AppendContext(sb, p, bossNpcIndex);
+
+			// Extra actions
+			Add(sb, quickHeal ? 1 : 0);
+			Add(sb, lastSlot);
+		}
+
+		static void AppendPlayer(StringBuilder sb, Player p)
+		{
 			Add(sb, p.Center.X); Add(sb, p.Center.Y); Add(sb, p.velocity.X); Add(sb, p.velocity.Y);
 			Add(sb, p.statLife); Add(sb, p.statLifeMax2); Add(sb, (int)p.statDefense); Add(sb, p.direction);
 			Add(sb, p.wingTime); Add(sb, p.wingTimeMax); Add(sb, p.AnyExtraJumpUsable() ? 1 : 0);
 			Add(sb, p.maxRunSpeed); Add(sb, p.dashType); Add(sb, p.lifeRegen); Add(sb, p.potionDelay);
+		}
 
-			// --- Hotbar ---
+		static void AppendHotbar(StringBuilder sb, Player p)
+		{
 			if (p.selectedItem < HotbarSlots)
 				lastSlot = p.selectedItem;
 			for (int i = 0; i < HotbarSlots; i++) {
@@ -73,39 +99,45 @@ namespace TerrabotStateTracker
 				Add(sb, it.useTime); Add(sb, it.shootSpeed); Add(sb, it.knockBack); Add(sb, it.healLife);
 				Add(sb, it.stack); Add(sb, i == lastSlot ? 1 : 0);
 			}
+		}
 
-			// --- Buffs: the first 22 active ---
-			int buffs = 0;
-			for (int i = 0; i < p.buffType.Length && buffs < BuffSlots; i++) {
+		/// <summary>The first 22 active buffs, then zeros.</summary>
+		static void AppendBuffs(StringBuilder sb, Player p)
+		{
+			int written = 0;
+			for (int i = 0; i < p.buffType.Length && written < BuffSlots; i++) {
 				if (p.buffType[i] <= 0 || p.buffTime[i] <= 0) continue;
 				Add(sb, p.buffType[i]); Add(sb, p.buffTime[i]);
-				buffs++;
+				written++;
 			}
-			Zeros(sb, (BuffSlots - buffs) * BuffCols.Length);
+			Zeros(sb, (BuffSlots - written) * BuffCols.Length);
+		}
 
-			// --- Boss parts and threats, nearest first ---
-			var parts = new List<(float d, NPC n)>();
-			var threats = new List<(float d, bool proj, int id, Vector2 c, Vector2 v, int dmg)>();
+		/// <summary>Boss parts, then threats, each nearest first.</summary>
+		static void AppendBossPartsAndThreats(StringBuilder sb, Player p)
+		{
+			var parts = new List<(float distSq, NPC npc)>();
+			var threats = new List<(float distSq, bool isProj, int id, Vector2 center, Vector2 velocity, int damage)>();
 			for (int i = 0; i < Main.maxNPCs; i++) {
 				NPC n = Main.npc[i];
 				if (!n.active) continue;
-				float d = Vector2.DistanceSquared(n.Center, p.Center);
+				float distSq = Vector2.DistanceSquared(n.Center, p.Center);
 				if (IsBossPart(n))
-					parts.Add((d, n));
+					parts.Add((distSq, n));
 				else if (!n.friendly && n.damage > 0)
-					threats.Add((d, false, n.type, n.Center, n.velocity, n.damage));
+					threats.Add((distSq, false, n.type, n.Center, n.velocity, n.damage));
 			}
 			for (int i = 0; i < Main.maxProjectiles; i++) {
 				Projectile pr = Main.projectile[i];
 				if (pr.active && pr.hostile && pr.damage > 0)
 					threats.Add((Vector2.DistanceSquared(pr.Center, p.Center), true, pr.type, pr.Center, pr.velocity, pr.damage));
 			}
-			parts.Sort((a, b) => a.d.CompareTo(b.d));
-			threats.Sort((a, b) => a.d.CompareTo(b.d));
+			parts.Sort((a, b) => a.distSq.CompareTo(b.distSq));
+			threats.Sort((a, b) => a.distSq.CompareTo(b.distSq));
 
 			for (int i = 0; i < BossSlots; i++) {
 				if (i >= parts.Count) { Zeros(sb, BossCols.Length); continue; }
-				NPC n = parts[i].n;
+				NPC n = parts[i].npc;
 				Add(sb, n.type); Add(sb, n.Center.X - p.Center.X); Add(sb, n.Center.Y - p.Center.Y);
 				Add(sb, n.velocity.X); Add(sb, n.velocity.Y); Add(sb, n.life); Add(sb, n.lifeMax); Add(sb, n.damage);
 				Add(sb, n.ai[0]); Add(sb, n.ai[1]); Add(sb, n.ai[2]); Add(sb, n.ai[3]);
@@ -115,23 +147,24 @@ namespace TerrabotStateTracker
 			for (int i = 0; i < ThreatSlots; i++) {
 				if (i >= threats.Count) { Zeros(sb, ThreatCols.Length); continue; }
 				var t = threats[i];
-				Add(sb, t.proj ? 1 : 0); Add(sb, t.id); Add(sb, t.c.X - p.Center.X); Add(sb, t.c.Y - p.Center.Y);
-				Add(sb, t.v.X); Add(sb, t.v.Y); Add(sb, t.dmg);
+				Add(sb, t.isProj ? 1 : 0); Add(sb, t.id); Add(sb, t.center.X - p.Center.X); Add(sb, t.center.Y - p.Center.Y);
+				Add(sb, t.velocity.X); Add(sb, t.velocity.Y); Add(sb, t.damage);
 			}
+		}
 
-			// --- Context ---
+		/// <summary>Boss type, biome flags (same order as Biomes), loadout name.</summary>
+		static void AppendContext(StringBuilder sb, Player p, int bossNpcIndex)
+		{
 			Add(sb, bossNpcIndex >= 0 ? Main.npc[bossNpcIndex].type : 0);
-			foreach (bool z in new[] {
+			foreach (bool inZone in new[] {
 				p.ZoneOverworldHeight, p.ZoneDirtLayerHeight, p.ZoneRockLayerHeight, p.ZoneUnderworldHeight, p.ZoneSkyHeight,
 				p.ZoneCorrupt, p.ZoneCrimson, p.ZoneJungle, p.ZoneSnow, p.ZoneDesert, p.ZoneDungeon, p.ZoneHallow,
 				p.ZoneBeach, p.ZoneGraveyard })
-				Add(sb, z ? 1 : 0);
+				Add(sb, inZone ? 1 : 0);
 			sb.Append(',').Append(Loadouts.Active?.Name ?? "none");
-
-			// --- Extra actions ---
-			Add(sb, quickHeal ? 1 : 0);
-			Add(sb, lastSlot);
 		}
+
+		// ── 3. Classifying NPCs and items ───────────────────────────────────
 
 		/// <summary>The boss itself, a segment sharing its health (worm bodies), or an NPC the game counts as a boss.
 		/// Eater of Worlds segments are none of these (each has its own health; the game's list only has the head),
@@ -153,7 +186,10 @@ namespace TerrabotStateTracker
 			return Other;
 		}
 
+		// ── 4. Number formatting ────────────────────────────────────────────
+
 		static void Add(StringBuilder sb, int v) => sb.Append(',').Append(v);
+		// Up to 3 decimals, always with a dot (InvariantCulture), whatever the PC's language.
 		static void Add(StringBuilder sb, float v) => sb.Append(',').Append(v.ToString("0.###", CultureInfo.InvariantCulture));
 		static void Zeros(StringBuilder sb, int count) { for (int i = 0; i < count; i++) sb.Append(",0"); }
 	}
