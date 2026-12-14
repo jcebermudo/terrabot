@@ -1,8 +1,8 @@
 // AgentClient.cs: lets the trained AI play.
 //
 // It talks to the Python server (ml/server.py) over a local TCP connection.
-// Every few ticks it sends the 59 numbers from GameStateSnapshot.ToFloatArray()
-// and gets back 7 numbers saying what to press. It then presses those buttons for the player.
+// On connect it sends the CSV header line. Every few ticks it sends the current state as one CSV row
+// (DemoRecorder.LiveRow, the same columns as the recordings) and gets back 7 numbers saying what to press. It then presses those buttons for the player.
 //
 // It also owns two recorders (DemoRecorder): one logs every AI run, the other logs your play
 // when you take over from the AI. StateDebugSystem ticks them; StateDebugOverlay has the buttons.
@@ -19,7 +19,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// TCP client for ml/server.py. Every DemoRecorder.SampleEveryTicks ticks (15 Hz, same as the demos)
-	/// it sends the 59-float snapshot and receives 7 action floats:
+	/// it sends one CSV row (text, ending in a newline) and receives 7 action floats:
 	/// move_x, jump, dash, attack, aim_dx, aim_dy, heal. The network call runs on a background task,
 	/// so the game never waits; the last received action is held until the next one arrives.
 	/// Floats go over the wire in machine byte order, which is little-endian on every platform tML runs on.
@@ -70,6 +70,8 @@ namespace TerrabotStateTracker
 				client = new TcpClient { NoDelay = true, ReceiveTimeout = 500, SendTimeout = 500 };
 				client.Connect(Host, Port);
 				stream = client.GetStream();
+				byte[] header = System.Text.Encoding.UTF8.GetBytes(DemoRecorder.Header() + "\n");
+				stream.Write(header, 0, header.Length);
 				lock (actionLock)
 					Array.Copy(Idle, action, Idle.Length);
 				ticks = 0;
@@ -78,7 +80,7 @@ namespace TerrabotStateTracker
 				Enabled = true;
 				Main.NewText($"AI agent on ({Host}:{Port})", Color.LimeGreen);
 			}
-			catch (SocketException) {
+			catch (Exception e) when (e is SocketException or System.IO.IOException) {
 				Disconnect();
 				Main.NewText("AI agent: can't connect. Start ml/server.py first.", Color.OrangeRed);
 			}
@@ -136,9 +138,9 @@ namespace TerrabotStateTracker
 
 			// Only one request at a time: if the last one hasn't answered yet, skip this sample.
 			if (++ticks % DemoRecorder.SampleEveryTicks == 0 && Interlocked.CompareExchange(ref requestInFlight, 1, 0) == 0) {
-				float[] state = StateDebugSystem.Snapshot.ToFloatArray();
+				string row = DemoRecorder.LiveRow(player, StateDebugSystem.Snapshot);
 				NetworkStream currentStream = stream;
-				Task.Run(() => Exchange(currentStream, state));
+				Task.Run(() => Exchange(currentStream, row));
 			}
 
 			float[] a;
@@ -175,12 +177,11 @@ namespace TerrabotStateTracker
 
 		// ── 5. The network exchange (runs on a background task) ─────────────
 
-		/// <summary>Sends the state floats, waits for 7 action floats, and stores them as the new action.</summary>
-		static void Exchange(NetworkStream s, float[] state)
+		/// <summary>Sends the state row, waits for 7 action floats, and stores them as the new action.</summary>
+		static void Exchange(NetworkStream s, string row)
 		{
 			try {
-				var send = new byte[state.Length * sizeof(float)];
-				Buffer.BlockCopy(state, 0, send, 0, send.Length);
+				byte[] send = System.Text.Encoding.UTF8.GetBytes(row + "\n");
 				s.Write(send, 0, send.Length);
 
 				var reply = new byte[ActionSize * sizeof(float)];

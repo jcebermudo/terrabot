@@ -203,6 +203,12 @@ namespace TerrabotStateTracker
 			return string.Join(",", cols);
 		}
 
+		static readonly DemoRecorder liveRows = new("live", "Live");
+
+		/// <summary>One row for the AI server, same columns as Header(). Inputs, episode and step are 0:
+		/// the server only reads the state columns. Same code as the recordings, so live = training.</summary>
+		public static string LiveRow(Player player, GameStateSnapshot snap) => liveRows.BuildRow(player, snap, 0);
+
 		string BuildRow(Player player, GameStateSnapshot snap, int done)
 		{
 			float moveX = anyLeft == anyRight ? 0f : (anyLeft ? -1f : 1f);

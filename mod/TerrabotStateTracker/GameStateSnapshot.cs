@@ -2,7 +2,7 @@
 //
 // StateDebugSystem calls Capture() once per tick. The result is used three ways:
 // the HUD shows it (StateDebugOverlay), the recorders write it to CSV (DemoRecorder),
-// and the AI gets it as 59 numbers from ToFloatArray() (AgentClient).
+// and the AI server gets it inside each live row (AgentClient sends DemoRecorder.LiveRow).
 // No drawing, no input, no networking here.
 
 using System;

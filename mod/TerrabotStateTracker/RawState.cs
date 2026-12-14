@@ -25,7 +25,7 @@ namespace TerrabotStateTracker
 	{
 		// ── 1. Column layout ────────────────────────────────────────────────
 
-		public const int HotbarSlots = 10, BuffSlots = 22, BossSlots = 16, ThreatSlots = 16;
+		public const int HotbarSlots = 10, BuffSlots = 22, BossSlots = 16, ThreatSlots = 16, ShotSlots = 16;
 
 		/// <summary>Item kinds for the hotbar "kind" column.</summary>
 		public const int Empty = 0, Melee = 1, Ranged = 2, Magic = 3, Summon = 4, HealPotion = 5, Other = 6;
@@ -38,6 +38,8 @@ namespace TerrabotStateTracker
 		static readonly string[] BuffCols = { "id", "time" };
 		static readonly string[] BossCols = { "id", "dx", "dy", "vx", "vy", "hp", "hp_max", "damage", "ai0", "ai1", "ai2", "ai3", "immune", "visible" };
 		static readonly string[] ThreatCols = { "is_proj", "id", "dx", "dy", "vx", "vy", "damage" };
+		/// <summary>Your own projectiles (arrows, bullets): without them the model can't see a hit on the boss coming.</summary>
+		static readonly string[] ShotCols = { "id", "dx", "dy", "vx", "vy", "damage" };
 		static readonly string[] Biomes = {
 			"surface", "underground", "caverns", "underworld", "sky", "corrupt", "crimson", "jungle",
 			"snow", "desert", "dungeon", "hallow", "beach", "graveyard",
@@ -53,6 +55,7 @@ namespace TerrabotStateTracker
 			for (int i = 0; i < BuffSlots; i++) foreach (string c in BuffCols) names.Add($"bf{i}_{c}");
 			for (int i = 0; i < BossSlots; i++) foreach (string c in BossCols) names.Add($"bp{i}_{c}");
 			for (int i = 0; i < ThreatSlots; i++) foreach (string c in ThreatCols) names.Add($"th{i}_{c}");
+			for (int i = 0; i < ShotSlots; i++) foreach (string c in ShotCols) names.Add($"sh{i}_{c}");
 			names.Add("ctx_boss_id");
 			foreach (string b in Biomes) names.Add($"ctx_{b}");
 			names.Add("ctx_loadout");
@@ -73,6 +76,7 @@ namespace TerrabotStateTracker
 			AppendHotbar(sb, p);
 			AppendBuffs(sb, p);
 			AppendBossPartsAndThreats(sb, p);
+			AppendShots(sb, p);
 			AppendContext(sb, p, bossNpcIndex);
 
 			// Extra actions
@@ -149,6 +153,24 @@ namespace TerrabotStateTracker
 				var t = threats[i];
 				Add(sb, t.isProj ? 1 : 0); Add(sb, t.id); Add(sb, t.center.X - p.Center.X); Add(sb, t.center.Y - p.Center.Y);
 				Add(sb, t.velocity.X); Add(sb, t.velocity.Y); Add(sb, t.damage);
+			}
+		}
+
+		/// <summary>Your own damaging projectiles, nearest first.</summary>
+		static void AppendShots(StringBuilder sb, Player p)
+		{
+			var shots = new List<(float distSq, Projectile pr)>();
+			for (int i = 0; i < Main.maxProjectiles; i++) {
+				Projectile pr = Main.projectile[i];
+				if (pr.active && pr.friendly && pr.owner == p.whoAmI && pr.damage > 0)
+					shots.Add((Vector2.DistanceSquared(pr.Center, p.Center), pr));
+			}
+			shots.Sort((a, b) => a.distSq.CompareTo(b.distSq));
+			for (int i = 0; i < ShotSlots; i++) {
+				if (i >= shots.Count) { Zeros(sb, ShotCols.Length); continue; }
+				Projectile pr = shots[i].pr;
+				Add(sb, pr.type); Add(sb, pr.Center.X - p.Center.X); Add(sb, pr.Center.Y - p.Center.Y);
+				Add(sb, pr.velocity.X); Add(sb, pr.velocity.Y); Add(sb, pr.damage);
 			}
 		}
 
