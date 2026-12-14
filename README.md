@@ -142,7 +142,7 @@ Files go to `TerrariaAI_Demos/demo_<timestamp>.csv` in the tModLoader folder:
 - macOS: `~/Library/Application Support/Terraria/tModLoader/TerrariaAI_Demos/`
 - Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`
 
-Each row is one moment (every 4 game ticks): 59 state numbers, your 6 inputs, then boss HP, player HP and `done` (`1` boss killed, `-1` you died or the boss left, `0` still fighting), then a 16×16 grid of the blocks around you (air, solid, platform, water, dangerous block, lava). [`notes/DATA.md`](notes/DATA.md) explains every column.
+Each row is one moment (every 4 game ticks): 59 state numbers, your 6 inputs, then boss HP, player HP and `done` (`1` boss killed, `-1` you died or the boss left, `0` still fighting), then a 16×16 grid of the blocks around you (air, solid, platform, water, dangerous block, lava), then the full raw state for the next model (stats, hotbar, buffs, boss parts, threats, biome, heal and hotbar-slot inputs). [`notes/DATA.md`](notes/DATA.md) explains every column.
 
 **Tips for useful demos:** the AI can only learn what you show it. Vary your play: move around the whole arena, use platforms, get hit sometimes, and when the Eye burrows into the ground, stop shooting and reposition instead of firing into the dirt.
 

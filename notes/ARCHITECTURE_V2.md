@@ -114,13 +114,22 @@ The new input is a **set of tokens**. A token is a small list of numbers describ
 
 | Token | Describes | How many |
 |---|---|---|
-| Player | Position, speed, HP, flight, grounded, immune | 1 |
-| Stats | Max HP, defense, run speed, jump height, flight time, dash | 1 |
-| Weapon | Type, damage, fire rate, projectile speed, gravity | 1 |
-| Buff | One active buff or debuff: which one, time left | 0 or more |
-| Boss part | Position, speed, HP, contact damage, vulnerable or not | 1 or more |
-| Threat | One projectile or minion: position, speed | 0 or more |
-| Tile patch | A small square of the tile grid around you | Fixed number |
+| Player | Speed, HP, flight, double jump, grounded, immune, potion sickness | 1 |
+| Stats | Max HP, defense, run speed, max flight time, dash, life regen | 1 |
+| Hotbar item | One item: kind (melee, ranged, magic, healing potion, ...), damage, fire rate, projectile speed, heal amount, count, selected or not | Up to 10 |
+| Buff | One active buff or debuff: which one (a learned vector per buff), time left | Up to 22 |
+| Boss part | Position and speed relative to you, HP, contact damage, can be hit, in line of sight | Up to 16 |
+| Threat | One projectile or minion: position and speed relative to you, damage | Up to 16 |
+| Tile patch | A 4×4 square of the 16×16 tile grid (one-hot codes) | 16 |
+| Context | Which boss, which biome | 1 |
+
+Empty slots (no 5th buff, no 2nd boss part) are **masked**: attention ignores them.
+
+The exact recorded columns are in [DATA.md](DATA.md), "Full state." The mod records raw facts, and `clean.py` turns them
+into tokens. That way the token design can change without re-recording.
+
+**A deliberate limitation:** no ammo or mana. Loadouts give infinite ammo and make spells cost no mana, so the model never has to
+manage either.
 
 Each kind of token goes through its own small input layer, so they all end up the same size. Then a **transformer**
 reads them all together.
@@ -142,7 +151,7 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
 ## The full picture
 
 ```
- tokens: player │ stats │ weapon │ buffs… │ boss parts… │ threats… │ tile patches…
+ tokens: player │ stats │ hotbar items… │ buffs… │ boss parts… │ threats… │ tile patches… │ context
                          │
                          ▼
              transformer encoder ──────────────────────► z
@@ -152,8 +161,9 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
  Policy        Predictor      Reward      Value        Done       Readouts        IDM
  "what to do"  "what happens  "how good   "how good   "does it   HP, hits        "which action
  move, jump,    next"          was this    is it to    end here"  (helpers)       caused this"
- attack, aim,   (JEPA)         step"       be here"                               (helper)
- heal
+ attack, aim,   (JEPA)         step"       be here"                               (helper;
+ heal, select   (z + action)   (z + action)                                       may be dropped)
+ item
  └──── acting ──┘ └─ imagination ┘ └──────── judgment ────────┘ └──── helpers that sharpen z ────┘
 ```
 
@@ -161,7 +171,7 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
 |---|---|---|
 | Encoder | Tokens → `z` | Upgraded (transformer over tokens) |
 | Predictor | Next `z` from `z` + action | Same (JEPA) |
-| Policy | What to do | Same, plus **heal** |
+| Policy | What to do | Same, plus **heal** and **select item** |
 | Reward | How good one step was | **New** |
 | Value | How good the future from here is | **New** |
 | Done | Whether the fight ends here | **New** |
@@ -227,7 +237,11 @@ Almost the same as today, 15 times a second:
 What's different from today:
 - **The score comes from the model,** not a hand-written formula.
 - **The value at the end** lets it look past half a second.
-- **Heal is an option,** and the planner can weigh it: heal now, or keep dodging?
+- **Heal is an option,** and the planner can weigh it: heal now, or keep dodging? Healing uses Terraria's Quick Heal,
+  so the weapon stays selected and nothing needs switching back.
+- **Switching items:** the policy scores each hotbar token and points at one to hold. Usually that's the item already
+  held, meaning "no switch." Pointing at tokens instead of choosing "slot 1–10" generalizes: "the ranged weapon with the
+  most damage" means the same thing in any slot.
 - **Whether planning covers attack and aim** (or stays movement-only) becomes something to test, not a fixed rule.
 
 ---
@@ -258,12 +272,20 @@ encoder makes growing it easy: more layers, wider tokens.
 
 ## Order of work
 
-| Step | What | Why first |
-|---|---|---|
-| 1 | Add reward, value and done heads to **today's** model | Small, testable now on the Eye of Cthulhu. Replaces the hand-written scoring and lets the planner look past half a second |
-| 2 | Token inputs (Roadmap Stage 1 state, tile grid) | Needed before recording lots of varied data |
-| 3 | Phase 2: imagination training | Needs a world model good enough to practice in |
-| 4 | Bigger model | Once several bosses are in the data |
+Each step leaves something working.
+
+| Step | What | Test | Status |
+|---|---|---|---|
+| 1 | **The mod records the full state** (DATA.md, "Full state"), plus the heal and slot actions. The model still uses the old 59 numbers | Record a few fights, check the columns | **Done** |
+| 2 | **Loadouts get healing potions,** and the AI can press Quick Heal | Live: it heals when hurt | |
+| 3 | **`clean.py` builds tokens,** reward and done labels | The arrays look right; rewards line up with hits | |
+| 4 | **Transformer encoder** replaces today's, same heads as today | Matches or beats today's model on the Eye of Cthulhu | |
+| 5 | **Reward, value and done heads,** used by the planner | Beats the hand-written scoring in live play | |
+| 6 | **Select-item action,** tested with a 2-weapon loadout | Switches weapons sensibly | |
+| 7 | **Phase 2: imagination training** | Beats the demo-only version | |
+| 8 | **Bigger model** | Once several bosses are in the data | |
+
+Step 1 comes first because every fight recorded after it keeps its value through all the later steps.
 
 ## Words used here
 

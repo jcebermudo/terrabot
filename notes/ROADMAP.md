@@ -55,28 +55,23 @@ Each stage is useful by itself and tells us whether the next one is worth it.
 
 **Goal:** the AI wins against the Eye with gear, HP and conditions it wasn't trained on.
 
-**1a. Design the full state once** (in `DATA.md`, before any code). Changing the state later means re-recording, so
-it's worth getting right up front.
+**1a. Record the full state. Done.** The mod now records raw facts for the next model, in fixed slots: player and
+stats, 10 hotbar items, 22 buffs (by ID), 16 boss parts, 16 threats, the tile grid, boss and biome, and the heal and
+hotbar-slot actions. Columns in [DATA.md](DATA.md), "Full state." Raw facts mean the model's inputs can change in
+`clean.py` without re-recording.
 
-| Group | Contents |
-|---|---|
-| Player | What we have today (position, speed, HP, flight, dash, grounded, immune, weapon ready) |
-| Player stats | Max HP, defense, run speed, jump height, max flight time, has dash |
-| Weapon | Type, damage, fire rate, range or projectile speed, projectile gravity |
-| Healing | Healing potions left, how much one heals |
-| Buffs and debuffs | A fixed list of about 20 that matter in boss fights, each as time left: On Fire, Poisoned, Bleeding, Confused, Slow, Darkness, Weak, Broken Armor, Cursed, Potion Sickness, Regeneration, Ironskin, Swiftness, Endurance, Wrath, Archery, Featherfall |
-| Boss | What we have today, plus contact damage |
-| Threats | What we have today (8 nearest) |
-| Surroundings | The 16×16 tile grid |
+**1b. Healing.** Loadouts get healing potions; the AI gets a heal button mapped to Quick Heal. The weapon stays
+selected, so nothing needs switching back.
 
-**1b. New action: heal.** One button mapped to Quick Heal. No inventory handling needed.
+**1c. Switching items.** Hotbar items become tokens; the policy points at the one to hold. Tested with a 2-weapon
+loadout.
 
-**1c. Mod changes:** record all of the above, add a heal button to the AI's actions, give loadouts potions, and add a
-**Random** loadout button that rolls gear and max HP within sensible limits.
+**1d. Random loadouts.** A **Random** button that rolls gear and max HP within sensible limits.
 
-**1d. Model changes:** feed in the new groups and the tile grid, add the heal output.
+**1e. Model changes:** tokens, transformer encoder, reward/value/done heads, heal and select-item outputs. Order in
+[ARCHITECTURE_V2.md](ARCHITECTURE_V2.md), "Order of work."
 
-**1e. Data:** 30 or more fights, each with a different random loadout, start HP or place. Include some take-overs.
+**1f. Data:** 30 or more fights, each with a different random loadout, start HP or place. Include some take-overs.
 
 **Done when:** the AI wins with 3 setups it never trained on, in at least 4 of 5 fights each.
 
@@ -125,11 +120,12 @@ are gone), Queen Bee.
 | The state keeps changing | Every change throws away recorded data | Design it fully in Stage 1a |
 | Not enough data | Variety needs many fights | Random loadouts, take-overs, AI runs, imagination |
 | Training in real time is slow | Reinforcement learning needs thousands of fights | Imagination first, then speed-ups |
-| Biome enemies crowd out the boss | Only 8 threat slots | Count threats again in Stage 2; maybe more slots |
+| Biome enemies crowd out the boss | Today's model sees 8 threats | The full state records 16; check in Stage 2 whether that's enough |
+| Ammo and mana are never managed | Loadouts make both infinite | A deliberate limitation. Revisit only if a goal needs it |
 | Hard-coded rules creep in | They don't transfer to other bosses | Keep the score and the state boss-agnostic |
 
 ## Decisions still open
 
-- The exact buff list (start with the ~20 above, extend as bosses need).
+- Buffs are recorded by ID (up to 22 active), so no fixed list is needed. Revisit if rare buffs turn out too sparse to learn.
 - How wide the random loadouts go (one game stage, like pre-Hardmode only, or everything).
 - Which second boss to start Stage 2 with.

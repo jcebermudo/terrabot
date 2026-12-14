@@ -28,6 +28,7 @@ Goal: an AI that beats the Eye of Cthulhu on its own. The long view (any boss, a
 - Today the only terrain information is `b_visible`. The model can't see walls, the floor or platforms.
 - Done: the mod records a 16×16 grid of nearby blocks (codes: safe solid, air, platform, water, dangerous block, lava; see `DATA.md`). It is in the CSVs only, not yet in the model's input.
 - One recorder logs everything, combat and surroundings together. No separate recordings.
+- Also done: the mod records the full raw state for the next model (stats, hotbar, buffs, boss parts, 16 threats, biome, heal and slot inputs). See `ARCHITECTURE_V2.md`, "Order of work."
 - Still needed: `clean.py` and `model.py` update (an encoder branch for the grid, codes one-hot), send the grid live to `server.py`, new demos (20+ fights), retrain.
 - **Done when:** new demos with the grid train without errors and the AI still fights as well as before.
 
