@@ -277,13 +277,23 @@ Each step leaves something working.
 |---|---|---|---|
 | 1 | **The mod records the full state** (DATA.md, "Full state"), plus the heal and slot actions. The model still uses the old 59 numbers | Record a few fights, check the columns | **Done** |
 | 2 | **Loadouts get healing potions** (9,999 in every loadout), and the AI can press Quick Heal (a 7th action) | Live: it heals when hurt | **Done**, live test pending |
-| 3 | **`clean.py` builds tokens,** reward and done labels | The arrays look right; rewards line up with hits | |
-| 4 | **Transformer encoder** replaces today's, same heads as today | Matches or beats today's model on the Eye of Cthulhu | |
-| 5 | **Reward, value and done heads,** used by the planner | Beats the hand-written scoring in live play | |
-| 6 | **Phase 2: imagination training** | Beats the demo-only version | |
+| 3 | **`clean_v2.py` builds tokens,** reward, done and return labels | The arrays look right; rewards line up with hits | **Done** |
+| 4 | **Transformer encoder** (`model_v2.py`), same heads as today | Matches or beats today's model on the Eye of Cthulhu | **Done**: held-out move 85%, attack 74%, aim 86% (today's: 85%, 74%, 84%) |
+| 5 | **Reward, value and done heads,** used by the planner (`server.py --v2`) | Beats the hand-written scoring in live play | **Built**, live test pending. The reward head can't see hits coming yet (see below) |
+| 6 | **Phase 2: imagination training** (`train_v2.py --phase 2`) | Beats the demo-only version | **Built**, live test pending |
 | 7 | **Bigger model** | Once several bosses are in the data | |
 
 Step 1 comes first because every fight recorded after it keeps its value through all the later steps.
+
+**What we learned building steps 3–6:**
+- **Your own projectiles were missing.** Whether the boss gets hit next step depends on arrows already in the air, and
+  the state didn't include them, so the reward head couldn't predict hits (correlation ~0.03). The mod now records
+  them (DATA.md, "Your projectiles") and they're a token type. Needs new recordings to take effect.
+- **Value learns from the real return-to-go** (recordings hold whole fights, so it's exact), not TD yet. TD comes
+  when imagined fights also train the value. Value tracks the real return well (correlation ~0.7).
+- **Old recordings** (326 columns) are filled in from their 59 numbers so there's data now. Their stats, buffs, biome
+  and projectiles are unknown (0). Drop them once there are enough new recordings.
+- **The IDM is dropped** in the new model.
 
 ## Words used here
 

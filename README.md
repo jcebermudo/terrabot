@@ -160,6 +160,9 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
    python server.py
    ```
    It prints `Listening on 127.0.0.1:5555`.
+
+   For the new model (tokens, learned reward and value), train it with `python clean_v2.py`, then
+   `python train_v2.py` (and optionally `python train_v2.py --phase 2`), and start `python server.py --v2`.
 3. In game: press **F9** in the middle of the arena, summon the boss, then click **AI Play** (or press **O**). Chat shows `AI agent on`.
 4. Click **Stop AI** (or press **O**) to take control back. Leaving the world also stops it.
 

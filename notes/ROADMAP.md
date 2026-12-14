@@ -68,7 +68,7 @@ stats token.
 
 **1c. Random loadouts.** A **Random** button that rolls gear and max HP within sensible limits.
 
-**1d. Model changes:** tokens, transformer encoder, reward/value/done heads, heal output. Order in
+**1d. Model changes. Built**, live test pending: tokens, transformer encoder, reward/value/done heads, heal output. Order in
 [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md), "Order of work."
 
 **1e. Data:** 30 or more fights, each with a different random loadout, start HP or place. Include some take-overs.

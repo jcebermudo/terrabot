@@ -1,12 +1,13 @@
 # Recorded data
 
-One CSV row per 4 game ticks (15 Hz). 829 columns, in this order:
+One CSV row per 4 game ticks (15 Hz). 925 columns, in this order:
 
 1. **70 numbers** used by today's model: state, actions, outcomes (`F4`, invariant culture).
 2. **256 tile codes** (whole numbers): the 16×16 grid around the player.
-3. **503 full-state columns** for the next model: raw facts (world pixels, real HP, item and buff IDs). Recorded only.
+3. **599 full-state columns** for the new model (`clean_v2.py`): raw facts (world pixels, real HP, item and buff IDs).
 
-Older files have fewer columns: 70 (before the tile grid) or 326 (before the full state). `clean.py` reads columns by
+Older files have fewer columns: 70 (before the tile grid), 326 (before the full state) or 829 (before your own
+projectiles). `clean.py` reads columns by
 name, so all of them still work.
 
 **Why this shape:** everything is relative to the player or arena and scaled to roughly -1..1, so a model sees a stable
@@ -121,7 +122,7 @@ right of and below the exact middle). Recorded only; not yet part of the model's
 When a cell is several at once, the first match wins: 5, 6, 3, 1, 4, 2.
 The codes are categories, not amounts: give them to a model one-hot, never as one number.
 
-## Full state (503 columns, for the next model)
+## Full state (599 columns, for the new model)
 
 **Why raw:** these are facts, not model inputs. Positions are in world pixels, HP in real points, items and buffs by
 their game ID. `clean.py` decides how to scale and encode them, so that can change without re-recording. Code:
@@ -199,6 +200,11 @@ minions.
 | `id` | Projectile or NPC ID |
 | `dx`, `dy`, `vx`, `vy` | Relative position (pixels) and velocity |
 | `damage` | Damage on hit |
+
+### Your projectiles (16 slots × 6: `sh{i}_…`)
+
+Your own damaging projectiles (arrows, bullets), nearest first: `id`, `dx`, `dy` (relative to you, pixels), `vx`, `vy`,
+`damage`. Without them the model can't see a hit on the boss coming: an arrow in flight is what decides it.
 
 ### Context and extra actions (18)
 
