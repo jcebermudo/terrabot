@@ -115,8 +115,7 @@ The new input is a **set of tokens**. A token is a small list of numbers describ
 | Token | Describes | How many |
 |---|---|---|
 | Player | Speed, HP, flight, double jump, grounded, immune, potion sickness | 1 |
-| Stats | Max HP, defense, run speed, max flight time, dash, life regen | 1 |
-| Hotbar item | One item: kind (melee, ranged, magic, healing potion, ...), damage, fire rate, projectile speed, heal amount, count, selected or not | Up to 10 |
+| Stats | Max HP, defense, run speed, max flight time, dash, life regen, and the weapon: kind (melee, ranged, magic), damage, fire rate, projectile speed, knockback | 1 |
 | Buff | One active buff or debuff: which one (a learned vector per buff), time left | Up to 22 |
 | Boss part | Position and speed relative to you, HP, contact damage, can be hit, in line of sight | Up to 16 |
 | Threat | One projectile or minion: position and speed relative to you, damage | Up to 16 |
@@ -125,10 +124,14 @@ The new input is a **set of tokens**. A token is a small list of numbers describ
 
 Empty slots (no 5th buff, no 2nd boss part) are **masked**: attention ignores them.
 
+**One weapon, potions a given.** Every loadout has one weapon and healing potions, so there's no item token: the
+weapon's numbers sit in the stats token, and healing is a single button (Quick Heal). The mod still records the whole
+hotbar, so `clean.py` reads the weapon from it.
+
 The exact recorded columns are in [DATA.md](DATA.md), "Full state." The mod records raw facts, and `clean.py` turns them
 into tokens. That way the token design can change without re-recording.
 
-**A deliberate limitation:** no ammo or mana. Loadouts give infinite ammo and make spells cost no mana, so the model never has to
+**Deliberate limitations:** one weapon, and no ammo or mana. Loadouts give infinite ammo and make spells cost no mana, so the model never has to
 manage either.
 
 Each kind of token goes through its own small input layer, so they all end up the same size. Then a **transformer**
@@ -151,7 +154,7 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
 ## The full picture
 
 ```
- tokens: player │ stats │ hotbar items… │ buffs… │ boss parts… │ threats… │ tile patches… │ context
+ tokens: player │ stats │ buffs… │ boss parts… │ threats… │ tile patches… │ context
                          │
                          ▼
              transformer encoder ──────────────────────► z
@@ -162,8 +165,7 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
  "what to do"  "what happens  "how good   "how good   "does it   HP, hits        "which action
  move, jump,    next"          was this    is it to    end here"  (helpers)       caused this"
  attack, aim,   (JEPA)         step"       be here"                               (helper;
- heal, select   (z + action)   (z + action)                                       may be dropped)
- item
+ heal           (z + action)   (z + action)                                       may be dropped)
  └──── acting ──┘ └─ imagination ┘ └──────── judgment ────────┘ └──── helpers that sharpen z ────┘
 ```
 
@@ -171,7 +173,7 @@ The transformer's output becomes `z`, and everything from Lessons 2 and 3 works 
 |---|---|---|
 | Encoder | Tokens → `z` | Upgraded (transformer over tokens) |
 | Predictor | Next `z` from `z` + action | Same (JEPA) |
-| Policy | What to do | Same, plus **heal** and **select item** |
+| Policy | What to do | Same, plus **heal** |
 | Reward | How good one step was | **New** |
 | Value | How good the future from here is | **New** |
 | Done | Whether the fight ends here | **New** |
@@ -239,9 +241,6 @@ What's different from today:
 - **The value at the end** lets it look past half a second.
 - **Heal is an option,** and the planner can weigh it: heal now, or keep dodging? Healing uses Terraria's Quick Heal,
   so the weapon stays selected and nothing needs switching back.
-- **Switching items:** the policy scores each hotbar token and points at one to hold. Usually that's the item already
-  held, meaning "no switch." Pointing at tokens instead of choosing "slot 1–10" generalizes: "the ranged weapon with the
-  most damage" means the same thing in any slot.
 - **Whether planning covers attack and aim** (or stays movement-only) becomes something to test, not a fixed rule.
 
 ---
@@ -277,13 +276,12 @@ Each step leaves something working.
 | Step | What | Test | Status |
 |---|---|---|---|
 | 1 | **The mod records the full state** (DATA.md, "Full state"), plus the heal and slot actions. The model still uses the old 59 numbers | Record a few fights, check the columns | **Done** |
-| 2 | **Loadouts get healing potions,** and the AI can press Quick Heal | Live: it heals when hurt | |
+| 2 | **Loadouts get healing potions** (9,999 in every loadout), and the AI can press Quick Heal (a 7th action) | Live: it heals when hurt | **Done**, live test pending |
 | 3 | **`clean.py` builds tokens,** reward and done labels | The arrays look right; rewards line up with hits | |
 | 4 | **Transformer encoder** replaces today's, same heads as today | Matches or beats today's model on the Eye of Cthulhu | |
 | 5 | **Reward, value and done heads,** used by the planner | Beats the hand-written scoring in live play | |
-| 6 | **Select-item action,** tested with a 2-weapon loadout | Switches weapons sensibly | |
-| 7 | **Phase 2: imagination training** | Beats the demo-only version | |
-| 8 | **Bigger model** | Once several bosses are in the data | |
+| 6 | **Phase 2: imagination training** | Beats the demo-only version | |
+| 7 | **Bigger model** | Once several bosses are in the data | |
 
 Step 1 comes first because every fight recorded after it keeps its value through all the later steps.
 

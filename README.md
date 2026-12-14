@@ -173,7 +173,7 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
                                                   3. policy: picks attack and aim
                                                   4. world model: tries movement plans in its
                                                      head and keeps the best one
-   press keys + aim the mouse        ◀───────────  5. send back: move, jump, dash, attack, aim
+   press keys + aim the mouse        ◀───────────  5. send back: move, jump, dash, attack, aim, heal
    hold that action until the next reply
 ```
 
@@ -185,7 +185,7 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
 
 ### Who decides what
 
-- **Policy (combat):** attack and aim, straight from what it learned from your demos.
+- **Policy (combat):** attack, aim and heal (Quick Heal), straight from what it learned from your demos.
 - **World model (movement):** move and jump. It tries 128 movement plans 8 steps ahead, 3 rounds, and keeps the one with the fewest predicted hits and the most boss hits.
 
 `python server.py --rounds 0` skips the planning and uses the policy's own moves, which is handy for comparing.

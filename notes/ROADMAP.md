@@ -60,18 +60,18 @@ stats, 10 hotbar items, 22 buffs (by ID), 16 boss parts, 16 threats, the tile gr
 hotbar-slot actions. Columns in [DATA.md](DATA.md), "Full state." Raw facts mean the model's inputs can change in
 `clean.py` without re-recording.
 
-**1b. Healing.** Loadouts get healing potions; the AI gets a heal button mapped to Quick Heal. The weapon stays
+**1b. Healing. Done.** Every loadout gets 9,999 healing potions; the AI has a heal action (a 7th output) mapped to Quick Heal. The weapon stays
 selected, so nothing needs switching back.
 
-**1c. Switching items.** Hotbar items become tokens; the policy points at the one to hold. Tested with a 2-weapon
-loadout.
+Every loadout has **one weapon** and healing potions, so there's no item switching. The weapon's numbers go in the
+stats token.
 
-**1d. Random loadouts.** A **Random** button that rolls gear and max HP within sensible limits.
+**1c. Random loadouts.** A **Random** button that rolls gear and max HP within sensible limits.
 
-**1e. Model changes:** tokens, transformer encoder, reward/value/done heads, heal and select-item outputs. Order in
+**1d. Model changes:** tokens, transformer encoder, reward/value/done heads, heal output. Order in
 [ARCHITECTURE_V2.md](ARCHITECTURE_V2.md), "Order of work."
 
-**1f. Data:** 30 or more fights, each with a different random loadout, start HP or place. Include some take-overs.
+**1e. Data:** 30 or more fights, each with a different random loadout, start HP or place. Include some take-overs.
 
 **Done when:** the AI wins with 3 setups it never trained on, in at least 4 of 5 fights each.
 

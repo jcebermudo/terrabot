@@ -14,7 +14,7 @@ Both read the same summary of the game, called **`z`**. They are trained togethe
 ## The picture
 
 ```
-                        ┌──▶ POLICY         what would the human do?      (move, jump, attack, aim)
+                        ┌──▶ POLICY         what would the human do?      (move, jump, attack, aim, heal)
                         │
  game state ─▶ ENCODER ─▶ z ──▶ READOUT     how are things going?        (HP, got hit, boss hit)
  (59 numbers)          (64 numbers)
@@ -31,7 +31,7 @@ Both read the same summary of the game, called **`z`**. They are trained togethe
 | **Encoder** | Squeezes the game into a short summary | 59 numbers (you, the boss, 8 nearest threats) → `z`, 64 numbers |
 | **Predictor** (world model) | "If I press these keys, what does the game look like next?" Can be repeated to look several steps ahead | `z` + action → next `z` |
 | **Readout** | Reads the important facts back out of `z` | `z` → boss HP, your HP, "I just got hit", "the boss just got hit" |
-| **Policy** | Copies your play | `z` → move (left / none / right), jump, attack, aim direction |
+| **Policy** | Copies your play | `z` → move (left / none / right), jump, attack, aim direction, heal (Quick Heal) |
 | **Inverse model** (IDM) | "Which keys were pressed between these two moments?" Training only: it forces `z` to keep track of what actions do | two `z`s → action |
 
 **`z` is a summary, not a picture.** JEPA means the world model predicts the *summary* of the next moment, not every raw number. It can ignore details that don't matter and focus on what does.

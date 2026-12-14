@@ -84,6 +84,9 @@ Hostile projectiles and non-boss hostile NPCs, sorted by distance to the player.
 
 ## Actions (6 floats, latched over the 4-tick window)
 
+The model's 7th action, heal, is `act_quick_heal` from the full state below. `clean.py` adds it after these 6 (0 for
+files recorded before it existed).
+
 | Column | Meaning | Why |
 |---|---|---|
 | `move_x` | -1 left, 1 right, 0 neither or both | The human's movement choice |
@@ -147,6 +150,9 @@ manage either. This is a deliberate limitation.
 | `pl_potion_delay` | Potion sickness ticks left: 0 = can heal now |
 
 ### Hotbar (10 slots × 9: `hb{i}_…`)
+
+Loadouts have one weapon plus healing potions, so the model gets no item tokens. `clean.py` reads the held weapon's
+numbers from these columns into the stats token.
 
 | Column | Meaning |
 |---|---|
