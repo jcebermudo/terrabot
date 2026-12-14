@@ -56,7 +56,7 @@ cp ~/Library/Application\ Support/Terraria/tModLoader/TerrariaAI_Demos/*.csv dat
 
 On Windows the files are in `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`.
 
-- `demo_*.csv` (your fights) and `tkover_*.csv` (you taking over from the AI) are used for training. `ai_*.csv` files (the AI's own runs) are kept for review only.
+- Every CSV in `data/raw/` is used. All of them train the world model. Only fights you **won** in `demo_*.csv` and `tkover_*.csv` train the policy (the "copy" flag), because it imitates and must only see good play. `ai_*.csv` runs and your deaths still teach the world model what happens after a mistake.
 - Files recorded before the line-of-sight input (`b_visible`) existed are skipped automatically.
 - Episode IDs restart when the game restarts, so two files can both have an "episode 1". That's fine: each file is processed on its own.
 
@@ -145,4 +145,4 @@ Training combines several goals: predict future latents 8 steps ahead, keep the 
 
 ## Data format
 
-The state sent by the mod and stored in the CSVs has 59 numbers: player (10), boss (9, including `b_visible`), and 8 nearest threats (5 each). Every column is explained in [`notes/DATA.md`](../notes/DATA.md). The mod and `server.py` must agree on this layout: if it changes, rebuild the mod, record new demos, and retrain.
+The state sent by the mod and stored in the CSVs has 59 numbers: player (10), boss (9, including `b_visible`), and 8 nearest threats (5 each). New CSVs also hold a 16×16 tile grid around the player; `clean.py` ignores it until the model uses it. Every column is explained in [`notes/DATA.md`](../notes/DATA.md). The mod and `server.py` must agree on this layout: if it changes, rebuild the mod, record new demos, and retrain.

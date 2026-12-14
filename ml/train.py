@@ -33,8 +33,8 @@ class TerrariaTrajectoryDataset(Dataset):
     """Serves overlapping 16-step clips that never cross from one fight into the next.
 
     A fight of 1,000 steps gives 985 clips: starting at step 0, 1, 2, ..., 984.
-    Each clip is a tuple of 5 tensors, all with 16 rows (one per step):
-      ego_boss (16, 19), threats (16, 8, 5), threat_mask (16, 8), actions (16, 6), aux (16, 5)
+    Each clip is a tuple of 6 tensors, all with 16 rows (one per step):
+      ego_boss (16, 19), threats (16, 8, 5), threat_mask (16, 8), actions (16, 6), aux (16, 5), copy (16,)
     """
 
     def __init__(self, npz_path, seq_len=16):
@@ -45,6 +45,8 @@ class TerrariaTrajectoryDataset(Dataset):
         self.threat_mask = data["threat_mask"]  # (N, 8)    1 = slot used, 0 = empty
         self.actions = data["actions"]          # (N, 6)    [move_x, jump, dash, attack, aim_dx, aim_dy]
         self.aux = data["aux"]                  # (N, 5)    [b_hp, p_hp, p_immune, player_hit, boss_hit]
+        # (N,) 1 = policy may imitate this step (won human fights). Older files: copy everything.
+        self.copy = data["copy"] if "copy" in data else np.ones(len(self.actions), np.float32)
         self.ep_starts = data["ep_starts"]      # row where each fight starts
         self.seq_len = seq_len
 
@@ -61,7 +63,7 @@ class TerrariaTrajectoryDataset(Dataset):
         s = self.valid_starts[idx]
         e = s + self.seq_len
         return tuple(torch.from_numpy(x[s:e]) for x in
-                     (self.ego_boss, self.threats, self.threat_mask, self.actions, self.aux))
+                     (self.ego_boss, self.threats, self.threat_mask, self.actions, self.aux, self.copy))
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -97,7 +99,7 @@ def compute_losses(model, batch, K=8, alpha=16.0, beta=8.0, delta=12.0, omega=2.
 
     K = how many steps ahead the world model must predict.
     """
-    eb, th, mask, act, aux = batch           # each has shape (B clips, T=16 steps, ...)
+    eb, th, mask, act, aux, copy = batch     # each has shape (B clips, T=16 steps, ...)
     T = eb.shape[1]
     z = model.encoder(eb, th, mask)          # (B, T, 64): a latent for every step of every clip
 
@@ -140,12 +142,15 @@ def compute_losses(model, batch, K=8, alpha=16.0, beta=8.0, delta=12.0, omega=2.
     )
 
     # --- 5. Imitation: predict the human's action from z_t ---
+    # Only on steps flagged "copy" (won human fights). AI runs and deaths still teach 1-4 above.
     mv_logits, btn_logits, aim_pred = model.act(z)
-    l_bc = (
-        F.cross_entropy(mv_logits.reshape(-1, 3), move_classes(act[..., 0]).reshape(-1))
-        + F.binary_cross_entropy_with_logits(btn_logits, act[..., 1:4])
-        + F.mse_loss(aim_pred, act[..., 4:6])
+    per_step = (
+        F.cross_entropy(mv_logits.reshape(-1, 3), move_classes(act[..., 0]).reshape(-1), reduction="none")
+        .reshape(copy.shape)
+        + F.binary_cross_entropy_with_logits(btn_logits, act[..., 1:4], reduction="none").mean(-1)
+        + F.mse_loss(aim_pred, act[..., 4:6], reduction="none").mean(-1)
     )
+    l_bc = (per_step * copy).sum() / copy.sum().clamp(min=1.0)
 
     total = l_pred + alpha * l_var + beta * l_cov + delta * l_sim + omega * l_idm + aux_w * l_aux + bc_w * l_bc
     return total, {
@@ -171,7 +176,13 @@ def train(npz, ckpt, epochs=20, batch=128, lr=1e-3, n_val=4, patience=4, seed=0)
     if n_eps <= n_val:
         raise SystemExit(f"Only {n_eps} fights in {npz}; need more than --val ({n_val}). Record more demos.")
     clip_ep = np.searchsorted(ds.ep_starts, ds.valid_starts, side="right") - 1   # fight number of each clip
-    val_eps = np.random.default_rng(seed).permutation(n_eps)[:n_val]            # same fights every run (seed)
+    perm = np.random.default_rng(seed).permutation(n_eps)                       # same fights every run (seed)
+    # Make sure at least one held-out fight trains the policy, or the policy's val score is always 0.
+    good = ds.copy[ds.ep_starts] > 0
+    if good.any() and not good[perm[:n_val]].any():
+        j = np.flatnonzero(good[perm])[0]
+        perm[[n_val - 1, j]] = perm[[j, n_val - 1]]
+    val_eps = perm[:n_val]
     is_val = np.isin(clip_ep, val_eps)
     train_dl = DataLoader(Subset(ds, np.where(~is_val)[0]), batch_size=batch, shuffle=True, drop_last=True)
     val_dl = DataLoader(Subset(ds, np.where(is_val)[0]), batch_size=batch)

@@ -4,7 +4,9 @@ Run from anywhere:  python ml/clean.py
 
 What goes in:   ml/data/raw/demo_*.csv    your recorded fights (one row per 15 Hz step)
                 ml/data/raw/tkover_*.csv  take-overs: you rescuing the AI mid-fight
-                (ai_*.csv, the AI's own runs, are NOT used)
+                ml/data/raw/ai_*.csv      the AI's own runs (and any other CSV in data/raw/)
+                Every file trains the world model. Only WON demo_/tkover_ fights train the
+                policy (the "copy" flag): it imitates, so it must only see good play.
 What comes out: ml/data/processed/terraria_eoc_clean.npz
 
 Each fight ("episode") is cut down to the part where the boss is alive, checked, split into
@@ -154,9 +156,9 @@ def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=10
     files = sorted({f for pattern in csv_patterns for f in glob.glob(str(pattern))})
     print(f"Found {len(files)} files matching {' '.join(map(str, csv_patterns))}")
     if not files:
-        raise SystemExit("No demo files found. Copy demo_*.csv / tkover_*.csv into ml/data/raw/ first.")
+        raise SystemExit("No CSV files found. Copy demo_*.csv / tkover_*.csv / ai_*.csv into ml/data/raw/ first.")
 
-    kept = {"ego_boss": [], "threats": [], "threat_mask": [], "actions": [], "aux": []}
+    kept = {"ego_boss": [], "threats": [], "threat_mask": [], "actions": [], "aux": [], "copy": []}
     ep_lengths, outcomes, manifest = [], [], []
 
     for f in files:
@@ -179,11 +181,14 @@ def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=10
                 if info:  # a skip reason worth showing
                     manifest.append({"file": name, "ep": int(raw_ep_id), "status": info})
                 continue
+            # Copy flag: 1 = the policy may imitate these steps. Only your own fights that you won.
+            copy = name.startswith(("demo_", "tkover_")) and info["outcome"] == 1
+            arrays["copy"] = np.full(info["steps"], float(copy), dtype=np.float32)
             for k in kept:
                 kept[k].append(arrays[k])
             ep_lengths.append(info["steps"])
             outcomes.append(info.pop("outcome"))
-            manifest.append({"file": name, "ep": int(raw_ep_id), "status": "kept", **info})
+            manifest.append({"file": name, "ep": int(raw_ep_id), "status": "kept", "copy": int(copy), **info})
 
     print(pd.DataFrame(manifest).to_string(index=False))
     if not ep_lengths:
@@ -213,13 +218,14 @@ def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=10
     )
     wins, deaths = outcomes.count(1), outcomes.count(-1)
     print(f"\nSaved {output_npz}: {len(ep_lengths)} episodes ({wins} wins, {deaths} deaths, "
-          f"{len(outcomes) - wins - deaths} unfinished), {len(merged['ego_boss'])} steps.")
+          f"{len(outcomes) - wins - deaths} unfinished), {len(merged['ego_boss'])} steps, "
+          f"{int(merged['copy'].sum())} of them copied by the policy.")
 
 
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--raw", nargs="+", default=[HERE / "data/raw/demo_*.csv", HERE / "data/raw/tkover_*.csv"],
-                   help="one or more file patterns to read (default: demos and take-overs in data/raw/)")
+    p.add_argument("--raw", nargs="+", default=[HERE / "data/raw/*.csv"],
+                   help="one or more file patterns to read (default: every CSV in data/raw/)")
     p.add_argument("--out", default=HERE / "data/processed/terraria_eoc_clean.npz")
     p.add_argument("--boss-hp", type=int, default=2800, help="keep only fights with this boss max HP; 0 = keep all")
     p.add_argument("--min-steps", type=int, default=100, help="drop fights shorter than this many steps")
