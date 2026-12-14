@@ -1,7 +1,13 @@
 # Recorded data
 
-One CSV row per 4 game ticks (15 Hz). 326 columns, in this order: 70 numbers (state, actions, outcomes; `F4`,
-invariant culture), then 256 tile codes (whole numbers). Files recorded before the tile grid have only the 70.
+One CSV row per 4 game ticks (15 Hz). 829 columns, in this order:
+
+1. **70 numbers** used by today's model: state, actions, outcomes (`F4`, invariant culture).
+2. **256 tile codes** (whole numbers): the 16×16 grid around the player.
+3. **503 full-state columns** for the next model: raw facts (world pixels, real HP, item and buff IDs). Recorded only.
+
+Older files have fewer columns: 70 (before the tile grid) or 326 (before the full state). `clean.py` reads columns by
+name, so all of them still work.
 
 **Why this shape:** everything is relative to the player or arena and scaled to roughly -1..1, so a model sees a stable
 input regardless of where the fight happens. Each row is (state, action, outcome) so we can train a world model
@@ -111,3 +117,89 @@ right of and below the exact middle). Recorded only; not yet part of the model's
 
 When a cell is several at once, the first match wins: 5, 6, 3, 1, 4, 2.
 The codes are categories, not amounts: give them to a model one-hot, never as one number.
+
+## Full state (503 columns, for the next model)
+
+**Why raw:** these are facts, not model inputs. Positions are in world pixels, HP in real points, items and buffs by
+their game ID. `clean.py` decides how to scale and encode them, so that can change without re-recording. Code:
+`mod/TerrabotStateTracker/RawState.cs`.
+
+**Slots:** groups with a varying number of things (hotbar, buffs, boss parts, threats) have a fixed number of slots,
+nearest or first first. Empty slots are all zeros, so "present" = a non-zero ID (or `is_proj`/position for threats).
+
+**Not recorded on purpose:** ammo and mana. Loadouts give infinite ammo and make spells cost no mana, so the AI never has to
+manage either. This is a deliberate limitation.
+
+### Player (15)
+
+| Column | Meaning |
+|---|---|
+| `pl_x`, `pl_y` | Player center in world pixels (not relative to the arena) |
+| `pl_vx`, `pl_vy` | Velocity, pixels per tick |
+| `pl_hp`, `pl_hp_max` | Current and max life |
+| `pl_defense` | Defense |
+| `pl_dir` | Facing: 1 right, -1 left |
+| `pl_wing_time`, `pl_wing_max` | Flight time left and max (0 without wings) |
+| `pl_extra_jump` | 1 if a double jump (e.g. Cloud in a Bottle) is available now |
+| `pl_run_max` | Max running speed, pixels per tick (Hermes Boots raise it) |
+| `pl_dash_type` | Vanilla dash type, 0 = none |
+| `pl_life_regen` | Life regeneration rate |
+| `pl_potion_delay` | Potion sickness ticks left: 0 = can heal now |
+
+### Hotbar (10 slots × 9: `hb{i}_…`)
+
+| Column | Meaning |
+|---|---|
+| `id` | Item ID, 0 = empty slot |
+| `kind` | 0 empty, 1 melee, 2 ranged, 3 magic, 4 summon, 5 healing potion, 6 other |
+| `damage` | Damage with the player's bonuses (0 for non-weapons) |
+| `use_time` | Ticks per use (lower = faster) |
+| `shoot_speed` | Projectile speed |
+| `knockback` | Knockback |
+| `heal` | Life restored (healing potions) |
+| `stack` | Count in the stack |
+| `selected` | 1 if this is the held item |
+
+### Buffs (22 slots × 2: `bf{i}_…`)
+
+The first 22 active buffs and debuffs. `id` is the buff ID, `time` the ticks left. The model will learn one small vector
+per buff ID.
+
+### Boss parts (16 slots × 14: `bp{i}_…`)
+
+Every part of the boss, nearest first: the boss itself, segments sharing its health (worm bodies), NPCs the game counts
+as bosses, and the Eater of Worlds' body and tail (named explicitly; the game doesn't flag them). Skeletron's hands are
+separate non-boss NPCs, so they appear under threats.
+
+| Column | Meaning |
+|---|---|
+| `id` | NPC ID, 0 = empty slot |
+| `dx`, `dy` | Position relative to the player, pixels |
+| `vx`, `vy` | Velocity, pixels per tick |
+| `hp`, `hp_max` | Life of this part (shared pools show the shared value) |
+| `damage` | Contact damage |
+| `ai0`–`ai3` | Raw AI values (phase, timers; meaning differs per boss) |
+| `immune` | 1 if it can't be hit right now |
+| `visible` | 1 if there's a clear line from the player |
+
+### Threats (16 slots × 7: `th{i}_…`)
+
+Hostile projectiles and non-boss hostile NPCs, nearest first. Twice the 8 of today's model, for biome enemies and
+minions.
+
+| Column | Meaning |
+|---|---|
+| `is_proj` | 1 projectile, 0 NPC |
+| `id` | Projectile or NPC ID |
+| `dx`, `dy`, `vx`, `vy` | Relative position (pixels) and velocity |
+| `damage` | Damage on hit |
+
+### Context and extra actions (18)
+
+| Column | Meaning |
+|---|---|
+| `ctx_boss_id` | NPC ID of the tracked boss, 0 = none |
+| `ctx_surface` … `ctx_graveyard` | 14 biome and layer flags: surface, underground, caverns, underworld, sky, corrupt, crimson, jungle, snow, desert, dungeon, hallow, beach, graveyard |
+| `ctx_loadout` | Name of the active loadout, `none` if none (text) |
+| `act_quick_heal` | 1 if Quick Heal was pressed during the 4-tick window |
+| `act_slot` | Selected hotbar slot (0–9) at the end of the window. While an item is held on the mouse cursor, the game reports 58; the last real slot is recorded instead |

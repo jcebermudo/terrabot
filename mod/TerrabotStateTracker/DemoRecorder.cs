@@ -11,7 +11,8 @@ namespace TerrabotStateTracker
 	/// Records human demonstrations at 15 Hz (one row per 4 game ticks) into memory, then dumps them to CSV.
 	/// No drawing and no keybinds here, so the same state/action layout can be reused by the TCP bridge.
 	///
-	/// Row: episode_id, step, 59 state floats, 6 action floats, boss_hp, player_hp, done, 256 tile kinds (16x16 grid, see GameStateSnapshot.CellKind).
+	/// Row: episode_id, step, 59 state floats, 6 action floats, boss_hp, player_hp, done, 256 tile kinds (16x16 grid, see
+	/// GameStateSnapshot.CellKind), then the full raw state for the next model (RawState).
 	/// done: 0 ongoing, 1 boss defeated, -1 player died or boss despawned. A done row is written the moment it
 	/// is detected (so it can land off the 4-tick grid), then a new episode starts.
 	/// </summary>
@@ -40,7 +41,7 @@ namespace TerrabotStateTracker
 		int ticksInWindow;
 
 		// Inputs latched across the current 4-tick window.
-		bool anyLeft, anyRight, anyJump, anyAttack;
+		bool anyLeft, anyRight, anyJump, anyAttack, anyQuickHeal;
 		float dash;
 
 		int prevDashDelay;
@@ -95,6 +96,7 @@ namespace TerrabotStateTracker
 			anyRight |= player.controlRight;
 			anyJump |= player.controlJump;
 			anyAttack |= player.controlUseItem;
+			anyQuickHeal |= player.controlQuickHeal;
 
 			// A dash starts when dashDelay leaves 0 (-1 on its first frame, then a 20/30 tick cooldown).
 			// dashTime is only the double-tap window, so it is not used.
@@ -158,7 +160,7 @@ namespace TerrabotStateTracker
 
 			int bossHp = snap.HasBoss ? Math.Max(0, Main.npc[snap.BossNpcIndex].life) : 0;
 
-			var sb = new System.Text.StringBuilder(1536);
+			var sb = new System.Text.StringBuilder(8192);
 			sb.Append(episodeId).Append(',').Append(step);
 			foreach (float v in snap.ToFloatArray())
 				sb.Append(',').Append(F(v));
@@ -167,6 +169,7 @@ namespace TerrabotStateTracker
 			sb.Append(',').Append(bossHp).Append(',').Append(player.statLife).Append(',').Append(done);
 			foreach (int t in snap.Tiles)
 				sb.Append(',').Append(t);
+			RawState.Append(sb, player, snap.HasBoss ? snap.BossNpcIndex : -1, anyQuickHeal);
 			return sb.ToString();
 		}
 
@@ -175,7 +178,7 @@ namespace TerrabotStateTracker
 		void ResetWindow()
 		{
 			ticksInWindow = 0;
-			anyLeft = anyRight = anyJump = anyAttack = false;
+			anyLeft = anyRight = anyJump = anyAttack = anyQuickHeal = false;
 			dash = 0f;
 		}
 
@@ -186,6 +189,7 @@ namespace TerrabotStateTracker
 			cols.AddRange(ActionNames);
 			cols.AddRange(OutcomeNames);
 			cols.AddRange(GameStateSnapshot.TileNames);
+			cols.AddRange(RawState.Names);
 			return string.Join(",", cols);
 		}
 
