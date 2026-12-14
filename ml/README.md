@@ -98,12 +98,9 @@ Then click **AI Play** in game. Options:
 
 | Option | Default | What it does |
 |---|---|---|
-| `--mode` | `split` | `split`: policy attacks and aims, world model plans movement. `policy`: policy only. `full`: world model plans everything |
-| `--rounds` | `3` | Planning rounds (`split` and `full`) |
-| `--H` | `8` | Planning: how many steps ahead it looks (the model was trained on 8-step rollouts) |
-| `--N` | `128` | Planning: how many action variations it tries per round |
-| `--leash` | `0.45` | Walk back toward the arena center past this distance (fraction of half the arena width). `0` = off |
-| `--device` | `cpu` | `cpu`, `mps` (Apple GPU) or `cuda`. CPU is fast enough (~5 ms per decision) |
+| `--rounds` | `3` | Movement planning rounds. `0` = the policy's own moves (no planning) |
+| `--H` | `8` | How many steps ahead the movement planner looks (the model was trained on 8-step rollouts) |
+| `--N` | `128` | How many movement plans it tries per round |
 | `--port` | `5555` | The mod always connects to 5555 |
 | `--weights`, `--npz` | `checkpoints/ac_jepa.pt`, `data/processed/terraria_eoc_clean.npz` | Which model and normalization stats to load |
 

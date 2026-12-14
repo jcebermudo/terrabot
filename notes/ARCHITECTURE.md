@@ -62,18 +62,15 @@ Every goal passes through the **shared encoder**, so they all shape `z` together
 
 ## How it plays
 
-The mod sends the game state 15 times a second. The server encodes it into `z`, then decides in one of three ways:
+The mod sends the game state 15 times a second. The server encodes it into `z`, then:
 
-| Mode | Command | Who decides |
-|---|---|---|
-| **Split** (default) | `python server.py` | Policy: attack and aim. World model: movement and jumping |
-| **Policy only** | `python server.py --mode policy` | The policy alone |
-| **Full planning** | `python server.py --mode full` | The world model can change every action |
+- **The policy decides combat:** attack and aim.
+- **The world model decides movement:** move and jump.
 
-**How the world model "plans"** (split and full modes):
+**How the world model plans movement:**
 
-1. The policy suggests a plan for the next 8 steps.
-2. 128 variations of that plan are made.
+1. The policy suggests a plan for the next 8 steps (its moves, attacks and aim).
+2. 128 variations of the movement are made. Attack and aim stay the policy's.
 3. The world model imagines each one 8 steps ahead. The readout scores each: hitting the boss is good, getting hit is bad.
 4. The best 16 are blended into a better plan. Steps 2–4 repeat 3 times.
 5. Only the **first** action is sent. Next step, it plans again from scratch.

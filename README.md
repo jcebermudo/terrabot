@@ -170,9 +170,9 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
  every 4 ticks (15x a second):
    send the game state (59 numbers) ───────────▶  1. normalize it the same way as in training
                                                   2. encode it into the model's 64-number summary
-                                                  3. ask the imitation policy what you would do
-                                                  4. (split/full modes) try variations in the
-                                                     world model and keep the best
+                                                  3. policy: picks attack and aim
+                                                  4. world model: tries movement plans in its
+                                                     head and keeps the best one
    press keys + aim the mouse        ◀───────────  5. send back: move, jump, dash, attack, aim
    hold that action until the next reply
 ```
@@ -180,17 +180,15 @@ The model runs in Python and the game runs in C#. They talk over a TCP connectio
 - **The game never waits.** The network call runs in the background. If a reply is late, the player keeps doing the last action. A reply takes about 5 ms.
 - **Aim** is turned into a cursor position 200 px from the player in the aim direction.
 - **Attack** is re-pressed whenever the weapon goes idle, because Terraria stops firing if the AI only holds the button.
-- **Leash:** if the player strays past 45% of the arena width from the center, the server walks it back. The model has never seen positions outside the arena and gets lost there.
 - **No boss, no action:** with no boss alive the player stands still.
 - **Wire format:** raw bytes, not JSON. 236 bytes in (59 float32), 24 bytes back (6 float32), little-endian.
 
-### Three modes
+### Who decides what
 
-| Command | What drives the player |
-|---|---|
-| `python server.py` | **Split** (default): the policy attacks and aims; the world model plans movement and jumping (128 variations, 3 rounds, keeps the fewest predicted hits) |
-| `python server.py --mode policy` | **Policy only**: what the model thinks you would do, no planning |
-| `python server.py --mode full` | **Full planning**: the world model can change every action, including attack and aim |
+- **Policy (combat):** attack and aim, straight from what it learned from your demos.
+- **World model (movement):** move and jump. It tries 128 movement plans 8 steps ahead, 3 rounds, and keeps the one with the fewest predicted hits and the most boss hits.
+
+`python server.py --rounds 0` skips the planning and uses the policy's own moves, which is handy for comparing.
 
 ### Taking over from the AI
 
@@ -218,4 +216,4 @@ Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<
 - **Data:** 50 demos + 4 take-overs (76k steps).
 - **Combat is good:** the policy aims at the boss 99% of the time. Best AI run so far: the Eye down to 15% HP.
 - **Movement is weak:** the world model can't tell good moves from bad yet, because the demos almost never show a bad move leading to a hit (less than 1% of steps include a hit).
-- **Plan:** test split mode, add a surroundings tracker (nearby blocks), collect AI and exploration runs so the world model sees consequences. See [notes/PLAN.md](notes/PLAN.md).
+- **Plan:** test the movement planner, feed the tile grid to the model, collect AI and exploration runs so the world model sees consequences. See [notes/PLAN.md](notes/PLAN.md).

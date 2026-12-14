@@ -18,10 +18,11 @@ Goal: an AI that beats the Eye of Cthulhu on its own.
 
 ## Steps
 
-### 1. Test split mode
-- Play a few runs with `python server.py` (split) and a few with `python server.py --mode policy`.
-- Compare the `ai_*.csv` runs: hits taken, boss HP left, time stuck at the arena edges.
-- **Done when:** we know which mode to keep as the default for now.
+### 1. Test the movement planner
+- The server now runs one way only: policy for combat, world model for movement. No leash, no other modes.
+- Play a few runs with `python server.py` and a few with `python server.py --rounds 0` (the policy's own moves).
+- Compare the `ai_*.csv` runs: hits taken, boss HP left, time stuck against terrain.
+- **Done when:** we know whether the world model's movement beats the policy's.
 
 ### 2. Add a surroundings tracker to the state
 - Today the only terrain information is `b_visible`. The model can't see walls, the floor or platforms.
@@ -44,7 +45,7 @@ This is the step that makes the world model useful.
 - **Done when:** different moves clearly change the predicted hits, and those predictions match what happens in real AI runs.
 
 ### 5. Play, take over, retrain, repeat
-- Play split mode. Take over when it fails. Add the new files to `ml/data/raw/`, run `clean.py` and `train.py`.
+- Let the AI play. Take over when it fails. Add the new files to `ml/data/raw/`, run `clean.py` and `train.py`.
 - Each loop gives the policy recovery examples and the world model more consequences.
 - **Done when:** the AI beats the Eye of Cthulhu without help.
 
