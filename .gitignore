@@ -7,3 +7,5 @@ obj/
 *.tmod
 .idea/
 .DS_Store
+
+CONTEXT.md
