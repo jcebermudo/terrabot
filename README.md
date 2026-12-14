@@ -19,7 +19,7 @@ An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by
 
 | Folder | What's in it |
 |---|---|
-| `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, recorder, AI client |
+| `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, loadouts, recorder, AI client |
 | `ml/` | The Python side: data cleaning, training, and the AI server. See [`ml/README.md`](ml/README.md) |
 | `notes/` | [How the model works](notes/ARCHITECTURE.md), [the action plan](notes/PLAN.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
 
@@ -115,6 +115,8 @@ Rebuild (step 3) every time the C# code changes, for example after a `git pull`.
 
 Rebind them under Settings → Controls. The HUD also has **Record / Stop**, **Extract**, **AI Play / Stop AI** and **Take Over** buttons. Click its title bar to collapse it.
 
+Next to it is the **Loadout** panel: one button per boss set (gear, max HP, max mana). Click a set twice to apply it. It **wipes the inventory and equipment** first, so every fight starts the same; use a dedicated character. The set's ammo never runs out. The buttons are greyed out while recording or while the AI plays.
+
 ### Troubleshooting the mod
 
 | Problem | Fix |
@@ -129,17 +131,18 @@ Terminal build (optional): `dotnet build mod/TerrabotStateTracker/TerrabotStateT
 
 The fight setup (Journey mode, gear, arena) is in [`notes/EOC_SETUP.md`](notes/EOC_SETUP.md).
 
-1. Stand in the **middle of the arena** and press **F9**. Positions are measured from this point, so use the same spot every time.
-2. Press **P** (or click **Record**) and summon the boss.
-3. Fight. A fight ends when the boss dies, you die or the boss leaves.
-4. Click **Extract** to save. Do this **after every fight**: recordings live in memory until then, so a crash loses everything since the last Extract.
+1. Apply the boss's set in the **Loadout** panel (for now: **Eye of Cthulhu**).
+2. Stand in the **middle of the arena** and press **F9**. Positions are measured from this point, so use the same spot every time.
+3. Press **P** (or click **Record**) and summon the boss.
+4. Fight. A fight ends when the boss dies, you die or the boss leaves.
+5. Click **Extract** to save. Do this **after every fight**: recordings live in memory until then, so a crash loses everything since the last Extract.
 
 Files go to `TerrariaAI_Demos/demo_<timestamp>.csv` in the tModLoader folder:
 
 - macOS: `~/Library/Application Support/Terraria/tModLoader/TerrariaAI_Demos/`
 - Windows: `Documents\My Games\Terraria\tModLoader\TerrariaAI_Demos\`
 
-Each row is one moment (every 4 game ticks): 59 state numbers, your 6 inputs, then boss HP, player HP and `done` (`1` boss killed, `-1` you died or the boss left, `0` still fighting). [`notes/DATA.md`](notes/DATA.md) explains every column.
+Each row is one moment (every 4 game ticks): 59 state numbers, your 6 inputs, then boss HP, player HP and `done` (`1` boss killed, `-1` you died or the boss left, `0` still fighting), then a 16×16 grid of the blocks around you (air, solid, platform, water, dangerous block, lava). [`notes/DATA.md`](notes/DATA.md) explains every column.
 
 **Tips for useful demos:** the AI can only learn what you show it. Vary your play: move around the whole arena, use platforms, get hit sometimes, and when the Eye burrows into the ground, stop shooting and reposition instead of firing into the dirt.
 
@@ -197,7 +200,7 @@ Take-overs teach the AI how to get out of the situations *it* gets itself into, 
 
 ### AI runs are recorded
 
-Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<timestamp>.csv`, with the same columns as your demos. The `ai_` prefix keeps these runs out of training, which only reads `demo_*.csv`. Copy them into `ml/data/raw/` to compare the AI's play with yours.
+Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<timestamp>.csv`, with the same columns as your demos. Copy them into `ml/data/raw/` to train on them: the `ai_` prefix means they teach the world model but never the policy, which only copies fights you won.
 
 ### Troubleshooting the AI
 

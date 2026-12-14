@@ -25,9 +25,9 @@ Goal: an AI that beats the Eye of Cthulhu on its own.
 
 ### 2. Add a surroundings tracker to the state
 - Today the only terrain information is `b_visible`. The model can't see walls, the floor or platforms.
-- Add a small grid of nearby blocks around the player (e.g. 15×10 tiles, 1 = solid) to the mod's state.
+- Done: the mod records a 16×16 grid of nearby blocks (codes: safe solid, air, platform, water, dangerous block, lava; see `DATA.md`). It is in the CSVs only, not yet in the model's input.
 - One recorder logs everything, combat and surroundings together. No separate recordings.
-- Needs: mod change, `clean.py` and `model.py` update (an encoder branch for the grid), new demos, retrain.
+- Still needed: `clean.py` and `model.py` update (an encoder branch for the grid, codes one-hot), send the grid live to `server.py`, new demos (20+ fights), retrain.
 - **Done when:** new demos with the grid train without errors and the AI still fights as well as before.
 
 ### 3. Collect data where things go wrong
@@ -35,7 +35,7 @@ This is the step that makes the world model useful.
 - **AI runs** (`ai_*.csv`): train the world model and readout on them, not the policy. The labels (got hit, boss hit) come from the game, so they're correct even when the AI plays badly.
 - **Exploration runs:** the AI plays with random movement mixed in, so the data shows bad moves and their results.
 - **Take-overs** (`tkover_*.csv`): keep doing these when the AI gets into trouble, especially in phase 2. They teach the policy how to recover.
-- Needs: a training option so `ai_*` files skip the policy loss, and a `--explore` option in the server.
+- Done: `ai_*` files (and your deaths) skip the policy loss automatically. Still needed: a `--explore` option in the server.
 - **Done when:** a good share of the training steps include a hit taken.
 
 ### 4. Measure the world model before trusting it
