@@ -1,6 +1,6 @@
 # Action plan
 
-Goal: an AI that beats the Eye of Cthulhu on its own.
+Goal: an AI that beats the Eye of Cthulhu on its own. The long view (any boss, any setup) is in [ROADMAP.md](ROADMAP.md).
 
 **Decision:** keep the current combined model (one encoder shared by the policy and the world model, trained together). See [ARCHITECTURE.md](ARCHITECTURE.md). The split happens only at play time: the **policy** attacks and aims, the **world model** plans movement.
 

@@ -21,7 +21,7 @@ An AI that learns to fight Terraria bosses (starting with the Eye of Cthulhu) by
 |---|---|
 | `mod/TerrabotStateTracker/` | The tModLoader mod (C#, .NET 8): game-state reader, debug HUD, loadouts, recorder, AI client |
 | `ml/` | The Python side: data cleaning, training, and the AI server. See [`ml/README.md`](ml/README.md) |
-| `notes/` | [How the model works](notes/ARCHITECTURE.md), [the action plan](notes/PLAN.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
+| `notes/` | [How the model works](notes/ARCHITECTURE.md), [the action plan](notes/PLAN.md), [the long-term roadmap](notes/ROADMAP.md), [what each data column means](notes/DATA.md) and [the Eye of Cthulhu setup](notes/EOC_SETUP.md) |
 
 ## The full loop at a glance
 
@@ -216,4 +216,4 @@ Every AI run is saved automatically when the AI stops, as `TerrariaAI_Demos/ai_<
 - **Data:** 50 demos + 4 take-overs (76k steps).
 - **Combat is good:** the policy aims at the boss 99% of the time. Best AI run so far: the Eye down to 15% HP.
 - **Movement is weak:** the world model can't tell good moves from bad yet, because the demos almost never show a bad move leading to a hit (less than 1% of steps include a hit).
-- **Plan:** test the movement planner, feed the tile grid to the model, collect AI and exploration runs so the world model sees consequences. See [notes/PLAN.md](notes/PLAN.md).
+- **Plan:** test the movement planner, feed the tile grid to the model, collect AI and exploration runs so the world model sees consequences. See [notes/PLAN.md](notes/PLAN.md). Long term: one model that beats any boss in any setup, see [notes/ROADMAP.md](notes/ROADMAP.md).
