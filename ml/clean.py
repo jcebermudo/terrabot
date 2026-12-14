@@ -188,7 +188,7 @@ def read_csv(path):
         return None
     # Files recorded before the heal input existed: nobody could heal, so it was never pressed.
     if "act_quick_heal" not in df.columns:
-        df["act_quick_heal"] = 0.0
+        df = pd.concat([df, pd.Series(0.0, index=df.index, name="act_quick_heal")], axis=1)
     # Blank cells shouldn't happen; if they do, use the value above, or 0.
     if df.isna().any().any():
         df = df.ffill().fillna(0.0)

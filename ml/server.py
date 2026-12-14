@@ -1,6 +1,8 @@
 """Step 3: play live. The mod sends game states, this server sends back actions.
 
-Run from ml/:  python server.py   (then press the agent key in game)
+Run from ml/:  python server.py        current model (checkpoints/ac_jepa.pt)
+               python server.py --v2   new model (checkpoints/terrabot_v2.pt): plans with learned reward + value
+Then press the agent key in game.
 
 How it fits with the other files:
     clean.py   made the dataset; this file reuses its mean/spread (eb_mean, eb_std)
@@ -8,43 +10,37 @@ How it fits with the other files:
     model.py   the network: the policy picks attack, aim and heal, the world model plans movement
     The mod side is mod/TerrabotStateTracker/AgentClient.cs.
 
-Protocol (TCP, little-endian float32, one request in flight):
-  mod -> server: 59 floats (236 bytes), same order as the CSV state columns
-  server -> mod: 7 floats (28 bytes): move_x, jump, dash, attack, aim_dx, aim_dy, heal
+Protocol (TCP, one request in flight):
+  mod -> server: the CSV header line once, then one CSV row per step (text, newline-terminated).
+                 Same columns and code as the recordings, so live inputs match training exactly.
+  server -> mod: 7 little-endian float32 (28 bytes): move_x, jump, dash, attack, aim_dx, aim_dy, heal
 """
 import argparse
+import io
 import socket
 import struct
 import time
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 import torch
 import torch.nn.functional as F
 
+import clean
+import clean_v2
 from model import TerrariaACJEPA
+from model_v2 import TerrabotV2, to_tensors
 
 HERE = Path(__file__).resolve().parent
 
 
 # ── 1. Wire format ────────────────────────────────────────────────────────────
 
-STATE_FMT, ACTION_FMT = "<59f", "<7f"
-STATE_BYTES = struct.calcsize(STATE_FMT)  # 236
+ACTION_FMT = "<7f"
 EB = 19    # player (10) + boss (9) floats; the rest are 8 threats x 5
 B_HP = 14  # index of b_hp (boss HP ratio) in the 59-float state
 IDLE = np.array([0, 0, 0, 0, 1, 0, 0], dtype=np.float32)  # no move, no buttons, aim right, no heal
-
-
-def recv_exact(conn, n):
-    """Read exactly n bytes. Returns None if the mod disconnects first."""
-    buf = bytearray()
-    while len(buf) < n:
-        chunk = conn.recv(n - len(buf))
-        if not chunk:
-            return None
-        buf.extend(chunk)
-    return bytes(buf)
 
 
 # ── 2. State -> model inputs ──────────────────────────────────────────────────
@@ -140,50 +136,97 @@ class MovePlanner:
         return a
 
 
+class ValuePlanner(MovePlanner):
+    """The new model's planner: same search, but plans are scored by the model's own judgment.
+
+    Score = reward of each imagined step (while the fight is still on, per the done head)
+            + the value where the plan ends (how the rest of the fight looks from there).
+    No hand-written weights, and it looks past the 8 planned steps through the value.
+    """
+
+    def _imagine_costs(self, z_start, actions):
+        z, h = z_start, None
+        score, alive, disc = torch.zeros(self.N), torch.ones(self.N), 1.0
+        for t in range(self.H):
+            a = actions[:, t]
+            score += disc * alive * self.model.reward(z, a)
+            alive = alive * (1 - torch.sigmoid(self.model.done_logit(z, a)))
+            z, h = self.model.predict_next(z, a, h)
+            disc *= clean_v2.GAMMA
+        return -(score + disc * alive * self.model.value(z))   # cost = minus score
+
+
 # ── 4. Serving the mod ────────────────────────────────────────────────────────
 
-def serve_connection(conn, model, planner, eb_mean, eb_std):
-    """Answer one mod connection until it disconnects: state in, action out, every step."""
-    steps, latencies_ms = 0, []
-    while (raw := recv_exact(conn, STATE_BYTES)) is not None:
-        t0 = time.perf_counter()
-        state = np.frombuffer(raw, dtype="<f4").copy()
+def v1_encoder(model, eb_mean, eb_std):
+    """Row -> z for the current model: pick its 59 numbers out of the row, then preprocess."""
+    state_cols = clean.EGO_COLS + clean.BOSS_COLS + clean.THREAT_COLS
+
+    def encode(header, line):
+        values = line.split(",")
+        state = np.array([float(values[header.index(c)]) for c in state_cols], dtype=np.float32)
         eb, th, mask = (torch.from_numpy(x) for x in preprocess(state, eb_mean, eb_std))
+        return model.encoder(eb, th, mask), float(state[B_HP])
+    return encode
+
+
+def v2_encoder(model):
+    """Row -> z for the new model: the same build_tokens() that clean_v2.py used on the recordings."""
+    def encode(header, line):
+        df = pd.read_csv(io.StringIO(",".join(header) + "\n" + line))
+        return model.encoder(to_tensors(clean_v2.build_tokens(df))), float(df["b_hp"].iloc[0])
+    return encode
+
+
+def serve_connection(conn, encode, planner):
+    """Answer one mod connection until it disconnects: row in, action out, every step."""
+    lines = conn.makefile("r", encoding="utf-8", newline="\n")
+    header = lines.readline().strip().split(",")
+    steps, recent_ms = 0, []
+    for line in lines:
+        t0 = time.perf_counter()
         with torch.no_grad():
-            z0 = model.encoder(eb, th, mask)
-        action = planner.plan(z0, float(state[B_HP]))
+            z0, boss_hp = encode(header, line.strip())
+        action = planner.plan(z0, boss_hp)
         conn.sendall(struct.pack(ACTION_FMT, *action.tolist()))
-        latencies_ms.append((time.perf_counter() - t0) * 1000)
+        recent_ms = (recent_ms + [(time.perf_counter() - t0) * 1000])[-100:]
         steps += 1
         if steps % 100 == 0:
-            print(f"steps={steps} median_ms={np.median(latencies_ms[-100:]):.1f} last_action={np.round(action, 2)}")
+            print(f"steps={steps} median_ms={np.median(recent_ms):.1f} last_action={np.round(action, 2)}")
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5555)
-    parser.add_argument("--weights", default=HERE / "checkpoints/ac_jepa.pt")
+    parser.add_argument("--v2", action="store_true", help="use the new model (tokens, learned reward and value)")
+    parser.add_argument("--weights", help="checkpoint (default: ac_jepa.pt, or terrabot_v2.pt with --v2)")
     parser.add_argument("--npz", default=HERE / "data/processed/terraria_eoc_clean.npz")
     parser.add_argument("--H", type=int, default=8, help="planning: steps to look ahead (model was trained on 8)")
     parser.add_argument("--N", type=int, default=128, help="planning: action variations tried per round")
     parser.add_argument("--rounds", type=int, default=3, help="planning rounds; 0 = the policy's own moves")
     args = parser.parse_args()
 
-    # The same z-score stats training used, so live inputs look like training inputs.
-    data = np.load(args.npz)
-    eb_mean, eb_std = data["eb_mean"].astype(np.float32), data["eb_std"].astype(np.float32)
-    ckpt = torch.load(args.weights, map_location="cpu")
-    model = TerrariaACJEPA().eval()
-    model.load_state_dict(ckpt["model"])
-    planner = MovePlanner(model, H=args.H, N=args.N, J=args.rounds)
-    print(f"Loaded {args.weights} (epoch {ckpt['epoch']})")
+    weights = args.weights or HERE / ("checkpoints/terrabot_v2.pt" if args.v2 else "checkpoints/ac_jepa.pt")
+    ckpt = torch.load(weights, map_location="cpu")
+    if args.v2:
+        model = TerrabotV2().eval()
+        model.load_state_dict(ckpt["model"])
+        encode, planner = v2_encoder(model), ValuePlanner(model, H=args.H, N=args.N, J=args.rounds)
+    else:
+        # The same z-score stats training used, so live inputs look like training inputs.
+        data = np.load(args.npz)
+        model = TerrariaACJEPA().eval()
+        model.load_state_dict(ckpt["model"])
+        encode = v1_encoder(model, data["eb_mean"].astype(np.float32), data["eb_std"].astype(np.float32))
+        planner = MovePlanner(model, H=args.H, N=args.N, J=args.rounds)
+    print(f"Loaded {weights} (epoch {ckpt['epoch']})")
 
     srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     srv.bind((args.host, args.port))
     srv.listen(1)
-    print(f"Listening on {args.host}:{args.port} | policy: attack + aim, world model: movement "
+    print(f"Listening on {args.host}:{args.port} | {'new model' if args.v2 else 'current model'} "
           f"| {args.rounds} rounds, H={args.H}, N={args.N}")
 
     while True:
@@ -191,7 +234,7 @@ def main():
         conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # send each small reply at once
         print(f"Mod connected: {addr}")
         try:
-            serve_connection(conn, model, planner, eb_mean, eb_std)
+            serve_connection(conn, encode, planner)
         except (ConnectionResetError, BrokenPipeError):
             pass
         finally:
