@@ -33,25 +33,23 @@ Main.dayTime = false;
 Main.time = 16200.0;
 ```
 
-## 2. Player stats and buffs
+## 2. Loadout (stats and gear)
 
-| Stat | Value |
+Apply the **Eye of Cthulhu** set in the mod's Loadout panel before recording (click it twice). It wipes the inventory and
+equipment, then gives exactly this, so every fight starts the same. Defined in `mod/TerrabotStateTracker/Loadouts.cs`.
+
+| | Value |
 |---|---|
-| Max health | 300 HP (100 base + 10 Life Crystals). Optional: 400 HP with 15 Life Crystals |
-| Max mana | 20 to 100 (unused, since the weapon is the Minishark) |
+| Max health | 100 HP (held there whatever Life Crystals the character has used) |
+| Max mana | 1 (unused) |
+| Weapon | Gold Bow (hotbar slot 1) |
+| Ammo | Flaming Arrows, never used up while the set is active |
+| Accessories | Hermes Boots, Cloud in a Bottle, Shackle, Band of Regeneration |
+| Armor | None |
 | Active potions | None. This keeps movement speed, defense and physics identical in every episode |
 
-## 3. Gear (5 accessory slots)
-
-| Slot | Item | Notes |
-|---|---|---|
-| Armor | Platinum Armor (20 total defense) | Alternative: Gold Armor (16 total defense) |
-| Weapon | Minishark | Autoswing, straight-line bullets with no gravity arc. Keep 9,999 Musket Balls stocked, or research them in Journey for unlimited ammo |
-| Accessory 1 | Hermes Boots | Or Sailfish Boots / Flurry Boots |
-| Accessory 2 | Cloud in a Bottle | Or Blizzard / Sandstorm in a Bottle |
-| Accessory 3 | Fledgling Wings | Negates fall damage and makes the wing-time input (`p_wing`) active |
-| Accessory 4 | Band of Regeneration | Steady passive HP regeneration |
-| Accessory 5 | Shackle | +1 defense, filler slot |
+Demos recorded before this set (Minishark, Platinum Armor, wings, 300 HP) were made with different gear. Keep that in mind
+when mixing old and new recordings.
 
 **Dash:** vanilla pre-Hardmode has no dash accessory at Classic difficulty. The Shield of Cthulhu is Expert-only. Leave `dash = 0`
 with the Journey difficulty slider at Classic. If you raise it to Expert, equip the Shield of Cthulhu.
@@ -71,7 +69,7 @@ One Terraria tile is 16 x 16 pixels.
 
 ## 5. Recording checklist (human demos)
 
-- [ ] Check the Journey powers (frozen midnight, spawn rate, Classic difficulty, Godmode off), gear and arena before starting.
+- [ ] Check the Journey powers (frozen midnight, spawn rate, Classic difficulty, Godmode off) and the arena, then apply the **Eye of Cthulhu** loadout.
 - [ ] Press **F9** at the exact center of the arena box.
 - [ ] Press **P** (or click **Record** on the HUD) before summoning the Eye of Cthulhu.
 - [ ] Record 15 to 30 fights (about 10 to 20 minutes total at 15 Hz, one step per 4 ticks).
@@ -82,4 +80,3 @@ One Terraria tile is 16 x 16 pixels.
 
 - **Journey power names:** the power menu labels and the lowest spawn rate value are from memory. Check them in game.
 - **Boss spawn:** the mod has no tool to summon the boss 45 tiles above the center yet.
-- **Armor defense:** double-check the Platinum (20) and Gold (16) totals in game.

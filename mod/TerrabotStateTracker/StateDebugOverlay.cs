@@ -19,7 +19,8 @@ namespace TerrabotStateTracker
 		/// <summary>Click the header to collapse/expand. UI-only state.</summary>
 		public static bool Collapsed;
 
-		public static void Draw(SpriteBatch sb, GameStateSnapshot s, Vector2 arenaCenter, DemoRecorder rec)
+		/// <summary>Draws the debug panel and returns its box.</summary>
+		public static Rectangle Draw(SpriteBatch sb, GameStateSnapshot s, Vector2 arenaCenter, DemoRecorder rec)
 		{
 			var font = FontAssets.MouseText.Value;
 			Texture2D pixel = TextureAssets.MagicPixel.Value;
@@ -78,17 +79,7 @@ namespace TerrabotStateTracker
 			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * lines.Count) + Pad * 2);
 			sb.Draw(pixel, box, Color.Black * 0.6f);
 
-			// This layer is drawn with UI scaling, so bring the mouse into the same space.
-			// Use the real mouse: while the AI plays it moves Main.mouseX/Y to aim.
-			var realMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
-			Point mouse = Vector2.Transform(realMouse, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
-			bool clicked = Main.mouseLeft && Main.mouseLeftRelease;
-
-			// Keep clicks on the panel from swinging/firing the held item.
-			// Not while the AI plays: mouseInterface makes Terraria block item use until attack is released,
-			// and the AI holds attack, so it would never fire again.
-			if (box.Contains(mouse) && !AgentClient.Enabled)
-				Main.LocalPlayer.mouseInterface = true;
+			Point mouse = PanelMouse(box, out bool clicked);
 
 			// Header = collapse button.
 			var header = new Rectangle(box.X, box.Y, box.Width, (int)lineH + Pad);
@@ -124,6 +115,78 @@ namespace TerrabotStateTracker
 				if (DrawButton(sb, font, tkRect, tkLabel, tkFill, mouse) && clicked)
 					AgentClient.ToggleTakeover();
 			}
+			return box;
+		}
+
+		/// <summary>Mouse position in UI space, and whether the left button was just clicked.</summary>
+		static Point PanelMouse(Rectangle box, out bool clicked)
+		{
+			// This layer is drawn with UI scaling, so bring the mouse into the same space.
+			// Use the real mouse: while the AI plays it moves Main.mouseX/Y to aim.
+			var realMouse = new Vector2(PlayerInput.MouseX, PlayerInput.MouseY);
+			Point mouse = Vector2.Transform(realMouse, Matrix.Invert(Main.UIScaleMatrix)).ToPoint();
+			clicked = Main.mouseLeft && Main.mouseLeftRelease;
+
+			// Keep clicks on the panel from swinging/firing the held item.
+			// Not while the AI plays: mouseInterface makes Terraria block item use until attack is released,
+			// and the AI holds attack, so it would never fire again.
+			if (box.Contains(mouse) && !AgentClient.Enabled)
+				Main.LocalPlayer.mouseInterface = true;
+			return mouse;
+		}
+
+		/// <summary>Loadout waiting for its second click, or -1. Expires after 5 s, so a click made long ago
+		/// (then the HUD hidden, or the world left) can't turn a later single click into a wipe.</summary>
+		static int armed = -1;
+		static uint armedAt;
+		const uint ArmTicks = 300;
+
+		/// <summary>Loadout panel: one button per set. Takes two clicks, because it wipes the inventory.</summary>
+		public static void DrawLoadouts(SpriteBatch sb, Vector2 origin, DemoRecorder rec)
+		{
+			if (armed >= 0 && Main.GameUpdateCount - armedAt > ArmTicks)
+				armed = -1;
+			// Swapping gear and healing mid-recording would put an impossible jump into the data.
+			bool busy = rec.IsRecording || AgentClient.Enabled || AgentClient.Takeover.IsRecording || AgentClient.Log.IsRecording;
+			if (busy)
+				armed = -1;
+			var font = FontAssets.MouseText.Value;
+			float lineH = font.LineSpacing * Scale;
+			string title = "LOADOUT: " + (Loadouts.Active?.Name ?? "none") + (busy ? "  (stop recording / AI to change)" : "");
+			const string confirm = "Click again: wipes inventory";
+
+			float width = font.MeasureString(title).X * Scale;
+			foreach (Loadout l in Loadouts.All)
+				width = System.Math.Max(width, font.MeasureString(l.Name).X * Scale + ButtonPadX * 2);
+			if (armed >= 0)
+				width = System.Math.Max(width, font.MeasureString(confirm).X * Scale + ButtonPadX * 2);
+
+			int rows = 1 + Loadouts.All.Length;
+			var box = new Rectangle((int)origin.X, (int)origin.Y, (int)width + Pad * 2, (int)(lineH * rows + ButtonGap * (rows - 1)) + Pad * 2);
+			sb.Draw(TextureAssets.MagicPixel.Value, box, Color.Black * 0.6f);
+			Point mouse = PanelMouse(box, out bool clicked);
+
+			var pos = origin + new Vector2(Pad);
+			sb.DrawString(font, title, pos, Color.Cyan, 0f, Vector2.Zero, Scale, SpriteEffects.None, 0f);
+			bool hitAny = false;
+			for (int i = 0; i < Loadouts.All.Length; i++) {
+				pos.Y += lineH + ButtonGap;
+				var r = new Rectangle((int)pos.X, (int)pos.Y, (int)width, (int)lineH);
+				Color fill = busy ? new Color(50, 50, 50) : armed == i ? new Color(190, 40, 40) : new Color(60, 70, 110);
+				if (DrawButton(sb, font, r, armed == i ? confirm : Loadouts.All[i].Name, fill, mouse) && clicked && !busy) {
+					hitAny = true;
+					if (armed == i) {
+						Loadouts.Apply(Main.LocalPlayer, Loadouts.All[i]);
+						armed = -1;
+					}
+					else {
+						armed = i;
+						armedAt = Main.GameUpdateCount;
+					}
+				}
+			}
+			if (clicked && !hitAny)
+				armed = -1; // clicking anywhere else cancels
 		}
 
 		/// <summary>Draws a button and returns true if the mouse is over it.</summary>

@@ -50,6 +50,7 @@ namespace TerrabotStateTracker
 		public override void OnWorldUnload()
 		{
 			Recorder.Stop();
+			Loadouts.Active = null;
 			AgentClient.Disconnect();
 			AgentClient.StopTakeover();
 		}
@@ -94,8 +95,10 @@ namespace TerrabotStateTracker
 				return;
 
 			layers.Insert(index, new LegacyGameInterfaceLayer("TerrabotStateTracker: Debug HUD", () => {
-				if (showHud && !Main.gameMenu && arenaCenter.HasValue)
-					StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value, Recorder);
+				if (showHud && !Main.gameMenu && arenaCenter.HasValue) {
+					Rectangle box = StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value, Recorder);
+					StateDebugOverlay.DrawLoadouts(Main.spriteBatch, new Vector2(box.Right + 10, box.Y), Recorder);
+				}
 				return true;
 			}, InterfaceScaleType.UI));
 		}
