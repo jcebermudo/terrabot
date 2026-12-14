@@ -11,7 +11,7 @@ namespace TerrabotStateTracker
 	/// Records human demonstrations at 15 Hz (one row per 4 game ticks) into memory, then dumps them to CSV.
 	/// No drawing and no keybinds here, so the same state/action layout can be reused by the TCP bridge.
 	///
-	/// Row: episode_id, step, 59 state floats, 6 action floats, boss_hp, player_hp, done.
+	/// Row: episode_id, step, 59 state floats, 6 action floats, boss_hp, player_hp, done, 256 tile kinds (16x16 grid, see GameStateSnapshot.CellKind).
 	/// done: 0 ongoing, 1 boss defeated, -1 player died or boss despawned. A done row is written the moment it
 	/// is detected (so it can land off the 4-tick grid), then a new episode starts.
 	/// </summary>
@@ -158,13 +158,15 @@ namespace TerrabotStateTracker
 
 			int bossHp = snap.HasBoss ? Math.Max(0, Main.npc[snap.BossNpcIndex].life) : 0;
 
-			var sb = new System.Text.StringBuilder(512);
+			var sb = new System.Text.StringBuilder(1536);
 			sb.Append(episodeId).Append(',').Append(step);
 			foreach (float v in snap.ToFloatArray())
 				sb.Append(',').Append(F(v));
 			foreach (float v in new[] { moveX, anyJump ? 1f : 0f, dash, anyAttack ? 1f : 0f, aim.X, aim.Y })
 				sb.Append(',').Append(F(v));
 			sb.Append(',').Append(bossHp).Append(',').Append(player.statLife).Append(',').Append(done);
+			foreach (int t in snap.Tiles)
+				sb.Append(',').Append(t);
 			return sb.ToString();
 		}
 
@@ -183,6 +185,7 @@ namespace TerrabotStateTracker
 			cols.AddRange(GameStateSnapshot.FeatureNames);
 			cols.AddRange(ActionNames);
 			cols.AddRange(OutcomeNames);
+			cols.AddRange(GameStateSnapshot.TileNames);
 			return string.Join(",", cols);
 		}
 

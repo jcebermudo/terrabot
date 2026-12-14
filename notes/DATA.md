@@ -1,6 +1,7 @@
 # Recorded data
 
-One CSV row per 4 game ticks (15 Hz). 70 columns, in this order. Values are `F4`, invariant culture.
+One CSV row per 4 game ticks (15 Hz). 326 columns, in this order: 70 numbers (state, actions, outcomes; `F4`,
+invariant culture), then 256 tile codes (whole numbers). Files recorded before the tile grid have only the 70.
 
 **Why this shape:** everything is relative to the player or arena and scaled to roughly -1..1, so a model sees a stable
 input regardless of where the fight happens. Each row is (state, action, outcome) so we can train a world model
@@ -92,3 +93,21 @@ Hostile projectiles and non-boss hostile NPCs, sorted by distance to the player.
 | `boss_hp` | Boss life in HP (0 if none) | Real damage numbers for reward signals |
 | `player_hp` | Player life in HP | Same, for damage taken |
 | `done` | 0 ongoing, 1 boss defeated, -1 player died or boss despawned | Marks where an episode ends and whether it was a win. The boss counts as gone only when no boss NPC is left. Time spent dead is not recorded. |
+
+## Tile grid (256 codes)
+
+A 16x16 grid of tiles (16 px each) centered on the player, so the model can see the ground, walls and hazards nearby.
+Columns `tile_r{row}_c{col}`, row 0 = top, col 0 = left. The player's tile is row 8, col 8 (16 is even, so it sits just
+right of and below the exact middle). Recorded only; not yet part of the model's input.
+
+| Code | Meaning | Examples |
+|---|---|---|
+| 1 | Safe solid | Dirt, stone, closed doors |
+| 2 | Air | Empty, torches, grass, furniture you can't stand on, actuated blocks |
+| 3 | Platform (stand on top, drop through) | Platforms, tables, workbenches |
+| 4 | Water (safe liquid) | Water, honey, shimmer |
+| 5 | Dangerous block | Spikes, hellstone, meteorite, thorns, cactus |
+| 6 | Dangerous liquid | Lava |
+
+When a cell is several at once, the first match wins: 5, 6, 3, 1, 4, 2.
+The codes are categories, not amounts: give them to a model one-hot, never as one number.
