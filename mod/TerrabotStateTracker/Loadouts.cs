@@ -61,8 +61,15 @@ namespace TerrabotStateTracker
 
 	public class LoadoutPlayer : ModPlayer
 	{
-		// Infinite ammo: the set's ammo is never used up.
+		// Infinite ammo and mana (a deliberate limitation: the AI never has to manage either).
 		public override bool CanConsumeAmmo(Item weapon, Item ammo) => Loadouts.Active?.Ammo != ammo.type;
+
+		// Spells cost nothing, whatever the loadout's max mana (refilling to a max of 1 wouldn't cover a 10-mana spell).
+		public override void ModifyManaCost(Item item, ref float reduce, ref float mult)
+		{
+			if (Loadouts.Active != null)
+				mult = 0f;
+		}
 
 		// Fixed max HP and mana, whatever crystals this character has used. The game rebuilds max stats every
 		// tick from the crystals, so the offset is applied here each time instead of set once.
