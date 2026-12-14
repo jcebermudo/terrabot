@@ -45,7 +45,7 @@ equipment, then gives exactly this, so every fight starts the same. Defined in `
 | Weapon | Gold Bow (hotbar slot 1) |
 | Ammo | Flaming Arrows, never used up while the set is active |
 | Accessories | Hermes Boots, Cloud in a Bottle, Shackle, Band of Regeneration |
-| Armor | None |
+| Armor | Gold Helmet, Gold Chainmail, Gold Greaves |
 | Active potions | None. This keeps movement speed, defense and physics identical in every episode |
 
 Demos recorded before this set (Minishark, Platinum Armor, wings, 300 HP) were made with different gear. Keep that in mind
