@@ -1,4 +1,9 @@
-"""The Terrabot model (AC-JEPA), shared by train.py and server.py.
+"""The Terrabot model (AC-JEPA): the network itself, with no training or game code.
+
+How it fits with the other files:
+    clean.py   makes the dataset this model learns from
+    train.py   trains this model and saves its weights to ml/checkpoints/ac_jepa.pt
+    server.py  loads those weights into this model to play live
 
 AC-JEPA = "Action-Conditioned Joint-Embedding Predictive Architecture". In plain words:
 
@@ -16,15 +21,20 @@ AC-JEPA = "Action-Conditioned Joint-Embedding Predictive Architecture". In plain
 
 Shapes used below:  B = batch size, T = time steps, D = latent size (64).
 Changing anything here means retraining: a checkpoint only loads into the same architecture.
+The attribute names (self.encoder, self.policy, ...) are the names stored in the checkpoint,
+so renaming one also breaks loading.
+
+Parts of this file:
+    1. ThreatSetEncoder  8 threat slots -> one summary
+    2. StateEncoder      whole game state -> z
+    3. TerrariaACJEPA    encoder + world model + heads, and the methods train/server call
 """
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 1. Threat encoder: 8 threat slots -> one 64-number summary
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 1. Threat encoder: 8 threat slots -> one 64-number summary ────────────────
 
 class ThreatSetEncoder(nn.Module):
     """Summarizes up to 8 threats (projectiles / minions) into one vector.
@@ -54,22 +64,20 @@ class ThreatSetEncoder(nn.Module):
 
     def forward(self, threats, mask):
         # threats: (..., 8, 5)   mask: (..., 8) with 1 = slot used, 0 = empty
-        h = self.slot_mlp(threats)                       # (..., 8, 64) features per slot
-        logits = self.attn_score(h).squeeze(-1)          # (..., 8)     importance per slot
+        slot_feats = self.slot_mlp(threats)              # (..., 8, 64) features per slot
+        scores = self.attn_score(slot_feats).squeeze(-1)  # (..., 8)     importance per slot
 
         # Empty slots get a huge negative score, so softmax gives them ~0 weight.
-        logits = logits.masked_fill(mask < 0.5, -1e9)
-        weights = F.softmax(logits, dim=-1) * mask
+        scores = scores.masked_fill(mask < 0.5, -1e9)
+        weights = F.softmax(scores, dim=-1) * mask
         # Re-normalize so the weights add up to 1. The +1e-6 avoids dividing by 0
         # when there are no threats at all (then the result is just zeros).
         weights = weights / (weights.sum(dim=-1, keepdim=True) + 1e-6)
 
-        return (h * weights.unsqueeze(-1)).sum(dim=-2)  # (..., 64) weighted average
+        return (slot_feats * weights.unsqueeze(-1)).sum(dim=-2)  # (..., 64) weighted average
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 2. State encoder: whole game state -> latent z
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 2. State encoder: whole game state -> latent z ────────────────────────────
 
 class StateEncoder(nn.Module):
     """Turns one game state into the latent `z`.
@@ -102,16 +110,14 @@ class StateEncoder(nn.Module):
         return self.fuse(torch.cat([h_eb, h_th], dim=-1))  # (..., 64) = z
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 3. The full model
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 3. The full model ─────────────────────────────────────────────────────────
 
 class TerrariaACJEPA(nn.Module):
     """Encoder + world model + heads. About 227k learned numbers (parameters) in total.
 
-    Actions are always 6 numbers: [move_x, jump, dash, attack, aim_dx, aim_dy]
-      move_x is -1 (left), 0 (none) or 1 (right); jump/dash/attack are 0 or 1;
-      (aim_dx, aim_dy) is a unit vector pointing where the player aims.
+    Actions are always 7 numbers: [move_x, jump, dash, attack, aim_dx, aim_dy, heal]
+      move_x is -1 (left), 0 (none) or 1 (right); jump/dash/attack/heal are 0 or 1;
+      (aim_dx, aim_dy) is a unit vector pointing where the player aims. heal = press Quick Heal.
     """
 
     def __init__(self, latent_dim: int = 64, action_emb_dim: int = 32, gru_hidden: int = 128):
@@ -122,9 +128,9 @@ class TerrariaACJEPA(nn.Module):
         self.encoder = StateEncoder(19, 64, latent_dim)
 
         # --- World model: (z_t, action) -> z_t+1 ---
-        # Turn the 6 action numbers into 32 features the predictor can use.
+        # Turn the 7 action numbers into 32 features the predictor can use.
         self.action_encoder = nn.Sequential(
-            nn.Linear(6, 64), nn.SiLU(), nn.Linear(64, action_emb_dim)
+            nn.Linear(7, 64), nn.SiLU(), nn.Linear(64, action_emb_dim)
         )
         # A GRU is a small recurrent network: it keeps a "memory" (hidden state h) between
         # steps, so when imagining several steps ahead it can carry information forward
@@ -140,7 +146,7 @@ class TerrariaACJEPA(nn.Module):
             nn.Linear(latent_dim * 2, 128), nn.SiLU(), nn.Linear(128, 64), nn.SiLU()
         )
         self.idm_move = nn.Linear(64, 3)  # left / none / right
-        self.idm_btns = nn.Linear(64, 3)  # jump, dash, attack
+        self.idm_btns = nn.Linear(64, 4)  # jump, dash, attack, heal
         self.idm_aim = nn.Linear(64, 2)   # aim direction
 
         # --- Readout head: z -> [boss HP, player HP, immune, player got hit, boss got hit] ---
@@ -150,9 +156,9 @@ class TerrariaACJEPA(nn.Module):
         )
 
         # --- Policy head: z -> what would the human do? (imitation / "behavior cloning") ---
-        # Outputs 8 numbers: 3 move scores, 3 button scores, 2 aim numbers.
+        # Outputs 9 numbers: 3 move scores, 4 button scores (jump, dash, attack, heal), 2 aim numbers.
         self.policy = nn.Sequential(
-            nn.Linear(latent_dim, 128), nn.SiLU(), nn.Linear(128, 64), nn.SiLU(), nn.Linear(64, 8)
+            nn.Linear(latent_dim, 128), nn.SiLU(), nn.Linear(128, 64), nn.SiLU(), nn.Linear(64, 9)
         )
 
     def predict_next(self, z_t, a_t, h_t=None):
@@ -184,9 +190,9 @@ class TerrariaACJEPA(nn.Module):
     def act(self, z):
         """Policy: what would the human do in this situation?
 
-        Returns (move_logits (3: left/none/right), button_logits (3: jump/dash/attack), aim (2)).
+        Returns (move_logits (3: left/none/right), button_logits (4: jump/dash/attack/heal), aim (2)).
         softmax(move_logits) gives move probabilities, sigmoid(button_logits) gives press
         probabilities, and aim is scaled to length 1 so it's a pure direction.
         """
         out = self.policy(z)
-        return out[..., :3], out[..., 3:6], F.normalize(out[..., 6:8], dim=-1)
+        return out[..., :3], out[..., 3:7], F.normalize(out[..., 7:9], dim=-1)

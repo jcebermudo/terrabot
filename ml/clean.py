@@ -1,6 +1,12 @@
-"""Step 1 of training: turn raw demo CSVs from the mod into one dataset file (.npz).
+"""Step 1 of training: turn the raw CSVs from the mod into one dataset file (.npz).
 
 Run from anywhere:  python ml/clean.py
+
+How it fits with the other files:
+    clean.py  (this file)  CSVs -> ml/data/processed/terraria_eoc_clean.npz
+    train.py               .npz -> ml/checkpoints/ac_jepa.pt
+    server.py              uses the checkpoint (and the .npz's mean/spread) to play live
+    model.py               the network itself, shared by train.py and server.py
 
 What goes in:   ml/data/raw/demo_*.csv    your recorded fights (one row per 15 Hz step)
                 ml/data/raw/tkover_*.csv  take-overs: you rescuing the AI mid-fight
@@ -26,9 +32,8 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 1. Column names (must match the CSV header the mod writes, see notes/DATA.md)
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 1. Column names ───────────────────────────────────────────────────────────
+# Must match the CSV header the mod writes (see notes/DATA.md).
 
 # Player ("ego") features: 10 numbers.
 EGO_COLS = [
@@ -43,143 +48,175 @@ THREAT_SLOTS = 8
 THREAT_FEATS = ["is_proj", "dx", "dy", "vx", "vy"]
 THREAT_COLS = [f"t{i}_{f}" for i in range(THREAT_SLOTS) for f in THREAT_FEATS]
 
-# What the player did: 6 numbers.
-ACTION_COLS = ["move_x", "jump", "dash", "attack", "aim_dx", "aim_dy"]
+# What the player did: 7 numbers. act_quick_heal = pressed Quick Heal (drinks a healing potion).
+ACTION_COLS = ["move_x", "jump", "dash", "attack", "aim_dx", "aim_dy", "act_quick_heal"]
+
+# The arrays saved for every step, in this order.
+STEP_ARRAYS = ["ego_boss", "threats", "threat_mask", "actions", "aux", "copy"]
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 2. Helpers
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 2. Small helpers ──────────────────────────────────────────────────────────
 
-def sort_threats_by_distance(threat_arr):
+def sort_threats_by_distance(threats):
     """Sort each step's 8 threat slots nearest-first, and mark which slots are used.
 
-    threat_arr: (T, 8, 5) array. An empty slot is all zeros.
+    threats: (T, 8, 5) array. An empty slot is all zeros.
     Returns (sorted threats (T, 8, 5), mask (T, 8) with 1 = used, 0 = empty).
-    Empty slots get distance "infinity" so they always end up last.
+    server.py repeats this same sort on live data, so both must stay in step.
     """
-    present = np.any(np.abs(threat_arr[:, :, 1:]) > 1e-8, axis=-1)          # any non-zero dx/dy/vx/vy?
-    dists = np.where(present, np.hypot(threat_arr[:, :, 1], threat_arr[:, :, 2]), np.inf)
-    order = np.argsort(dists, axis=1)                                          # nearest first
-    rows = np.arange(threat_arr.shape[0])[:, None]
-    return threat_arr[rows, order], present[rows, order].astype(np.float32)
+    used = np.any(np.abs(threats[:, :, 1:]) > 1e-8, axis=-1)  # any non-zero dx/dy/vx/vy?
+    # Empty slots get distance "infinity" so they always end up last.
+    dists = np.where(used, np.hypot(threats[:, :, 1], threats[:, :, 2]), np.inf)
+    order = np.argsort(dists, axis=1)
+    rows = np.arange(threats.shape[0])[:, None]
+    return threats[rows, order], used[rows, order].astype(np.float32)
 
 
-def hp_dropped(hp_column):
+def hp_dropped(hp):
     """1 where HP went down compared to the previous row, else 0. The first row is always 0.
 
     Row t gets the damage that happened between row t-1 and row t. After the action shift
-    (see clean_episode), that damage was caused by the action stored in row t-1.
+    (see line_up_actions), that damage was caused by the action stored in row t-1.
     """
-    out = np.zeros(len(hp_column), dtype=np.float32)
-    out[1:] = np.diff(hp_column) < 0
+    out = np.zeros(len(hp), dtype=np.float32)
+    out[1:] = np.diff(hp) < 0
     return out
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 3. Clean one fight
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 3. Clean one fight ────────────────────────────────────────────────────────
+# clean_episode runs these steps in order: cut_to_fight -> line_up_actions -> to_arrays.
 
-def clean_episode(g, target_boss_max_hp, min_active_steps):
-    """Clean the rows of one fight. Returns (arrays dict, info dict), or (None, reason) if skipped."""
-    g = g.sort_values("step").reset_index(drop=True)
+def estimate_boss_max_hp(alive):
+    """Boss max HP = HP / HP ratio (b_hp), over the rows where the boss is alive.
 
-    # --- Keep only the fight itself ---
-    # Rows where the boss is alive. Too few of them = not a real fight (e.g. a death outside a fight).
-    active_idx = g.index[g["boss_hp"] > 0]
-    if len(active_idx) < min_active_steps:
-        return None, None  # silently skipped: not worth a line in the table
+    This works even when recording started mid-fight (take-overs), where the highest HP
+    seen is below the max. Median, because b_hp is rounded to 4 decimals. Rows with a
+    tiny ratio are left out: there the rounding error is too big.
+    """
+    ratio_ok = alive["b_hp"] > 0.05
+    return int(round((alive["boss_hp"][ratio_ok] / alive["b_hp"][ratio_ok]).median()))
+
+
+def cut_to_fight(rows, target_boss_max_hp, min_active_steps):
+    """Keep only the fight itself. Returns (fight rows, boss max HP), or (None, skip reason).
+
+    The skip reason is None for fights too short to be worth a line in the table.
+    """
+    rows = rows.sort_values("step").reset_index(drop=True)
+
+    # Too few boss-alive rows = not a real fight (e.g. a death outside a fight).
+    alive_idx = rows.index[rows["boss_hp"] > 0]
+    if len(alive_idx) < min_active_steps:
+        return None, None
 
     # Different boss max HP = different difficulty, which would confuse the model.
-    # Max HP = HP / HP ratio (b_hp). This works even when recording started mid-fight (take-overs),
-    # where the highest HP seen is below the max. Median, because b_hp is rounded to 4 decimals.
-    alive = g.loc[active_idx]
-    ratio_ok = alive["b_hp"] > 0.05
-    boss_max_hp = int(round((alive["boss_hp"][ratio_ok] / alive["b_hp"][ratio_ok]).median()))
+    boss_max_hp = estimate_boss_max_hp(rows.loc[alive_idx])
     if target_boss_max_hp is not None and abs(boss_max_hp - target_boss_max_hp) > 0.01 * target_boss_max_hp:
         return None, f"skipped_hp_{boss_max_hp}"
 
     # From the first to the last boss-alive row, plus the row where the boss dies (done == 1).
-    start_i, end_i = int(active_idx[0]), int(active_idx[-1])
-    if end_i + 1 < len(g) and g.loc[end_i + 1, "done"] == 1:
-        end_i += 1
-    ep = g.iloc[start_i : end_i + 1].reset_index(drop=True)
+    first, last = int(alive_idx[0]), int(alive_idx[-1])
+    if last + 1 < len(rows) and rows.loc[last + 1, "done"] == 1:
+        last += 1
+    fight = rows.iloc[first : last + 1].reset_index(drop=True)
 
     # Steps must count up by exactly 1. A gap would make "next step" mean two different things.
-    if not np.all(np.diff(ep["step"].values) == 1):
+    if not np.all(np.diff(fight["step"].values) == 1):
         return None, "skipped_step_gap"
+    return fight, boss_max_hp
 
-    # --- Line actions up with the right state ---
-    # The recorder writes the state at the END of a 4-tick window, together with the buttons
-    # held DURING that window. So the buttons in row t were pressed BEFORE state t was seen.
-    # The model needs "state t -> what the player did NEXT", which is the action in row t+1.
-    # shift(-1) moves every action one row up; the last row keeps its own action (ffill).
-    ep[ACTION_COLS] = ep[ACTION_COLS].shift(-1).ffill()
 
-    # --- Split into model inputs ---
-    ego_boss = ep[EGO_COLS + BOSS_COLS].to_numpy(dtype=np.float32)                         # (T, 19)
-    threats = ep[THREAT_COLS].to_numpy(dtype=np.float32).reshape(-1, THREAT_SLOTS, len(THREAT_FEATS))
-    threats, threat_mask = sort_threats_by_distance(threats)                                 # (T, 8, 5), (T, 8)
+def line_up_actions(fight):
+    """Pair each state with the action the player took NEXT (changes `fight` in place).
 
-    actions = ep[ACTION_COLS].to_numpy(dtype=np.float32)                                     # (T, 6)
-    # Make sure the aim is exactly length 1 (a pure direction). Skip rows with no aim (0, 0).
-    aim_norm = np.hypot(actions[:, 4], actions[:, 5])
-    ok = aim_norm > 1e-6
-    actions[ok, 4:6] /= aim_norm[ok, None]
+    The recorder writes the state at the END of a 4-tick window, together with the buttons
+    held DURING that window. So the buttons in row t were pressed BEFORE state t was seen.
+    The model needs "state t -> what the player did next", which is the action in row t+1.
+    The last row has no next row, so it keeps its own action.
+    """
+    fight[ACTION_COLS] = fight[ACTION_COLS].shift(-1).ffill()
 
-    # --- Extra labels for the readout head ---
+
+def to_arrays(fight):
+    """Split the fight's table into the arrays the model wants (all float32, T = steps)."""
+    ego_boss = fight[EGO_COLS + BOSS_COLS].to_numpy(dtype=np.float32)                        # (T, 19)
+    threats = fight[THREAT_COLS].to_numpy(dtype=np.float32).reshape(-1, THREAT_SLOTS, len(THREAT_FEATS))
+    threats, threat_mask = sort_threats_by_distance(threats)                                   # (T, 8, 5), (T, 8)
+
+    actions = fight[ACTION_COLS].to_numpy(dtype=np.float32)                                    # (T, 7)
+    # Make the aim exactly length 1 (a pure direction). Rows with no aim (0, 0) stay as they are.
+    aim_len = np.hypot(actions[:, 4], actions[:, 5])
+    has_aim = aim_len > 1e-6
+    actions[has_aim, 4:6] /= aim_len[has_aim, None]
+
+    # Extra labels for the readout head:
     # [boss HP ratio, player HP ratio, player immune, player got hit, boss got hit]
-    p_dmg = hp_dropped(ep["player_hp"].to_numpy())
     aux = np.stack([
-        ep["b_hp"].to_numpy(dtype=np.float32),
-        ep["p_hp"].to_numpy(dtype=np.float32),
-        ep["p_immune"].to_numpy(dtype=np.float32),
-        p_dmg,
-        hp_dropped(ep["b_hp"].to_numpy()),
-    ], axis=-1)                                                                              # (T, 5)
+        fight["b_hp"].to_numpy(dtype=np.float32),
+        fight["p_hp"].to_numpy(dtype=np.float32),
+        fight["p_immune"].to_numpy(dtype=np.float32),
+        hp_dropped(fight["player_hp"].to_numpy()),
+        hp_dropped(fight["b_hp"].to_numpy()),
+    ], axis=-1)                                                                                # (T, 5)
 
-    arrays = {"ego_boss": ego_boss, "threats": threats, "threat_mask": threat_mask,
-              "actions": actions, "aux": aux}
+    return {"ego_boss": ego_boss, "threats": threats, "threat_mask": threat_mask,
+            "actions": actions, "aux": aux}
+
+
+def clean_episode(rows, target_boss_max_hp, min_active_steps):
+    """Clean the rows of one fight. Returns (arrays dict, info dict), or (None, skip reason)."""
+    fight, boss_max_hp = cut_to_fight(rows, target_boss_max_hp, min_active_steps)
+    if fight is None:
+        return None, boss_max_hp  # here boss_max_hp holds the skip reason
+    line_up_actions(fight)
+    arrays = to_arrays(fight)
     info = {
-        "steps": len(ep), "boss_max_hp": boss_max_hp,
-        "min_p_hp": int(ep["player_hp"].min()), "hits_taken": int(p_dmg.sum()),
-        "outcome": int(ep["done"].iloc[-1]),  # 1 = boss killed, -1 = player died, 0 = unfinished
+        "steps": len(fight), "boss_max_hp": boss_max_hp,
+        "min_p_hp": int(fight["player_hp"].min()), "hits_taken": int(arrays["aux"][:, 3].sum()),
+        "outcome": int(fight["done"].iloc[-1]),  # 1 = boss killed, -1 = player died, 0 = unfinished
     }
     return arrays, info
 
 
-# ──────────────────────────────────────────────────────────────────────────────
-# 4. Clean all files and save
-# ──────────────────────────────────────────────────────────────────────────────
+# ── 4. Read every file ────────────────────────────────────────────────────────
 
-def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=100):
-    files = sorted({f for pattern in csv_patterns for f in glob.glob(str(pattern))})
-    print(f"Found {len(files)} files matching {' '.join(map(str, csv_patterns))}")
-    if not files:
-        raise SystemExit("No CSV files found. Copy demo_*.csv / tkover_*.csv / ai_*.csv into ml/data/raw/ first.")
+def read_csv(path):
+    """Load one CSV. Returns None for files recorded in an older format."""
+    df = pd.read_csv(path)
+    # Files recorded before the line-of-sight input existed have 58 state numbers, not 59.
+    if "b_visible" not in df.columns:
+        return None
+    # Files recorded before the heal input existed: nobody could heal, so it was never pressed.
+    if "act_quick_heal" not in df.columns:
+        df["act_quick_heal"] = 0.0
+    # Blank cells shouldn't happen; if they do, use the value above, or 0.
+    if df.isna().any().any():
+        df = df.ffill().fillna(0.0)
+    return df
 
-    kept = {"ego_boss": [], "threats": [], "threat_mask": [], "actions": [], "aux": [], "copy": []}
+
+def clean_all_files(files, target_boss_max_hp, min_active_steps):
+    """Clean every fight in every file.
+
+    Returns (per-step arrays as lists of pieces, fight lengths, fight outcomes, manifest table rows).
+    """
+    kept = {k: [] for k in STEP_ARRAYS}
     ep_lengths, outcomes, manifest = [], [], []
 
-    for f in files:
-        name = Path(f).name
-        df = pd.read_csv(f)
-
-        # Files recorded before the line-of-sight input existed have 58 state numbers, not 59.
-        if "b_visible" not in df.columns:
+    for path in files:
+        name = Path(path).name
+        df = read_csv(path)
+        if df is None:
             manifest.append({"file": name, "ep": -1, "status": "skipped_old_format"})
             continue
-        # Fill any blank cells (shouldn't happen) with the value above, or 0.
-        if df.isna().any().any():
-            df = df.ffill().fillna(0.0)
 
         # A file can hold several fights. Episode IDs restart when the game restarts, so they
         # are only unique WITHIN one file. That's fine: we handle one file at a time.
-        for raw_ep_id, g in df.groupby("episode_id", sort=True):
-            arrays, info = clean_episode(g, target_boss_max_hp, min_active_steps)
+        for ep_id, rows in df.groupby("episode_id", sort=True):
+            arrays, info = clean_episode(rows, target_boss_max_hp, min_active_steps)
             if arrays is None:
                 if info:  # a skip reason worth showing
-                    manifest.append({"file": name, "ep": int(raw_ep_id), "status": info})
+                    manifest.append({"file": name, "ep": int(ep_id), "status": info})
                 continue
             # Copy flag: 1 = the policy may imitate these steps. Only your own fights that you won.
             copy = name.startswith(("demo_", "tkover_")) and info["outcome"] == 1
@@ -188,18 +225,19 @@ def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=10
                 kept[k].append(arrays[k])
             ep_lengths.append(info["steps"])
             outcomes.append(info.pop("outcome"))
-            manifest.append({"file": name, "ep": int(raw_ep_id), "status": "kept", "copy": int(copy), **info})
+            manifest.append({"file": name, "ep": int(ep_id), "status": "kept", "copy": int(copy), **info})
 
-    print(pd.DataFrame(manifest).to_string(index=False))
-    if not ep_lengths:
-        raise SystemExit("No episodes kept; see the table above for why.")
+    return kept, ep_lengths, outcomes, manifest
 
-    # --- Glue all fights together into big arrays ---
+
+# ── 5. Glue the fights together and save ──────────────────────────────────────
+
+def save_dataset(output_npz, kept, ep_lengths, outcomes):
     merged = {k: np.concatenate(v) for k, v in kept.items()}
 
-    # Mean and spread of each player+boss number. Training subtracts the mean and divides by
-    # the spread ("z-scoring") so every input has a similar scale. The server must use the
-    # SAME numbers on live data, so they're saved in the file too.
+    # Training z-scores each player+boss number (subtract the mean, divide by the spread) so
+    # every input has a similar scale. The server must use the SAME numbers on live data,
+    # so they're saved in the file too.
     eb_mean = merged["ego_boss"].mean(axis=0).astype(np.float32)
     eb_std = merged["ego_boss"].std(axis=0).astype(np.float32)
     eb_std = np.where(eb_std < 1e-5, 1.0, eb_std)  # a column that never changes: don't divide by ~0
@@ -222,12 +260,27 @@ def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=10
           f"{int(merged['copy'].sum())} of them copied by the policy.")
 
 
+def clean(csv_patterns, output_npz, target_boss_max_hp=2800, min_active_steps=100):
+    files = sorted({f for pattern in csv_patterns for f in glob.glob(str(pattern))})
+    print(f"Found {len(files)} files matching {' '.join(map(str, csv_patterns))}")
+    if not files:
+        raise SystemExit("No CSV files found. Copy demo_*.csv / tkover_*.csv / ai_*.csv into ml/data/raw/ first.")
+
+    kept, ep_lengths, outcomes, manifest = clean_all_files(files, target_boss_max_hp, min_active_steps)
+    print(pd.DataFrame(manifest).to_string(index=False))
+    if not ep_lengths:
+        raise SystemExit("No episodes kept; see the table above for why.")
+    save_dataset(output_npz, kept, ep_lengths, outcomes)
+
+
+# ── 6. Command line ───────────────────────────────────────────────────────────
+
 if __name__ == "__main__":
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--raw", nargs="+", default=[HERE / "data/raw/*.csv"],
-                   help="one or more file patterns to read (default: every CSV in data/raw/)")
-    p.add_argument("--out", default=HERE / "data/processed/terraria_eoc_clean.npz")
-    p.add_argument("--boss-hp", type=int, default=2800, help="keep only fights with this boss max HP; 0 = keep all")
-    p.add_argument("--min-steps", type=int, default=100, help="drop fights shorter than this many steps")
-    a = p.parse_args()
-    clean(a.raw, a.out, a.boss_hp or None, a.min_steps)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--raw", nargs="+", default=[HERE / "data/raw/*.csv"],
+                        help="one or more file patterns to read (default: every CSV in data/raw/)")
+    parser.add_argument("--out", default=HERE / "data/processed/terraria_eoc_clean.npz")
+    parser.add_argument("--boss-hp", type=int, default=2800, help="keep only fights with this boss max HP; 0 = keep all")
+    parser.add_argument("--min-steps", type=int, default=100, help="drop fights shorter than this many steps")
+    args = parser.parse_args()
+    clean(args.raw, args.out, args.boss_hp or None, args.min_steps)
