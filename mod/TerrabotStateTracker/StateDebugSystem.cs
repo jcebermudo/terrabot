@@ -98,6 +98,7 @@ namespace TerrabotStateTracker
 				if (showHud && !Main.gameMenu && arenaCenter.HasValue) {
 					Rectangle box = StateDebugOverlay.Draw(Main.spriteBatch, Snapshot, arenaCenter.Value, Recorder);
 					StateDebugOverlay.DrawLoadouts(Main.spriteBatch, new Vector2(box.Right + 10, box.Y), Recorder);
+					StateDebugOverlay.DrawTileGrid(Main.spriteBatch, Snapshot, new Vector2(box.X, box.Bottom + 10));
 				}
 				return true;
 			}, InterfaceScaleType.UI));

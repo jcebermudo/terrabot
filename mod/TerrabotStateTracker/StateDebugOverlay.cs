@@ -118,6 +118,40 @@ namespace TerrabotStateTracker
 			return box;
 		}
 
+		const int Cell = 6;
+
+		/// <summary>Colors for tile codes 1-6 (index 0 unused). Air is not drawn.</summary>
+		static readonly Color[] TileColors = {
+			Color.Transparent,
+			new Color(139, 90, 43),   // 1 safe solid: brown
+			Color.Transparent,        // 2 air
+			new Color(210, 180, 140), // 3 platform: tan
+			new Color(60, 120, 255),  // 4 water: blue
+			Color.Red,                // 5 dangerous block
+			Color.Orange,             // 6 lava
+		};
+
+		/// <summary>The 16x16 tile grid the recorder saves, as colored squares. The player's cell is outlined.</summary>
+		public static void DrawTileGrid(SpriteBatch sb, GameStateSnapshot s, Vector2 origin)
+		{
+			Texture2D pixel = TextureAssets.MagicPixel.Value;
+			int n = GameStateSnapshot.TileGrid;
+			var box = new Rectangle((int)origin.X, (int)origin.Y, n * Cell + Pad * 2, n * Cell + Pad * 2);
+			sb.Draw(pixel, box, Color.Black * 0.6f);
+			for (int r = 0; r < n; r++)
+				for (int c = 0; c < n; c++) {
+					int code = s.Tiles[r * n + c];
+					if (code > 0 && code < TileColors.Length)
+						sb.Draw(pixel, new Rectangle(box.X + Pad + c * Cell, box.Y + Pad + r * Cell, Cell - 1, Cell - 1), TileColors[code]);
+				}
+			// Player's cell: row 8, col 8.
+			var p = new Rectangle(box.X + Pad + n / 2 * Cell - 1, box.Y + Pad + n / 2 * Cell - 1, Cell + 1, Cell + 1);
+			foreach (Rectangle edge in new[] {
+				new Rectangle(p.X, p.Y, p.Width, 1), new Rectangle(p.X, p.Bottom - 1, p.Width, 1),
+				new Rectangle(p.X, p.Y, 1, p.Height), new Rectangle(p.Right - 1, p.Y, 1, p.Height) })
+				sb.Draw(pixel, edge, Color.Lime);
+		}
+
 		/// <summary>Mouse position in UI space, and whether the left button was just clicked.</summary>
 		static Point PanelMouse(Rectangle box, out bool clicked)
 		{
