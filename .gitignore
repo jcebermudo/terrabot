@@ -1,21 +1,5 @@
-# Local tModLoader docs index (rebuild: python3 -I tmodloader_index.py)
-tmodloader.md
-tmodloader/
-tmodloader_index.py
-bin/
-obj/
-*.tmod
-.idea/
+# OS & editors
 .DS_Store
+.idea/
+.vscode/
 
-CONTEXT.md
-SUMMARY.md
-
-# ML artifacts & Python
-ml/data/raw/*
-ml/data/processed/*
-ml/checkpoints/*
-!**/.gitkeep
-.ipynb_checkpoints/
-.venv/
-__pycache__/
