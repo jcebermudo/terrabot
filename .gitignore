@@ -10,3 +10,12 @@ obj/
 
 CONTEXT.md
 SUMMARY.md
+
+# ML artifacts & Python
+ml/data/raw/*
+ml/data/processed/*
+ml/checkpoints/*
+!**/.gitkeep
+.ipynb_checkpoints/
+.venv/
+__pycache__/

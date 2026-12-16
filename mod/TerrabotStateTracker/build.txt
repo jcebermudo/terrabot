@@ -1,3 +1,0 @@
-displayName = Terrabot State Tracker
-author = James Bermudo
-version = 0.1
