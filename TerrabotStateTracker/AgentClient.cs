@@ -168,16 +168,56 @@ namespace TerrabotStateTracker
 		{
 			NPC target = null;
 			float nearestDistance = float.MaxValue;
+			NPC middleEye = null;
+			NPC heart = null;
+			NPC nearestOpenHand = null;
+			NPC nearestHand = null;
+			float nearestOpenHandDistance = float.MaxValue;
+			float nearestHandDistance = float.MaxValue;
+			bool moonLordPresent = false;
+
 			for (int i = 0; i < Main.maxNPCs; i++) {
 				NPC part = Main.npc[i];
-				if (!part.active || !BelongsToBoss(part))
+				if (!part.active)
 					continue;
 
 				float distance = Vector2.DistanceSquared(player.Center, part.Center);
+				switch (part.type) {
+					case NPCID.MoonLordHead:
+						moonLordPresent = true;
+						middleEye = part;
+						continue;
+					case NPCID.MoonLordCore:
+						moonLordPresent = true;
+						heart = part;
+						continue;
+					case NPCID.MoonLordHand:
+						moonLordPresent = true;
+						if (distance < nearestHandDistance) {
+							nearestHandDistance = distance;
+							nearestHand = part;
+						}
+						if (!part.dontTakeDamage && distance < nearestOpenHandDistance) {
+							nearestOpenHandDistance = distance;
+							nearestOpenHand = part;
+						}
+						continue;
+				}
+
+				if (!BelongsToBoss(part))
+					continue;
 				if (distance < nearestDistance) {
 					nearestDistance = distance;
 					target = part;
 				}
+			}
+
+			if (moonLordPresent) {
+				// The forehead eye takes priority whenever its eye is open. Only target the
+				// chest core after Terraria marks it vulnerable; otherwise use a hand eye.
+				target = middleEye != null && !middleEye.dontTakeDamage ? middleEye
+					: heart != null && !heart.dontTakeDamage ? heart
+					: nearestOpenHand ?? nearestHand;
 			}
 
 			if (target == null)
@@ -203,6 +243,11 @@ namespace TerrabotStateTracker
 		/// <summary>Worm body and tail NPCs usually point realLife at their boss head.</summary>
 		static bool BelongsToBoss(NPC npc)
 		{
+			// The Eater of Worlds is counted as a boss through NPCID.Sets, not NPC.boss,
+			// and its segments do not consistently expose the head through realLife.
+			if (npc.type == NPCID.EaterofWorldsHead || npc.type == NPCID.EaterofWorldsBody || npc.type == NPCID.EaterofWorldsTail)
+				return true;
+
 			if (npc.boss)
 				return true;
 

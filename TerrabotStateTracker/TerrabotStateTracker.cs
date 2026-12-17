@@ -9,6 +9,7 @@ using Terraria;
 using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
+using Terraria.ModLoader.IO;
 
 namespace TerrabotStateTracker
 {
@@ -50,9 +51,21 @@ namespace TerrabotStateTracker
 			Vector2 spawnAt = player.Center + offset;
 			IEntitySource source = player.GetSource_Misc("TerrabotBossSpawner");
 
-			if (bossIndex == 4) {
+			if (bossIndex == 1) {
+				int headIndex = NPC.NewNPC(source, (int)spawnAt.X, (int)spawnAt.Y, npcType, Target: playerIndex);
+				if (headIndex >= 0 && headIndex < Main.maxNPCs) {
+					NPC head = Main.npc[headIndex];
+					head.GetGlobalNPC<TerrabotEaterBiomeGlobalNPC>().IgnoreBiomeRequirement = true;
+					head.netUpdate = true;
+				}
+			}
+			else if (bossIndex == 4) {
 				NPC.NewNPC(source, (int)(player.Center.X - 350f), (int)(player.Center.Y - 200f), NPCID.Retinazer, Target: playerIndex);
 				NPC.NewNPC(source, (int)(player.Center.X + 350f), (int)(player.Center.Y - 200f), NPCID.Spazmatism, Target: playerIndex);
+			}
+			else if (bossIndex == 5) {
+				// The Destroyer's segmented body is initialized by Terraria's normal boss spawn path.
+				NPC.SpawnOnPlayer(playerIndex, npcType);
 			}
 			else {
 				NPC.NewNPC(source, (int)spawnAt.X, (int)spawnAt.Y, npcType, Target: playerIndex);
@@ -75,5 +88,50 @@ namespace TerrabotStateTracker
 			NPCID.CultistBoss,
 			NPCID.MoonLordCore,
 		};
+	}
+
+	/// <summary>Lets Eater of Worlds summoned by the debug spawner fight outside Corruption/Crimson.</summary>
+	public class TerrabotEaterBiomeGlobalNPC : GlobalNPC
+	{
+		public override bool InstancePerEntity => true;
+
+		internal bool IgnoreBiomeRequirement;
+		Player spoofedPlayer;
+		bool originalZoneCorrupt;
+
+		public override bool PreAI(NPC npc)
+		{
+			RestoreBiome();
+			if (!IgnoreBiomeRequirement || npc.type != NPCID.EaterofWorldsHead || npc.target < 0 || npc.target >= Main.maxPlayers)
+				return true;
+
+			Player target = Main.player[npc.target];
+			if (!target.active || target.dead)
+				return true;
+
+			spoofedPlayer = target;
+			originalZoneCorrupt = target.ZoneCorrupt;
+			target.ZoneCorrupt = true;
+			return true;
+		}
+
+		public override void PostAI(NPC npc) => RestoreBiome();
+
+		public override void OnKill(NPC npc) => RestoreBiome();
+
+		public override void SendExtraAI(NPC npc, BitWriter bitWriter, BinaryWriter binaryWriter) =>
+			bitWriter.WriteBit(IgnoreBiomeRequirement);
+
+		public override void ReceiveExtraAI(NPC npc, BitReader bitReader, BinaryReader binaryReader) =>
+			IgnoreBiomeRequirement = bitReader.ReadBit();
+
+		void RestoreBiome()
+		{
+			if (spoofedPlayer == null)
+				return;
+
+			spoofedPlayer.ZoneCorrupt = originalZoneCorrupt;
+			spoofedPlayer = null;
+		}
 	}
 }
