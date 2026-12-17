@@ -3,3 +3,7 @@
 .idea/
 .vscode/
 
+# tModLoader build output
+TerrabotStateTracker/bin/
+TerrabotStateTracker/obj/
+
