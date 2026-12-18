@@ -4,6 +4,6 @@
 .vscode/
 
 # tModLoader build output
-TerrabotStateTracker/bin/
-TerrabotStateTracker/obj/
+mod/bin/
+mod/obj/
 
