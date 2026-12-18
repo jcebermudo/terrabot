@@ -25,7 +25,7 @@ tModLoader mod with a toggleable aimbot.
 
 Toggle it with the panel at the top-left of the screen (click the header to collapse). Off by default.
 
-While on, every tick:
+While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last result is re-applied on the ticks in between, because the game resets the mouse every tick.
 
 1. **Candidates:** every active NPC that is a boss part (worm segments, Moon Lord eyes, etc.) or a damaging hostile.
 2. **Filter:** drop any candidate that is off screen or has no clear line from the player (blocked by tiles, e.g. a boss underground).

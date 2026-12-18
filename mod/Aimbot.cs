@@ -1,3 +1,4 @@
+using System;
 using Microsoft.Xna.Framework;
 using Terraria;
 using Terraria.ID;
@@ -8,13 +9,30 @@ namespace TerrabotStateTracker
 	public static class Aimbot
 	{
 		public static bool Enabled;
+		const int ThinkEveryTicks = 3; // Terraria runs at 60 ticks/s, so this re-targets at 20 Hz
+		static Vector2? aimWorld;      // last chosen aim point; null = no valid target
+
+		/// <summary>Re-targets every 3rd tick, then applies the last result every tick (the game resets the mouse each tick).</summary>
+		public static void Update(Player player)
+		{
+			if (Main.GameUpdateCount % ThinkEveryTicks == 0)
+				aimWorld = FindAim(player);
+
+			if (aimWorld is not Vector2 aim) {
+				player.controlUseItem = false; // no on-screen, reachable target: don't shoot
+				return;
+			}
+			Vector2 screen = aim - Main.screenPosition;
+			Main.mouseX = (int)Math.Clamp(screen.X, 0, Main.screenWidth - 1);
+			Main.mouseY = (int)Math.Clamp(screen.Y, 0, Main.screenHeight - 1);
+		}
 
 		/// <summary>
 		/// Hardcoded auto-aim at the nearest threat: any boss part (worm segments, Moon Lord eyes...) or hostile NPC.
 		/// Only targets things on screen with a clear line from the player, so nothing behind blocks
-		/// ("underground") is aimed at. Returns false when there is no such target.
+		/// ("underground") is aimed at. Returns the world point to aim at, or null when there is no such target.
 		/// </summary>
-		public static bool AimAtBoss(Player player)
+		static Vector2? FindAim(Player player)
 		{
 			NPC target = null;
 			float nearestDistance = float.MaxValue;
@@ -77,9 +95,9 @@ namespace TerrabotStateTracker
 			}
 
 			if (target == null)
-				return false;
+				return null;
 
-			Vector2 aimWorld = target.Center;
+			Vector2 point = target.Center;
 			Item weapon = player.HeldItem;
 			if (weapon.useAmmo == AmmoID.Arrow && weapon.shootSpeed > 0f) {
 				// Arrow weapons arc downward. Aim above the target by the estimated drop
@@ -88,13 +106,10 @@ namespace TerrabotStateTracker
 				float flightTicks = aimFromPlayer.Length() / weapon.shootSpeed;
 				const float arrowGravity = 0.1f;
 				float drop = Math.Min(48f, 0.3f * 0.5f * arrowGravity * flightTicks * (flightTicks + 1f));
-				aimWorld.Y -= drop;
+				point.Y -= drop;
 			}
 
-			Vector2 screen = aimWorld - Main.screenPosition;
-			Main.mouseX = (int)Math.Clamp(screen.X, 0, Main.screenWidth - 1);
-			Main.mouseY = (int)Math.Clamp(screen.Y, 0, Main.screenHeight - 1);
-			return true;
+			return point;
 		}
 
 		/// <summary>On screen and not behind tiles.</summary>
@@ -137,9 +152,7 @@ namespace TerrabotStateTracker
 		{
 			if (Player.whoAmI != Main.myPlayer || !Aimbot.Enabled)
 				return;
-			// No on-screen, reachable target: don't shoot at all.
-			if (!Aimbot.AimAtBoss(Player))
-				Player.controlUseItem = false;
+			Aimbot.Update(Player);
 		}
 	}
 }
