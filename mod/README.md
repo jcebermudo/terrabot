@@ -33,4 +33,8 @@ While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last re
 4. **Aim:** move the mouse to the target. For arrow weapons, aim higher to offset arrow drop.
 5. **No target:** don't move the mouse and block the held item from firing.
 
-Code: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control), `AimbotPanel.cs` (UI).
+Code is in `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control), `AimbotPanel.cs` (UI).
+
+## Layout
+
+One mod, one folder per feature. The world builder will go in `Build/`.
