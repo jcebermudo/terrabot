@@ -129,8 +129,10 @@ namespace TerrabotStateTracker
 			player.controlJump = a[1] > 0.5f;
 			// AI runs showed the weapon fires right after a fresh press, then sits idle while attack stays held.
 			// So when the weapon is idle and attack was already held, release for one tick to re-press.
-			// Aim is fixed to the live boss position. The model does not get to steer attacks.
-			bool attack = true;
+			// Aim is fixed to the nearest visible threat. The model does not get to steer attacks.
+			// With no on-screen, reachable target, don't shoot at all.
+			bool hasTarget = AimAtBoss(player);
+			bool attack = hasTarget;
 			if (attack && heldAttack && player.itemAnimation == 0)
 				attack = false;
 			heldAttack = attack;
@@ -139,8 +141,6 @@ namespace TerrabotStateTracker
 			// attack is released. The AI holds attack, so clear it or the player never fires.
 			player.delayUseItem = false;
 			// a[2] (dash) is ignored: the demos never dash and the server always sends 0.
-
-			AimAtBoss(player);
 		}
 
 		/// <summary>Quick-heal at 50 missing life, checking stronger potion tiers at their higher thresholds.</summary>
@@ -163,8 +163,12 @@ namespace TerrabotStateTracker
 				player.QuickHeal();
 		}
 
-		/// <summary>Hardcoded auto-aim at the nearest active part of a boss, including worm segments.</summary>
-		public static void AimAtBoss(Player player)
+		/// <summary>
+		/// Hardcoded auto-aim at the nearest threat: any boss part (worm segments, Moon Lord eyes...) or hostile NPC.
+		/// Only targets things on screen with a clear line from the player, so nothing behind blocks
+		/// ("underground") is aimed at. Returns false when there is no such target.
+		/// </summary>
+		public static bool AimAtBoss(Player player)
 		{
 			NPC target = null;
 			float nearestDistance = float.MaxValue;
@@ -182,17 +186,22 @@ namespace TerrabotStateTracker
 					continue;
 
 				float distance = Vector2.DistanceSquared(player.Center, part.Center);
+				bool seen = IsShootable(player, part);
 				switch (part.type) {
 					case NPCID.MoonLordHead:
 						moonLordPresent = true;
-						middleEye = part;
+						if (seen)
+							middleEye = part;
 						continue;
 					case NPCID.MoonLordCore:
 						moonLordPresent = true;
-						heart = part;
+						if (seen)
+							heart = part;
 						continue;
 					case NPCID.MoonLordHand:
 						moonLordPresent = true;
+						if (!seen)
+							continue;
 						if (distance < nearestHandDistance) {
 							nearestHandDistance = distance;
 							nearestHand = part;
@@ -204,7 +213,7 @@ namespace TerrabotStateTracker
 						continue;
 				}
 
-				if (!BelongsToBoss(part))
+				if (!seen || !(BelongsToBoss(part) || (part.CanBeChasedBy() && part.damage > 0)))
 					continue;
 				if (distance < nearestDistance) {
 					nearestDistance = distance;
@@ -215,13 +224,14 @@ namespace TerrabotStateTracker
 			if (moonLordPresent) {
 				// The forehead eye takes priority whenever its eye is open. Only target the
 				// chest core after Terraria marks it vulnerable; otherwise use a hand eye.
-				target = middleEye != null && !middleEye.dontTakeDamage ? middleEye
+				NPC moonLordTarget = middleEye != null && !middleEye.dontTakeDamage ? middleEye
 					: heart != null && !heart.dontTakeDamage ? heart
 					: nearestOpenHand ?? nearestHand;
+				target = moonLordTarget ?? target;
 			}
 
 			if (target == null)
-				return;
+				return false;
 
 			Vector2 aimWorld = target.Center;
 			Item weapon = player.HeldItem;
@@ -238,6 +248,15 @@ namespace TerrabotStateTracker
 			Vector2 screen = aimWorld - Main.screenPosition;
 			Main.mouseX = (int)Math.Clamp(screen.X, 0, Main.screenWidth - 1);
 			Main.mouseY = (int)Math.Clamp(screen.Y, 0, Main.screenHeight - 1);
+			return true;
+		}
+
+		/// <summary>On screen and not behind tiles.</summary>
+		static bool IsShootable(Player player, NPC npc)
+		{
+			var screen = new Rectangle((int)Main.screenPosition.X, (int)Main.screenPosition.Y, Main.screenWidth, Main.screenHeight);
+			return screen.Contains(npc.Center.ToPoint())
+				&& Collision.CanHitLine(player.position, player.width, player.height, npc.position, npc.width, npc.height);
 		}
 
 		/// <summary>Worm body and tail NPCs usually point realLife at their boss head.</summary>
