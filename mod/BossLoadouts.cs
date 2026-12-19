@@ -1,0 +1,144 @@
+using System;
+using Terraria;
+using Terraria.ID;
+
+namespace TerrabotStateTracker
+{
+	/// <summary>Single-player boss presets: replace the player's gear, then start the encounter.</summary>
+	internal static class BossLoadouts
+	{
+		internal sealed record Preset(
+			string Name,
+			int Head,
+			int Body,
+			int Legs,
+			int Weapon,
+			int Ammo,
+			int Healing,
+			int MaxHealth,
+			int[] Accessories,
+			Action<Player> Spawn);
+
+		static readonly int[] EarlyAccessories = {
+			ItemID.HermesBoots, ItemID.AnkletoftheWind, ItemID.CloudinaBottle,
+			ItemID.Shackle, ItemID.BandofRegeneration
+		};
+		static readonly int[] WormAccessories = {
+			ItemID.HermesBoots, ItemID.AnkletoftheWind, ItemID.CloudinaBottle,
+			ItemID.WormScarf, ItemID.BandofRegeneration
+		};
+		static readonly int[] MechanicalAccessories = {
+			ItemID.LightningBoots, ItemID.RangerEmblem, ItemID.HarpyWings,
+			ItemID.WormScarf, ItemID.BandofRegeneration
+		};
+		static readonly int[] LateAccessories = {
+			ItemID.LightningBoots, ItemID.RangerEmblem, ItemID.BatWings,
+			ItemID.WormScarf, ItemID.BandofRegeneration
+		};
+
+		internal static readonly Preset[] Presets = {
+			new("Eye of Cthulhu", ItemID.FossilHelm, ItemID.FossilShirt, ItemID.FossilPants,
+				ItemID.GoldBow, ItemID.FlamingArrow, ItemID.LesserHealingPotion, 100, EarlyAccessories,
+				p => SpawnAtNight(p, target => NPC.SpawnOnPlayer(target.whoAmI, NPCID.EyeofCthulhu))),
+			new("Eater of Worlds", ItemID.FossilHelm, ItemID.FossilShirt, ItemID.FossilPants,
+				ItemID.TendonBow, ItemID.FlamingArrow, ItemID.LesserHealingPotion, 100, EarlyAccessories,
+				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.EaterofWorldsHead)),
+			new("Skeletron", ItemID.ShadowHelmet, ItemID.ShadowScalemail, ItemID.ShadowGreaves,
+				ItemID.MoltenFury, ItemID.WoodenArrow, ItemID.HealingPotion, 300, WormAccessories,
+				p => NPC.SpawnSkeletron(p.whoAmI)),
+			new("Wall of Flesh", ItemID.NecroHelmet, ItemID.NecroBreastplate, ItemID.NecroGreaves,
+				ItemID.HellwingBow, ItemID.WoodenArrow, ItemID.HealingPotion, 400, WormAccessories,
+				p => NPC.SpawnWOF(p.Center)),
+			new("The Twins", ItemID.TitaniumHelmet, ItemID.TitaniumBreastplate, ItemID.TitaniumLeggings,
+				ItemID.OnyxBlaster, ItemID.MusketBall, ItemID.HealingPotion, 400, MechanicalAccessories,
+				SpawnTwinsAtNight),
+			new("The Destroyer", ItemID.TitaniumHelmet, ItemID.TitaniumBreastplate, ItemID.TitaniumLeggings,
+				ItemID.OnyxBlaster, ItemID.MusketBall, ItemID.HealingPotion, 400, MechanicalAccessories,
+				p => SpawnAtNight(p, target => NPC.SpawnOnPlayer(target.whoAmI, NPCID.TheDestroyer))),
+			new("Skeletron Prime", ItemID.TitaniumHelmet, ItemID.TitaniumBreastplate, ItemID.TitaniumLeggings,
+				ItemID.OnyxBlaster, ItemID.MusketBall, ItemID.HealingPotion, 400, MechanicalAccessories,
+				p => SpawnAtNight(p, target => NPC.SpawnOnPlayer(target.whoAmI, NPCID.SkeletronPrime))),
+			new("Plantera", ItemID.HallowedHelmet, ItemID.HallowedPlateMail, ItemID.HallowedGreaves,
+				ItemID.Megashark, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 450, MechanicalAccessories,
+				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Plantera)),
+			new("Golem", ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
+				ItemID.VenusMagnum, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
+				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Golem)),
+			new("Lunatic Cultist", ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
+				ItemID.Xenopopper, ItemID.MusketBall, ItemID.GreaterHealingPotion, 500, LateAccessories,
+				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.CultistBoss)),
+			new("Moon Lord", ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
+				ItemID.VortexBeater, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
+				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.MoonLordCore)),
+		};
+
+		internal static void Apply(Preset preset)
+		{
+			if (Main.netMode != NetmodeID.SinglePlayer) {
+				Main.NewText("Boss loadouts currently work in single-player only.", Microsoft.Xna.Framework.Color.Orange);
+				return;
+			}
+
+			Player player = Main.LocalPlayer;
+			Clear(player);
+			Equip(player, 0, preset.Head);
+			Equip(player, 1, preset.Body);
+			Equip(player, 2, preset.Legs);
+			for (int i = 0; i < preset.Accessories.Length; i++)
+				Equip(player, 3 + i, preset.Accessories[i]);
+
+			Give(player, 0, preset.Weapon, 1);
+			Give(player, 1, ItemID.Zenith, 1); // Backup for an easy kill, as requested.
+			Give(player, 2, preset.Ammo, 9999);
+			Give(player, 3, preset.Healing, 9999);
+			player.selectedItem = 0;
+			player.GetModPlayer<BossLoadoutPlayer>().SetMaxHealth(preset.MaxHealth);
+			player.statLife = preset.MaxHealth;
+
+			preset.Spawn(player);
+			Main.NewText($"Equipped {preset.Name} loadout and started the encounter.", Microsoft.Xna.Framework.Color.LightGreen);
+		}
+
+		static void SpawnTwinsAtNight(Player player)
+		{
+			SetNight();
+			NPC.SpawnOnPlayer(player.whoAmI, NPCID.Retinazer);
+			NPC.SpawnOnPlayer(player.whoAmI, NPCID.Spazmatism);
+		}
+
+		static void SpawnAtNight(Player player, Action<Player> spawn)
+		{
+			SetNight();
+			spawn(player);
+		}
+
+		static void SetNight()
+		{
+			Main.dayTime = false;
+			Main.time = 0;
+		}
+
+		static void Clear(Player player)
+		{
+			foreach (Item item in player.inventory)
+				item.TurnToAir();
+			foreach (Item item in player.armor)
+				item.TurnToAir();
+		}
+
+		static void Equip(Player player, int slot, int type)
+		{
+			player.armor[slot].SetDefaults(type);
+		}
+
+		static void Give(Player player, int slot, int type, int stack)
+		{
+			Item item = player.inventory[slot];
+			item.SetDefaults(type);
+			// These presets explicitly request 9,999 shots and healing items, even for item
+			// types whose normal stack limit is lower.
+			item.maxStack = Math.Max(item.maxStack, stack);
+			item.stack = stack;
+		}
+	}
+}

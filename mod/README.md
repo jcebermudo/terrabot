@@ -8,6 +8,7 @@ A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 | Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
+| Boss loadouts | A separate panel equips boss-specific gear, applies the preset health cap, adds a Zenith backup, and spawns the selected boss | `BossLoadouts.cs`, `BossLoadoutPlayer.cs`, `UI/BossLoadoutPanel.cs` |
 
 A small panel (`UI/`) controls the first three. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
@@ -73,9 +74,21 @@ mod/
 
 ### The idea
 
-Auto-combat does what a player does with a mouse: point at an enemy, then hold the attack button. It does this on every game tick (60 times per second) and only when there is something worth attacking. If there is nothing to attack, it keeps the attack button released, so the held item cannot fire by accident.
+Auto-combat does what a player does with a mouse: point at an enemy, then hold the attack button. It does this on every game tick (60 times per second) and only when there is something worth attacking. If there is nothing to attack, it keeps the attack button released, so the held item cannot fire by accident. While enabled, it also uses healing potions when the player's health is low, even if there is no target.
 
 Turn it on with the Auto-combat button on the panel. It starts off. While it is on, a `Target:` line on the panel shows what it is doing: the target's name, `no target`, or `<name> (hold a weapon)`.
+
+### Automatic healing
+
+Each tick, auto-combat compares current health with maximum health and checks the player's main inventory. When health is missing by at least the listed amount, it tries the matching potion in this priority order:
+
+| Health missing | Potion |
+|---:|---|
+| 150 or more | Greater Healing Potion |
+| 100 or more | Healing Potion |
+| 50 or more | Lesser Healing Potion |
+
+If the highest eligible potion is unavailable, it tries the next eligible potion. Terraria's normal quick-heal behavior consumes the potion and applies potion sickness, so another potion is not used during the cooldown. Potions stored in banks or the Void Vault are not considered.
 
 ### Where it runs
 

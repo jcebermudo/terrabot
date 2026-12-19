@@ -29,6 +29,8 @@ namespace TerrabotStateTracker
 
 		public static void Tick(Player player)
 		{
+			TryHeal(player);
+
 			// 1. LOOK
 			if (Main.GameUpdateCount % LookEveryTicks == 0)
 				target = TargetPicker.Pick(player);
@@ -52,6 +54,50 @@ namespace TerrabotStateTracker
 			// Weapons with auto-reuse, and channeled ones (Last Prism, Vortex Beater), work while the button is held. The rest need the button released
 			// between uses (the game only starts a use when it sees a fresh press), so press on every other tick.
 			Hold(player, item.autoReuse || item.channel || Main.GameUpdateCount % 2 == 0, target.FullName);
+		}
+
+		/// <summary>Uses the highest-priority available potion whose health threshold has been reached.</summary>
+		static void TryHeal(Player player)
+		{
+			int missingHealth = player.statLifeMax2 - player.statLife;
+			if (missingHealth < 50 || player.potionDelay > 0 || player.noItems)
+				return;
+
+			if (missingHealth >= 150 && TryQuickHeal(player, ItemID.GreaterHealingPotion))
+				return;
+			if (missingHealth >= 100 && TryQuickHeal(player, ItemID.HealingPotion))
+				return;
+			if (missingHealth >= 50)
+				TryQuickHeal(player, ItemID.LesserHealingPotion);
+		}
+
+		/// <summary>
+		/// Runs Terraria's normal quick-heal behavior for the requested potion. Other healing potions are
+		/// temporarily excluded so QuickHeal cannot choose a different tier than the threshold selected.
+		/// </summary>
+		static bool TryQuickHeal(Player player, int potionType)
+		{
+			int slot = Array.FindIndex(player.inventory, item => item.type == potionType && item.stack > 0);
+			if (slot < 0)
+				return false;
+
+			bool[] potionFlags = new bool[player.inventory.Length];
+			for (int i = 0; i < player.inventory.Length; i++) {
+				Item item = player.inventory[i];
+				potionFlags[i] = item.potion;
+				if (i != slot && item.healLife > 0)
+					item.potion = false;
+			}
+
+			int oldStack = player.inventory[slot].stack;
+			player.QuickHeal();
+
+			for (int i = 0; i < player.inventory.Length; i++) {
+				if (!player.inventory[i].IsAir)
+					player.inventory[i].potion = potionFlags[i];
+			}
+
+			return player.inventory[slot].stack < oldStack;
 		}
 
 		/// <summary>Sets the use button for this tick and records the status line.</summary>
