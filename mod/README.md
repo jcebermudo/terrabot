@@ -45,6 +45,16 @@ Arenas are spawn points you can teleport to, and some can be built for you.
 
 Each saved arena is a button in the panel. Clicking it teleports you and sets your respawn point. Arenas are saved with the world.
 
+## Benchmark world
+
+One command builds a Small, Classic, Corruption world with the five arenas carved in, checks it, and reloads it:
+
+```
+python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001
+```
+
+It builds the mod and runs a tModLoader server in an isolated workspace (`.benchmark-workspace/`), so your own saves and mods are never touched. Output goes to `worlds/master/`: the `.wld`, `.twld`, `arenas_manifest.json` (arena coordinates), `world_verify.json` (every check, pass or fail) and `artifacts/arena_*.txt` (text maps). The generator in `Benchmark/` only runs when the runner sets `TERRABOT_OUT_DIR`, so normal worlds are not affected.
+
 ## Layout
 
 One mod, one folder per feature:
@@ -52,4 +62,5 @@ One mod, one folder per feature:
 - `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control).
 - `Arenas/`: `Arena.cs` (saved arena), `ArenaSystem.cs` (list, save data, teleport), `ArenaCommand.cs` (`/arena`), `ArenaBuilder.cs` (runs a recipe and registers the arena), `ArenaCanvas.cs` (drawing helpers).
   - `Recipes/`: one file per arena (`SurfaceArena` A, `CorruptionArena` B, `UnderworldArena` C, `JungleArena` D, `TempleArena` E) plus `ArenaParts.cs` (shared room, platform, torch and healing pieces).
+- `Benchmark/`: world generator (`BenchmarkWorld.cs` hooks, `BenchmarkArenas.cs` layout and builds, `BenchmarkVerifier.cs` audit, `ArenaRecord.cs` data, `ArenaAscii.cs` text maps).
 - `UI/`: `ControlPanel.cs` (the panel).

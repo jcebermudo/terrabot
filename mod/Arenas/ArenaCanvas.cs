@@ -25,13 +25,9 @@ namespace TerrabotStateTracker
 		public void Fill(ushort tileType, int dx, int up, int w, int h) =>
 			ForEach(dx, up, w, h, tile => tile.ResetToType(tileType));
 
-		/// <summary>Empties the rectangle: tiles, walls and liquid.</summary>
+		/// <summary>Empties the rectangle: tiles, walls, liquid, wires and actuators.</summary>
 		public void Clear(int dx, int up, int w, int h) =>
-			ForEach(dx, up, w, h, tile => {
-				tile.ClearTile();
-				tile.WallType = 0;
-				tile.LiquidAmount = 0;
-			});
+			ForEach(dx, up, w, h, tile => tile.ClearEverything());
 
 		/// <summary>Sets a background wall over the rectangle (0 removes walls).</summary>
 		public void Wall(ushort wallType, int dx, int up, int w, int h) =>
@@ -68,14 +64,17 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>
-		/// Places a multi-tile object (campfire, lantern...) using the same tile and style the item would.
+		/// Places a multi-tile object (campfire, lantern...) using the tile and style the item resolves to.
 		/// (dx, up) is the object's origin tile: bottom-middle for floor objects, top for hanging ones.
+		/// Returns whether the object is really there afterwards.
 		/// </summary>
-		public void PlaceItem(int itemId, int dx, int up)
+		public bool PlaceItem(int itemId, int dx, int up)
 		{
-			var item = new Item();
-			item.SetDefaults(itemId);
-			WorldGen.PlaceObject(WorldX(dx), floorY - up, item.createTile, true, item.placeStyle);
+			Item item = ContentSamples.ItemsByType[itemId];
+			int x = WorldX(dx), y = floorY - up;
+			WorldGen.PlaceObject(x, y, item.createTile, true, item.placeStyle);
+			Tile tile = Main.tile[x, y];
+			return tile.HasTile && tile.TileType == item.createTile;
 		}
 
 		/// <summary>Lets Terraria fix tile shapes and frames across everything drawn. Call once at the end.</summary>

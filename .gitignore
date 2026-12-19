@@ -7,3 +7,5 @@
 mod/bin/
 mod/obj/
 
+.benchmark-workspace/
+worlds/
