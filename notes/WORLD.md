@@ -5,7 +5,7 @@ This file describes the benchmark world the project generates, and the five boss
 To regenerate it:
 
 ```sh
-python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001 --difficulty 3 --world-name terrabot_v1_seed001_journey --out-dir worlds/journey
+python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001 --difficulty 0 --world-name terrabot_v1_seed001_classic --out-dir worlds/classic
 ```
 
 ## Reading coordinates
@@ -22,7 +22,7 @@ python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001 --difficu
 |---|---|
 | Size | Small, 4200 by 1200 tiles |
 | Seed | `terrabot_v1_seed001` |
-| Difficulty | Journey (game mode 3). Classic is available with `--difficulty 0` |
+| Difficulty | Classic (game mode 0). Journey is available with `--difficulty 3` |
 | Evil biome | Corruption, forced by the mod. The world has 58,278 corrupt tiles and no Crimson |
 | World spawn | Arena A's spawn, x 2100, floor row 206 |
 | Surface line | y 337 (`worldSurface`). Everything above it counts as surface |
@@ -184,7 +184,7 @@ Heart lanterns hung directly under a platform on the first try, so the fallback 
 
 ## Files
 
-- `worlds/journey/` holds the generated world and results. It is git-ignored, so run the script to recreate it.
+- `worlds/classic/` holds the generated world and results. It is git-ignored, so run the script to recreate it.
 - `arenas_manifest.json` in that folder lists the coordinates above in a form other tools can read. Its `arena_id` is the letter A to E.
 - `artifacts/arena_*.txt` are text maps of each arena.
 - On the panel, the generated arenas appear as Surface, Corruption, Underworld, Jungle and Temple.
