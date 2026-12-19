@@ -6,18 +6,37 @@ using Terraria.ModLoader;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Optional "no enemies" switch. While <see cref="Disabled"/> is true, hostile NPCs that are not part of a boss
-	/// cannot spawn and any that exist are removed. Bosses, their body parts, town NPCs and critters are left alone.
-	/// Boss minions (e.g. Servants of Cthulhu) count as non-boss and are removed too.
+	/// Optional "no enemies" switch. While <see cref="Disabled"/> is true, hostile NPCs cannot spawn and existing
+	/// ones are removed, except during a boss fight: while any boss is alive nothing is removed, so the boss, all
+	/// its parts and its minions stay. Town NPCs and critters are never touched.
 	/// </summary>
 	public class EnemyFilter : GlobalNPC
 	{
 		/// <summary>Flipped by the panel button. Off by default. Singleplayer only: it is not synced to a server.</summary>
 		public static bool Disabled;
 
+		static int checkedTick = -1;
+		static bool bossAlive;
+
+		/// <summary>True while any boss (or boss part) is alive. Looked up once per tick, not once per NPC.</summary>
+		static bool BossAlive()
+		{
+			if ((int)Main.GameUpdateCount == checkedTick)
+				return bossAlive;
+			checkedTick = (int)Main.GameUpdateCount;
+			bossAlive = false;
+			foreach (NPC n in Main.npc) {
+				if (n.active && (n.boss || NPCID.Sets.ShouldBeCountedAsBoss[n.type] || TargetPicker.IsBossPart(n))) {
+					bossAlive = true;
+					break;
+				}
+			}
+			return bossAlive;
+		}
+
 		static bool ShouldRemove(NPC npc) =>
 			Disabled && !npc.townNPC && !npc.friendly && npc.catchItem == 0
-			&& npc.type != NPCID.TargetDummy && !AimTargeting.BelongsToBoss(npc);
+			&& npc.type != NPCID.TargetDummy && !BossAlive();
 
 		/// <summary>No natural spawns while disabled.</summary>
 		public override void EditSpawnPool(IDictionary<int, float> pool, NPCSpawnInfo spawnInfo)

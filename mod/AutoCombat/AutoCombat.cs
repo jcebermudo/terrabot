@@ -1,57 +1,77 @@
 using System;
 using Microsoft.Xna.Framework;
 using Terraria;
-using Terraria.ModLoader;
+using Terraria.ID;
 
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Toggleable auto-combat. Target selection lives in <see cref="AimTargeting"/>; this class only
-	/// schedules it, moves the mouse and attacks: it holds fire while the nearest target is valid and releases it otherwise.
+	/// Auto-combat: lock the cursor onto the nearest valid target, then decide whether to attack.
+	/// Runs every tick from <see cref="AutoCombatPlayer.SetControls"/>.
+	///
+	///   1. LOOK    every 3rd tick (20 Hz): pick the target (see <see cref="TargetPicker"/>).
+	///   2. LOCK    every tick: put the cursor on the target. The game resets the cursor each tick, so this cannot be skipped.
+	///   3. DECIDE  every tick: attack only if the cursor is locked on a target AND the held item is a weapon.
+	///              Otherwise the use button is forced off, so nothing fires without a target.
 	/// </summary>
 	public static class AutoCombat
 	{
 		/// <summary>Flipped by the panel button. Off by default.</summary>
 		public static bool Enabled;
 
+		/// <summary>One line for the panel: what auto-combat is doing right now.</summary>
+		public static string Status = "";
+
 		/// <summary>Terraria runs at 60 ticks/s, so re-targeting every 3rd tick means 20 Hz.</summary>
-		const int ThinkEveryTicks = 3;
+		const int LookEveryTicks = 3;
 
-		/// <summary>Last chosen aim point in world space. Null means there is no valid target.</summary>
-		static Vector2? aim;
+		static NPC target;
 
-		/// <summary>Called once per tick while auto-combat is on.</summary>
-		public static void Update(Player player)
+		public static void Tick(Player player)
 		{
-			// Think: pick a new target only every few ticks.
-			if (Main.GameUpdateCount % ThinkEveryTicks == 0)
-				aim = AimTargeting.FindAimPoint(player);
-
-			// Act: apply the last result every tick, because the game resets the mouse each tick.
-			if (aim is not Vector2 point) {
-				player.controlUseItem = false; // nothing on screen and reachable: don't shoot
+			// 1. LOOK
+			if (Main.GameUpdateCount % LookEveryTicks == 0)
+				target = TargetPicker.Pick(player);
+			if (target == null || !target.active) {
+				target = null;
+				Hold(player, false, "no target");
 				return;
 			}
-			MoveMouseTo(point);
-			player.controlUseItem = true; // attack: hold the held item's use button while a target is valid
+
+			// 2. LOCK
+			Vector2 aim = TargetPicker.AimPoint(player, target);
+			Main.mouseX = (int)Math.Clamp(aim.X - Main.screenPosition.X, 0, Main.screenWidth - 1);
+			Main.mouseY = (int)Math.Clamp(aim.Y - Main.screenPosition.Y, 0, Main.screenHeight - 1);
+
+			// 3. DECIDE
+			Item item = player.HeldItem;
+			if (!IsWeapon(item)) {
+				Hold(player, false, $"{target.FullName} (hold a weapon)");
+				return;
+			}
+			// Weapons with auto-reuse, and channeled ones (Last Prism, Vortex Beater), work while the button is held. The rest need the button released
+			// between uses (the game only starts a use when it sees a fresh press), so press on every other tick.
+			Hold(player, item.autoReuse || item.channel || Main.GameUpdateCount % 2 == 0, target.FullName);
 		}
 
-		/// <summary>Points the in-game cursor at a world position, clamped to the screen.</summary>
-		static void MoveMouseTo(Vector2 worldPoint)
+		/// <summary>Sets the use button for this tick and records the status line.</summary>
+		static void Hold(Player player, bool press, string status)
 		{
-			Vector2 screen = worldPoint - Main.screenPosition;
-			Main.mouseX = (int)Math.Clamp(screen.X, 0, Main.screenWidth - 1);
-			Main.mouseY = (int)Math.Clamp(screen.Y, 0, Main.screenHeight - 1);
+			player.controlUseItem = press;
+			if (press) {
+				// The game blocks item use while the real mouse is over a UI panel (it sets delayUseItem every tick),
+				// and only clears that once the use button is released. A held button never releases, so clear both
+				// here. Without this, clicking our own panel would leave auto-attack blocked until the mouse moves away.
+				player.mouseInterface = false;
+				player.delayUseItem = false;
+			}
+			Status = status;
 		}
-	}
 
-	/// <summary>Hooks auto-combat into the player's control step.</summary>
-	public class AutoCombatPlayer : ModPlayer
-	{
-		public override void SetControls()
-		{
-			if (Player.whoAmI == Main.myPlayer && AutoCombat.Enabled)
-				AutoCombat.Update(Player);
-		}
+		/// <summary>A held item that damages enemies. Tools (pickaxe, axe, hammer) and placeable blocks do not count.</summary>
+		static bool IsWeapon(Item item) =>
+			item.damage > 0 && item.useStyle != ItemUseStyleID.None
+			&& item.pick == 0 && item.axe == 0 && item.hammer == 0
+			&& item.createTile < 0 && item.createWall < 0;
 	}
 }

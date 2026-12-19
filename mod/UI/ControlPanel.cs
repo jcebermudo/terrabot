@@ -48,10 +48,15 @@ namespace TerrabotStateTracker
 			var rows = new List<Row> {
 				new(AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF", AutoCombat.Enabled ? Active : Idle,
 					() => AutoCombat.Enabled = !AutoCombat.Enabled),
+				// Shows what auto-combat is looking at, so a missing attack can be told apart from a missing target.
+				AutoCombat.Enabled
+					? new("Target: " + AutoCombat.Status, Color.Transparent, null)
+					: null,
 				new(EnemyFilter.Disabled ? "Enemies: OFF" : "Enemies: ON", EnemyFilter.Disabled ? Active : Idle,
 					() => EnemyFilter.Disabled = !EnemyFilter.Disabled),
 			};
 
+			rows.RemoveAll(r => r == null);
 			if (ArenaSystem.Arenas.Count > 0) {
 				rows.Add(new("Teleport to arena", Color.Transparent, null));
 				foreach (Arena arena in ArenaSystem.Arenas.ToArray()) {

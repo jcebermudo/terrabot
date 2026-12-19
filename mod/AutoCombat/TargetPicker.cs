@@ -6,24 +6,13 @@ using Terraria.ID;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Decides what to aim at: the nearest threat (any boss part or damaging hostile NPC)
-	/// that is on screen and has a clear line from the player.
+	/// Chooses what auto-combat attacks: the nearest threat that is on screen and in line of sight.
+	/// A threat is a boss part or a hostile NPC that can damage the player.
 	/// </summary>
-	public static class AimTargeting
+	public static class TargetPicker
 	{
-		/// <summary>World point to aim at, or null when there is no valid target.</summary>
-		public static Vector2? FindAimPoint(Player player)
-		{
-			NPC target = PickTarget(player);
-			if (target == null)
-				return null;
-
-			return CompensateArrowDrop(player, target.Center);
-		}
-
-		// ---- Target selection -------------------------------------------------------------
-
-		static NPC PickTarget(Player player)
+		/// <summary>The nearest valid target, or null when there is none.</summary>
+		public static NPC Pick(Player player)
 		{
 			NPC nearest = null;
 			float nearestDistance = float.MaxValue;
@@ -36,7 +25,7 @@ namespace TerrabotStateTracker
 				bool shootable = IsShootable(player, npc);
 				float distance = Vector2.DistanceSquared(player.Center, npc.Center);
 
-				// Moon Lord parts have their own priority rules, so they bypass "nearest".
+				// Moon Lord's parts have their own priority, so they skip the "nearest" rule.
 				if (moonLord.TryTrack(npc, shootable, distance))
 					continue;
 
@@ -45,18 +34,28 @@ namespace TerrabotStateTracker
 					nearestDistance = distance;
 				}
 			}
-
-			// Moon Lord wins whenever it has a usable part; otherwise fall back to the nearest threat.
+			// Moon Lord wins whenever one of its parts is usable; otherwise the nearest threat.
 			return moonLord.Choose() ?? nearest;
+		}
+
+		/// <summary>Where to put the cursor for this target. Arrow weapons aim higher to offset the arrow's drop.</summary>
+		public static Vector2 AimPoint(Player player, NPC target)
+		{
+			Item weapon = player.HeldItem;
+			if (weapon.useAmmo != AmmoID.Arrow || weapon.shootSpeed <= 0f)
+				return target.Center;
+
+			const float arrowGravity = 0.1f, maxDrop = 48f;
+			float flightTicks = (target.Center - player.Center).Length() / weapon.shootSpeed;
+			float drop = Math.Min(maxDrop, 0.3f * 0.5f * arrowGravity * flightTicks * (flightTicks + 1f));
+			return new Vector2(target.Center.X, target.Center.Y - drop);
 		}
 
 		/// <summary>A boss part, or a hostile that can actually hurt the player.</summary>
 		static bool IsThreat(NPC npc) =>
-			BelongsToBoss(npc) || (npc.CanBeChasedBy() && npc.damage > 0);
+			IsBossPart(npc) || (npc.CanBeChasedBy() && npc.damage > 0);
 
-		// ---- Visibility -------------------------------------------------------------------
-
-		/// <summary>On screen and not behind tiles (so bosses tunnelling underground are ignored).</summary>
+		/// <summary>On screen and not behind tiles, so bosses tunnelling underground are ignored.</summary>
 		static bool IsShootable(Player player, NPC npc)
 		{
 			var screen = new Rectangle((int)Main.screenPosition.X, (int)Main.screenPosition.Y, Main.screenWidth, Main.screenHeight);
@@ -64,16 +63,13 @@ namespace TerrabotStateTracker
 				&& Collision.CanHitLine(player.position, player.width, player.height, npc.position, npc.width, npc.height);
 		}
 
-		// ---- Boss detection ---------------------------------------------------------------
-
 		/// <summary>True for boss NPCs and for the body parts that belong to one (worm segments etc.).</summary>
-		public static bool BelongsToBoss(NPC npc)
+		public static bool IsBossPart(NPC npc)
 		{
-			// Eater of Worlds counts as a boss through NPCID.Sets, not NPC.boss,
-			// and its segments don't reliably expose the head through realLife.
+			// Eater of Worlds counts as a boss through NPCID.Sets, not NPC.boss, and its segments
+			// don't reliably expose the head through realLife.
 			if (npc.type == NPCID.EaterofWorldsHead || npc.type == NPCID.EaterofWorldsBody || npc.type == NPCID.EaterofWorldsTail)
 				return true;
-
 			if (npc.boss)
 				return true;
 
@@ -91,25 +87,6 @@ namespace TerrabotStateTracker
 				owner = root.realLife;
 			}
 			return false;
-		}
-
-		// ---- Aim adjustment ---------------------------------------------------------------
-
-		/// <summary>
-		/// Arrow weapons arc downward, so aim above the target by the estimated drop over the
-		/// arrow's flight time. Other weapons keep the direct aim point.
-		/// </summary>
-		static Vector2 CompensateArrowDrop(Player player, Vector2 point)
-		{
-			Item weapon = player.HeldItem;
-			if (weapon.useAmmo != AmmoID.Arrow || weapon.shootSpeed <= 0f)
-				return point;
-
-			const float arrowGravity = 0.1f;
-			const float maxDrop = 48f;
-			float flightTicks = (point - player.Center).Length() / weapon.shootSpeed;
-			float drop = Math.Min(maxDrop, 0.3f * 0.5f * arrowGravity * flightTicks * (flightTicks + 1f));
-			return new Vector2(point.X, point.Y - drop);
 		}
 
 		/// <summary>
