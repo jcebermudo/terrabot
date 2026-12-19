@@ -1,11 +1,13 @@
 # Dataset and data pipeline
 
-This note defines the data pipeline for the supervised phases (Phase 1 behavioral cloning and Phase 2 corrective human takeover). It also keeps all the raw event data that Phase 3 PPO and offline analysis need.
+How fights are recorded, stored and batched for Phase 1 (behavioral cloning) and Phase 2 (corrective takeover). The raw logs also keep what Phase 3 (PPO) needs.
+
+Feature names, order and units are in `OBSERVATION_SPACE.md`. Episode start and end are in `COMBAT_CONTROLLER.md`.
 
 ## 1. Two-stage storage
 
-1. **Raw per-fight recordings (`.jsonl.gz`).** The C# side streams them line by line with `System.Text.Json` and `GZipStream`. There is one self-contained file per boss fight, and files are never overwritten.
-2. **Preprocessed training caches (`.npz`).** Python builds these offline from the `.jsonl.gz` files into dense NumPy arrays, with CSR-style ragged entity offsets for fast PyTorch loading. They can be regenerated whenever normalization, features or the entity encoder format change.
+1. **Raw per-fight recordings (`.jsonl.gz`).** The C# side streams them line by line with `System.Text.Json` and `GZipStream`. There is one file per boss fight, and files are never overwritten. All values are in raw game units.
+2. **Preprocessed training caches (`.npz`).** Python builds these offline from the `.jsonl.gz` files. It normalizes the values and packs them into NumPy arrays, with CSR-style entity offsets for fast loading. Rebuild them whenever normalization or features change.
 
 ### Directory layout
 
@@ -25,37 +27,53 @@ data/
     └── eoc_v1_split.json
 ```
 
+Three versioned files define the format:
+
+- `features.json`: the feature list in order, with each feature's normalization scale.
+- `entity_subtypes.json`: maps entity keys such as `npc:4` to class indices, plus `UNKNOWN`.
+- The token table: maps each entity feature to its `feature_id` and token type (number or category).
+
 ### Disk footprint
 
 For a fight of about 2 minutes (about 2,400 steps at 20 Hz):
 
 - Raw `.jsonl.gz`: about 400 to 600 KB.
 - Processed `.npz`: about 4 to 5 MB.
-- 100 full fights: about 50 MB raw and about 450 MB processed, which fits in RAM.
+- 100 fights: about 50 MB raw and about 450 MB processed, which fits in RAM.
 
 ## 2. Recording rules (C# / tModLoader)
 
-The recorder runs inside `ModPlayer.SetControls()` and must hold three invariants.
+### When to capture and when to act
 
-1. **Strict causal alignment ($s_t \rightarrow a_t \rightarrow s_{t+1}$).**
-   - Capture the observation $s_t$ before movement physics runs on decision tick $t$.
-   - Then capture the movement action $a_t$ and apply it for ticks $t$, $t+1$ and $t+2$.
-   - Never read player velocity or position after movement runs for step $t$. If you do, the effect of $a_t$ leaks into $s_t$.
-2. **20 Hz input parity.**
-   - Terraria runs at 60 ticks per second and Terrabot acts at 20 Hz (one decision per 3 ticks).
-   - In human demos, sample the movement keys once every 3 ticks and snap them to one of the 9 actions (`0` to `8`). Apply that snapped action for all 3 ticks. This makes human play and agent play physically identical.
-3. **Crash-safe streaming.**
-   - Open the `.jsonl.gz` writer when the episode starts.
-   - Write `episode_meta` on line 1, then one `step` line every 3 ticks, flushing periodically.
-   - Write `episode_summary` when the episode ends.
+Decision ticks are every 3rd tick. For decision tick $t$:
+
+1. **Capture $s_t$ in `ModPlayer.PostUpdate` of tick $t - 1$.** This is the state right before tick $t$'s movement, and every stat has its final value for the tick. Don't read stats inside `SetControls`: values like `maxRunSpeed`, `wingTimeMax`, `lifeRegen` and `statDefense` are rebuilt every tick, and reading them there can catch them half reset.
+2. **Pick the target in the same `PostUpdate`,** before the observation is written, so the target fields in $s_t$ are fresh.
+3. **Apply $a_t$ in `ModPlayer.SetControls` on ticks $t$, $t+1$ and $t+2$.**
+
+This keeps the order $s_t \rightarrow a_t \rightarrow s_{t+1}$, so $a_t$ can't leak into $s_t$.
+
+### Snapping human input to the 9 actions
+
+- A key counts for a decision if it is held on the decision tick, or was pressed at any point since the previous decision. Taps shorter than 3 ticks are not lost.
+- Left and Right together count as neither.
+- Jump and Down together count as Jump.
+- The snapped action is held for all 3 ticks, exactly like an agent action.
+- During demos and takeover, the combat controller owns the mouse and the Use button. The human only moves.
+
+### Crash-safe streaming
+
+- Open the `.jsonl.gz` writer when the episode starts.
+- Write `episode_meta` on line 1, then one `step` line per decision, flushing periodically.
+- Write `episode_summary` when the episode ends.
 
 ## 3. Raw format (`.jsonl.gz`)
 
-Each line is one compact JSON object. The `"record_type"` field says which kind.
+Each line is one compact JSON object. The `"record_type"` field says which kind. Keys match the feature names in `OBSERVATION_SPACE.md`.
 
 ### Line 1: `episode_meta`
 
-Written once at episode reset.
+Written once when the episode starts.
 
 ```json
 {
@@ -66,6 +84,7 @@ Written once at episode reset.
   "difficulty": "classic",
   "arena_id": "A",
   "world_seed": "terrabot_v1_seed001",
+  "rng_seed": 184467,
   "decision_cadence_ticks": 3,
   "combat_controller_version": "v1.0",
   "loadout_id": "pre_eoc_v1"
@@ -74,7 +93,7 @@ Written once at episode reset.
 
 ### Lines 2 to $T+1$: `step`
 
-Written once per 3-tick decision window (20 Hz). Each line holds the full observation $s_t$, the executed action $a_t \in \{0..8\}$, who produced the action (`"human"` or `"agent"`), and the raw unweighted reward events.
+One line per decision: the observation $s_t$ in raw units, the executed action $a_t \in \{0..8\}$, who chose it (`"human"` or `"agent"`), and the raw reward events.
 
 ```json
 {
@@ -88,11 +107,11 @@ Written once per 3-tick decision window (20 Hz). Each line holds the full observ
       "vel_y": -0.41,
       "frac_tile_x": 0.25,
       "frac_tile_y": 0.00,
-      "hitbox_w": 2.0,
-      "hitbox_h": 3.0,
+      "hitbox_width": 1.25,
+      "hitbox_height": 2.625,
       "is_grounded": false,
       "is_on_platform": false,
-      "is_jump_ascending": true,
+      "jump_time_remaining": 0.12,
       "prev_jump_held": true,
       "extra_jumps_available": 1,
       "has_aerial_flight": false,
@@ -129,32 +148,32 @@ Written once per 3-tick decision window (20 Hz). Each line holds the full observ
       "selected_target_rel_x": 14.5,
       "selected_target_rel_y": -6.2,
       "has_valid_target": true,
-      "line_of_sight": true
+      "line_of_sight_to_target": true
     },
     "encounter": {
-      "boss_type": "eye_of_cthulhu",
-      "time_since_start": 2.0,
+      "boss_encounter_type": "eye_of_cthulhu",
+      "time_since_fight_started": 2.0,
       "encounter_hp_fraction": 0.88,
       "has_encounter_hp": true
     },
     "environment": {
-      "biomes": ["surface"],
-      "depth_layer": "surface",
+      "active_biome_flags": ["ZoneOverworldHeight"],
+      "world_depth_layer": "surface",
       "is_daytime": false,
-      "time_to_transition": 538.0
+      "time_to_day_night_transition": 538.0
     },
     "entities": [
       {
         "entity_id": 0,
-        "category": "boss",
-        "subtype": "npc:4",
+        "entity_category": "boss",
+        "entity_subtype": "npc:4",
         "rel_x": 14.5,
         "rel_y": -6.2,
         "vel_x": -0.35,
         "vel_y": 0.18,
         "hp_fraction": 0.88,
-        "hitbox_w": 6.875,
-        "hitbox_h": 6.875,
+        "hitbox_width": 6.25,
+        "hitbox_height": 6.875,
         "damage": 15,
         "is_hostile": true,
         "is_damageable": true,
@@ -178,12 +197,13 @@ Written once per 3-tick decision window (20 Hz). Each line holds the full observ
 }
 ```
 
-- **`terrain_33x33`** is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, resolved by highest danger priority: Lava, then Damaging Solid, Solid, Platform, Non-Damaging Liquid, Empty.
-- **Debug fields.** `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are logged for replay checks and later feature experiments. They are not part of the normalized model input.
+- An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
+- `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
+- `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for replay checks and later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`
 
-Written once when the fight ends (`victory`, `player_death`, `boss_despawn` or `timeout`).
+Written once when the fight ends. The outcomes and how they map to `terminated` and `truncated` are in `COMBAT_CONTROLLER.md`.
 
 ```json
 {
@@ -198,16 +218,17 @@ Written once when the fight ends (`victory`, `player_death`, `boss_despawn` or `
 
 ## 4. Offline preprocessing (`.jsonl.gz` to `.npz`)
 
-A standalone Python script, `scripts/preprocess_episodes.py`, turns each raw fight into one dense `.npz` cache.
+`scripts/preprocess_episodes.py` turns each raw fight into one `.npz` file, using the same normalization code as live inference.
 
-1. **Fixed features (`fixed`).** Extracts and normalizes the player, survivability and buff, combat, encounter and environment fields into a `float32` vector of length $F$.
-2. **Terrain (`terrain`).** Parses the 1,089-character string into a `(33, 33)` `uint8` array of class indices `0` to `5` (stored ID minus 1). It stays `uint8` on disk (1 byte per tile) and is one-hot encoded to `(6, 33, 33)` on the fly in PyTorch, which saves 6× memory.
-3. **Entities (`entities` and `entity_offsets`).**
-   - Turns each entity into a normalized `float32` vector of length $D$. It includes `sin(rotation)`, `cos(rotation)`, the category one-hot, the subtype ID and applicability masks such as `has_hp`. The masks say which features apply to each entity, and `collate_fn` uses them to build tokens (section 5).
-   - Joins all entities from the whole fight into one flat array of shape `(total_entities, D)`, with no padding on disk.
-   - Builds a CSR-style `entity_offsets` array of shape `(T + 1,)`. Step $t$'s entities are `entities[offsets[t] : offsets[t + 1]]`.
-4. **Labels.** Stores `actions` (`int64`, values `0` to `8`) and `is_human` (`bool`, true when `action_source == "human"`).
-5. **Metadata and events.** Keeps `terminated`, `truncated` and the raw event arrays.
+1. **Fixed features (`fixed`).** Reads the fixed features in `features.json` order, normalizes them, and writes a `float32` vector of length $F$.
+2. **Terrain (`terrain`).** Parses the 1,089-character string into a `(33, 33)` `uint8` array of class indices `0` to `5` (stored ID minus 1). It stays `uint8` on disk and is one-hot encoded to `(6, 33, 33)` on the fly in PyTorch, which uses 6× less memory.
+3. **Entities (`entities`, `entity_present` and `entity_offsets`).**
+   - Turns each entity into a `float32` row of length $D$, one column per entity feature. Number features are normalized. Category features (`entity_category`, `entity_subtype`, `individual_phase`, `attack_state`, `collision_shape`) are stored as class indices. Python computes `rotation_sin` and `rotation_cos` from `rotation`.
+   - Writes a matching `bool` row in `entity_present`: true where the feature applies to that entity. Columns that don't apply hold `0` and are never turned into tokens.
+   - Joins all entities from the fight into flat arrays of shape `(E, D)`, with no padding on disk.
+   - Builds a CSR-style `entity_offsets` array of shape `(T + 1,)`. Step $t$'s entities are rows `offsets[t]` to `offsets[t + 1]`.
+4. **Labels.** Stores `actions` (`int64`, `0` to `8`) and `is_human` (`bool`, true when `action_source == "human"`).
+5. **Episode flags and events.** Keeps `terminated`, `truncated` and the raw reward events.
 
 ### `.npz` schema
 
@@ -215,31 +236,33 @@ For a fight of $T$ steps with $E$ entity instances in total:
 
 | Key | Shape | Dtype | Description |
 | --- | --- | --- | --- |
-| `fixed` | `(T, F)` | `float32` | Normalized fixed feature vector per step |
-| `terrain` | `(T, 33, 33)` | `uint8` | Player-centered tile class indices `0` to `5` |
-| `entities` | `(E, D)` | `float32` | Packed entity feature vectors for the whole episode |
-| `entity_offsets` | `(T + 1,)` | `int32` | Start and end slice indices into `entities` for each step $t$ |
+| `fixed` | `(T, F)` | `float32` | Normalized fixed features per step |
+| `terrain` | `(T, 33, 33)` | `uint8` | Tile class indices `0` to `5` |
+| `entities` | `(E, D)` | `float32` | Entity features (normalized numbers, class indices) |
+| `entity_present` | `(E, D)` | `bool` | Which features apply to each entity |
+| `entity_offsets` | `(T + 1,)` | `int32` | Where each step's entities start and end |
 | `actions` | `(T,)` | `int64` | Movement action ID (`0` to `8`) |
-| `is_human` | `(T,)` | `bool` | Mask for keeping only human-controlled steps |
-| `terminated` | `(T,)` | `bool` | Natural episode end |
-| `truncated` | `(T,)` | `bool` | Timeout or external cutoff |
+| `is_human` | `(T,)` | `bool` | Keeps only human-controlled steps |
+| `terminated` | `(T,)` | `bool` | Episode ended naturally |
+| `truncated` | `(T,)` | `bool` | Episode was cut off |
 
 ## 5. Splitting, retrieval and batching (PyTorch)
 
 ### Episode-level splits (required)
 
-At 20 Hz, frames $t$ and $t+1$ are nearly identical. Never split individual frames at random between train and validation, because near-duplicates would leak across the split.
+At 20 Hz, neighboring frames are nearly identical, so splitting single frames at random would leak near-duplicates into validation. Split by fight instead.
 
 - Split whole fight files into `train`, `val` and `test` lists in `data/splits/eoc_v1_split.json` (for example 80%, 10% and 10% of fights).
-- Inside the training `DataLoader`, shuffle individual `(s_t, a_t)` frames freely across all training episodes (`shuffle=True`).
+- Inside the training `DataLoader`, shuffle single `(s_t, a_t)` frames freely across all training fights (`shuffle=True`).
+- Never mix fights recorded with different `combat_controller_version` or `schema_version` values in one run.
 
 ### Human-only filtering (Phases 1 and 2)
 
 When building the PyTorch `Dataset` index:
 
 - Go through the `.npz` files in the active split.
-- Keep only the `(episode_idx, step_idx)` pairs where `is_human[step_idx] == True`.
-- In Phase 2 this drops agent-controlled frames, so the model imitates only the human corrections.
+- Keep only the `(episode_idx, step_idx)` pairs where `is_human[step_idx]` is true.
+- In Phase 2 this drops agent-controlled frames, so the model learns only from the human corrections.
 
 ### Single sample (`__getitem__`)
 
@@ -250,32 +273,35 @@ fixed_t   = ep["fixed"][t]                                      # (F,) float32
 terrain_t = ep["terrain"][t]                                    # (33, 33) uint8 -> one-hot (6, 33, 33)
 start, end = ep["entity_offsets"][t], ep["entity_offsets"][t+1]
 ents_t    = ep["entities"][start:end]                           # (N_t, D) float32 (N_t may be 0)
+present_t = ep["entity_present"][start:end]                     # (N_t, D) bool
 action_t  = ep["actions"][t]                                    # scalar int64 in [0, 8]
 ```
 
 ### Batching (`collate_fn`)
 
-The `.npz` stores each entity as a fixed vector of length $D$, plus applicability masks. The model wants tokens, so `collate_fn` converts them. A fixed table maps each column of $D$ to a `feature_id`. For every entity, the function keeps only the features that apply (the applicability masks decide) and turns each into a `(feature_id, value)` token.
+`collate_fn` turns entities into tokens. For each entity, every column marked present becomes one token, with the `feature_id` and token type from the token table.
 
-`N_t` and the token count per entity both change, so `collate_fn` pads entities to `N_max = max(1, max_i(N_i))` and tokens to `K_max`, the largest token count of any entity in the minibatch of size $B$:
+The entity count and the token count per entity both vary, so `collate_fn` pads entities to `N_max = max(1, max_i(N_i))` and tokens to `K_max`, the most tokens of any entity in the minibatch of size $B$:
 
 | Batched tensor | Shape | Dtype | Notes |
 | --- | --- | --- | --- |
 | `fixed` | `(B, F)` | `float32` | Stacked directly |
 | `terrain` | `(B, 6, 33, 33)` | `float32` | One-hot encoded from `uint8` |
-| `feature_ids` | `(B, N_max, K_max)` | `int64` | Feature ID of each token, from the column-to-ID table |
-| `feature_values` | `(B, N_max, K_max)` | `float32` | Normalized value of each token |
-| `feat_mask` | `(B, N_max, K_max)` | `float32` | `1.0` for real tokens, `0.0` for padding. Applied after $\phi_{\text{in}}$, before the inner sum |
-| `entity_mask` | `(B, N_max)` | `float32` | `1.0` for real entities, `0.0` for padding. Applied after $\phi_{\text{out}}$, before the outer sum |
+| `feature_ids` | `(B, N_max, K_max)` | `int64` | Feature ID of each token |
+| `token_values` | `(B, N_max, K_max)` | `float32` | The value of a number token. `0` for category tokens |
+| `token_classes` | `(B, N_max, K_max)` | `int64` | The class index of a category token. `0` for number tokens |
+| `feat_mask` | `(B, N_max, K_max)` | `float32` | `1.0` for real tokens, `0.0` for padding |
+| `entity_mask` | `(B, N_max)` | `float32` | `1.0` for real entities, `0.0` for padding |
 | `actions` | `(B,)` | `int64` | Movement label (`0` to `8`) for `nn.CrossEntropyLoss()` |
 
-Because the token conversion happens in `collate_fn`, the `.npz` format does not depend on the encoder. Changing the token layout only means changing `collate_fn` and the column-to-ID table, not re-preprocessing the recordings.
+Because tokens are built here, changing the token layout means editing `collate_fn` and the token table, without rebuilding the `.npz` files.
 
 ## 6. Checks before training
 
-Before launching behavioral cloning on a new batch of fights, run these checks on the `.npz` caches:
+Before training on a new batch of fights, run these checks on the `.npz` caches:
 
-- **No NaNs or Infs.** Assert that all `fixed` and `entities` arrays are finite.
-- **Action distribution.** Print the count and percentage for each of the 9 actions to catch dead or broken keybinds.
-- **Zero-entity frames.** Check that `collate_fn` and the nested DeepSets encoder handle `N_t == 0` without NaN gradients.
-- **Causal replay.** Replay `action_executed` at 20 Hz from the same seed and confirm it reproduces the expected trajectory.
+- **No NaNs or Infs.** Assert that `fixed` and `entities` are finite.
+- **Action balance.** Print the count and share of each of the 9 actions. A missing action means a broken keybind. Idle, Left and Right will dominate, so track accuracy per action, and weight the loss by class if rare actions are ignored.
+- **Zero-entity frames.** Check that `collate_fn` and the encoder handle `N_t == 0` without NaN gradients.
+- **Scale check.** Count how often each normalized feature hits the `[-5, 5]` clip. Frequent clipping means its scale in `features.json` is wrong.
+- **Replay.** Reset with the logged `rng_seed`, replay `action_executed` at 20 Hz, and confirm the trajectory matches the log. If boss AI turns out to draw from randomness other than `Main.rand`, limit this check to the player alone in an empty arena.

@@ -82,6 +82,7 @@ General purpose arena for the seven bosses that fight in the open.
 
 - **Campfires:** three, on the top platform, at x 1970, 2100 and 2230 (y 163).
 - **Heart lanterns:** three, hanging under the top platform at the same x values (y 165).
+- To decide: the original spec turned the heart lanterns off for Eye of Cthulhu. The world has them, and they raise `net_regen_rate` in that fight.
 - **Torches:** every 20 tiles along the floor and each platform.
 - **Spawn:** the center, on the floor.
 
