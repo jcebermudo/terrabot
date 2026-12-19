@@ -33,9 +33,13 @@ namespace TerrabotStateTracker
 			Spawn spawn = Recipes[id](canvas);
 			canvas.Finish();
 
-			string name = id.ToUpperInvariant();
-			ArenaSystem.Add(name, originX + spawn.Dx, floorY - spawn.Up);
+			// Spawn at the arena's center: save it, teleport there (which also sets the player's
+			// respawn point), and make it the world spawn so new characters start there too.
+			int spawnX = originX + spawn.Dx, spawnY = floorY - spawn.Up;
+			ArenaSystem.Add(id.ToUpperInvariant(), spawnX, spawnY);
 			ArenaSystem.TeleportTo(player, ArenaSystem.Arenas.Last());
+			Main.spawnTileX = spawnX;
+			Main.spawnTileY = spawnY;
 		}
 
 		// ---- A: general-purpose surface ----------------------------------------------------

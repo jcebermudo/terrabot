@@ -37,7 +37,7 @@ While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last re
 
 Arenas are spawn points you can teleport to, and some can be built for you.
 
-- `/arena build <id>`: build that arena around where you stand (the tile under your feet is its floor), save it and teleport you to its spawn. Singleplayer only. Built so far: **A** (surface). Stand on the surface near the Dungeon and run `/arena build A`.
+- `/arena build <id>`: build that arena around where you stand (the tile under your feet is its floor), save it, teleport you to its spawn and make that your respawn point and the world spawn. Singleplayer only. Built so far: **A** (surface). Stand on the surface near the Dungeon and run `/arena build A`.
 - `/arena save <name>`: just save the spot under your feet (same name replaces it).
 - `/arena remove <name>` / `/arena list`.
 
