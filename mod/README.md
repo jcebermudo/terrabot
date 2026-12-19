@@ -35,17 +35,18 @@ While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last re
 
 ## Arenas
 
-Saved spawn points you can teleport to. Stand where you want to spawn, then:
+Arenas are spawn points you can teleport to, and some can be built for you.
 
-- `/arena save <name>`: save the spot under your feet (same name replaces it).
+- `/arena build <id>`: build that arena around where you stand (the tile under your feet is its floor), save it and teleport you to its spawn. Singleplayer only. Built so far: **A** (surface). Stand on the surface near the Dungeon and run `/arena build A`.
+- `/arena save <name>`: just save the spot under your feet (same name replaces it).
 - `/arena remove <name>` / `/arena list`.
 
-Each saved arena becomes a button in the panel. Clicking it teleports you there and makes it your respawn point. Arenas are saved with the world.
+Each saved arena is a button in the panel. Clicking it teleports you and sets your respawn point. Arenas are saved with the world.
 
 ## Layout
 
 One mod, one folder per feature:
 
 - `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control).
-- `Arenas/`: `ArenaSystem.cs` (list, save data, teleport), `ArenaCommand.cs` (`/arena`).
+- `Arenas/`: `ArenaSystem.cs` (list, save data, teleport), `ArenaCommand.cs` (`/arena`), `ArenaBuilder.cs` (one recipe per arena), `ArenaCanvas.cs` (drawing helpers).
 - `UI/`: `ControlPanel.cs` (the panel).

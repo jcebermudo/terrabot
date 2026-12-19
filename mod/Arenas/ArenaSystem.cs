@@ -25,14 +25,14 @@ namespace TerrabotStateTracker
 		// ---- List management ----------------------------------------------------------------
 
 		/// <summary>Saves the spot under the player's feet as an arena. Re-using a name replaces it.</summary>
-		public static void Save(Player player, string name)
+		public static void Save(Player player, string name) =>
+			Add(name, (int)(player.Center.X / 16f), (int)((player.position.Y + player.height) / 16f));
+
+		/// <summary>Adds an arena at a tile position. Re-using a name replaces it.</summary>
+		public static void Add(string name, int x, int y)
 		{
 			Remove(name);
-			Arenas.Add(new Arena {
-				Name = name,
-				X = (int)(player.Center.X / 16f),
-				Y = (int)((player.position.Y + player.height) / 16f),
-			});
+			Arenas.Add(new Arena { Name = name, X = x, Y = y });
 		}
 
 		public static bool Remove(string name) =>

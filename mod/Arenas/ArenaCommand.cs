@@ -1,16 +1,17 @@
 using System.Linq;
 using Microsoft.Xna.Framework;
 using Terraria;
+using Terraria.ID;
 using Terraria.ModLoader;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>Chat command: /arena save|remove|list. Saved arenas appear as teleport buttons in the panel.</summary>
+	/// <summary>Chat command: /arena build|save|remove|list. Saved arenas appear as teleport buttons in the panel.</summary>
 	public class ArenaCommand : ModCommand
 	{
 		public override CommandType Type => CommandType.Chat;
 		public override string Command => "arena";
-		public override string Usage => "/arena save <name> | remove <name> | list";
+		public override string Usage => "/arena build <id> | save <name> | remove <name> | list";
 		public override string Description => "Manage saved arena spawn points.";
 
 		public override void Action(CommandCaller caller, string input, string[] args)
@@ -19,6 +20,14 @@ namespace TerrabotStateTracker
 			string name = args.Length > 1 ? args[1] : null;
 
 			switch (action) {
+				case "build" when name != null:
+					if (!ArenaBuilder.Exists(name))
+						throw new UsageException($"No arena \"{name}\" yet. Available: {string.Join(", ", ArenaBuilder.Ids)}");
+					if (Main.netMode != NetmodeID.SinglePlayer)
+						throw new UsageException("/arena build only works in singleplayer.");
+					ArenaBuilder.Build(caller.Player, name);
+					caller.Reply($"Built arena {name.ToUpperInvariant()} around you and saved its spawn.", Color.LightGreen);
+					break;
 				case "save" when name != null:
 					ArenaSystem.Save(caller.Player, name);
 					caller.Reply($"Saved arena {name} at your feet.", Color.LightGreen);
