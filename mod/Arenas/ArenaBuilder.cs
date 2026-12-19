@@ -42,7 +42,7 @@ namespace TerrabotStateTracker
 
 		/// <summary>
 		/// 400-wide open arena: flat stone floor, nothing overhead or at the sides, four wood platform
-		/// layers, campfire and heart lantern. The floor and clear air extend 175 tiles past each side
+		/// layers, structure only (no campfire or lantern). The floor and clear air extend 175 tiles past each side
 		/// of the 400 so the Moon Lord and the Twins have room.
 		/// </summary>
 		static Spawn BuildA(ArenaCanvas c)
@@ -60,10 +60,6 @@ namespace TerrabotStateTracker
 			int[] widths = { 380, 360, 340, 320 };
 			for (int i = 0; i < heights.Length; i++)
 				c.Fill(TileID.Platforms, -widths[i] / 2, heights[i], widths[i], 1);
-
-			// 3. Extras: campfire on the floor, heart lantern hanging under the lowest platform.
-			c.PlaceItem(ItemID.Campfire, 6, 1);
-			c.PlaceItem(ItemID.HeartLantern, -6, heights[0] - 1);
 
 			return new Spawn(0, 0); // center, ground level
 		}
