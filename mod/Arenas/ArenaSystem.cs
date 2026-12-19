@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using Microsoft.Xna.Framework;
 using Terraria;
-using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
 
@@ -35,9 +34,7 @@ namespace TerrabotStateTracker
 		/// <summary>Moves the player to the arena's spawn point and makes it their respawn point too.</summary>
 		public static void TeleportTo(Player player, Arena arena)
 		{
-			var position = new Vector2(arena.X * 16f + 8f - player.width / 2f, arena.Y * 16f - player.height);
-			player.Teleport(position, TeleportationStyleID.DebugTeleport);
-			player.velocity = Vector2.Zero;
+			Teleporter.To(player, arena.X, arena.Y);
 			player.ChangeSpawn(arena.X, arena.Y);
 			Main.NewText($"Teleported to arena {arena.Name}", Color.LightGreen);
 		}
