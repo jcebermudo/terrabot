@@ -8,9 +8,9 @@ A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 | Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
-| Boss loadouts | A separate panel equips boss-specific gear, applies the preset health cap, adds a Zenith backup, and spawns the selected boss | `BossLoadouts.cs`, `BossLoadoutPlayer.cs`, `UI/BossLoadoutPanel.cs` |
+| Boss loadouts | A button per boss on the panel equips boss-specific gear, applies the preset health cap, adds a Zenith backup, and spawns that boss | `BossLoadouts.cs`, `BossLoadoutPlayer.cs` |
 
-A small panel (`UI/`) controls the first three. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
+One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
 ## Setup
 

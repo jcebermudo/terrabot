@@ -62,7 +62,7 @@ namespace TerrabotStateTracker
 			new("Plantera", NPCID.Plantera, ItemID.HallowedHelmet, ItemID.HallowedPlateMail, ItemID.HallowedGreaves,
 				ItemID.Megashark, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 450, MechanicalAccessories,
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Plantera)),
-			new("Golem", NPCID.Golem, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
+			new("Golem", NPCID.GolemHead, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
 				ItemID.VenusMagnum, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Golem)),
 			new("Lunatic Cultist", NPCID.CultistBoss, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
