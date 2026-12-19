@@ -9,6 +9,9 @@ namespace TerrabotStateTracker
 	public class ArenaRecord
 	{
 		public string Id, Name;
+
+		/// <summary>Short name shown on the teleport panel.</summary>
+		public string Label => Id switch { "A" => "Surface", "B" => "Corruption", "C" => "Underworld", "D" => "Jungle", "E" => "Temple", _ => Id };
 		public string[] Bosses;
 		public string Direction = "any";   // the way the boss moves: "left" for C, "any" otherwise
 

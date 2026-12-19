@@ -67,7 +67,7 @@ namespace TerrabotStateTracker
 		// ---- Boss detection ---------------------------------------------------------------
 
 		/// <summary>True for boss NPCs and for the body parts that belong to one (worm segments etc.).</summary>
-		static bool BelongsToBoss(NPC npc)
+		public static bool BelongsToBoss(NPC npc)
 		{
 			// Eater of Worlds counts as a boss through NPCID.Sets, not NPC.boss,
 			// and its segments don't reliably expose the head through realLife.

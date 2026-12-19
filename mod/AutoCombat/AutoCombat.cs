@@ -6,10 +6,10 @@ using Terraria.ModLoader;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Toggleable aimbot. Target selection lives in <see cref="AimTargeting"/>; this class only
-	/// schedules it, moves the mouse and decides whether the held item may fire.
+	/// Toggleable auto-combat. Target selection lives in <see cref="AimTargeting"/>; this class only
+	/// schedules it, moves the mouse and attacks: it holds fire while the nearest target is valid and releases it otherwise.
 	/// </summary>
-	public static class Aimbot
+	public static class AutoCombat
 	{
 		/// <summary>Flipped by the panel button. Off by default.</summary>
 		public static bool Enabled;
@@ -20,7 +20,7 @@ namespace TerrabotStateTracker
 		/// <summary>Last chosen aim point in world space. Null means there is no valid target.</summary>
 		static Vector2? aim;
 
-		/// <summary>Called once per tick while the aimbot is on.</summary>
+		/// <summary>Called once per tick while auto-combat is on.</summary>
 		public static void Update(Player player)
 		{
 			// Think: pick a new target only every few ticks.
@@ -33,6 +33,7 @@ namespace TerrabotStateTracker
 				return;
 			}
 			MoveMouseTo(point);
+			player.controlUseItem = true; // attack: hold the held item's use button while a target is valid
 		}
 
 		/// <summary>Points the in-game cursor at a world position, clamped to the screen.</summary>
@@ -44,13 +45,13 @@ namespace TerrabotStateTracker
 		}
 	}
 
-	/// <summary>Hooks the aimbot into the player's control step.</summary>
-	public class AimbotPlayer : ModPlayer
+	/// <summary>Hooks auto-combat into the player's control step.</summary>
+	public class AutoCombatPlayer : ModPlayer
 	{
 		public override void SetControls()
 		{
-			if (Player.whoAmI == Main.myPlayer && Aimbot.Enabled)
-				Aimbot.Update(Player);
+			if (Player.whoAmI == Main.myPlayer && AutoCombat.Enabled)
+				AutoCombat.Update(Player);
 		}
 	}
 }

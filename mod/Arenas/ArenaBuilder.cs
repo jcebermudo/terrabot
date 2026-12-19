@@ -16,16 +16,19 @@ namespace TerrabotStateTracker
 	public static class ArenaBuilder
 	{
 		static readonly Dictionary<string, Func<ArenaCanvas, ArenaSpawn>> Recipes = new(StringComparer.OrdinalIgnoreCase) {
-			["A"] = SurfaceArena.Draw,
-			["B"] = CorruptionArena.Draw,
-			["C"] = UnderworldArena.Draw,
-			["D"] = JungleArena.Draw,
-			["E"] = TempleArena.Draw,
+			["Surface"] = SurfaceArena.Draw,
+			["Corruption"] = CorruptionArena.Draw,
+			["Underworld"] = UnderworldArena.Draw,
+			["Jungle"] = JungleArena.Draw,
+			["Temple"] = TempleArena.Draw,
 		};
 
 		public static IEnumerable<string> Ids => Recipes.Keys.OrderBy(k => k);
 
 		public static bool Exists(string id) => Recipes.ContainsKey(id);
+
+		/// <summary>The arena's proper name, whatever capitalization was typed.</summary>
+		public static string Canonical(string id) => Recipes.Keys.First(k => k.Equals(id, StringComparison.OrdinalIgnoreCase));
 
 		/// <summary>Builds the arena, saves it to the arena list, teleports the player to its spawn and sets it as the spawn point.</summary>
 		public static void Build(Player player, string id)
@@ -42,7 +45,7 @@ namespace TerrabotStateTracker
 			// respawn point), and make it the world spawn so new characters start there too.
 			int spawnX = originX + spawn.Dx;
 			int spawnY = floorY - spawn.Up;
-			ArenaSystem.Add(id.ToUpperInvariant(), spawnX, spawnY);
+			ArenaSystem.Add(Canonical(id), spawnX, spawnY);
 			ArenaSystem.TeleportTo(player, ArenaSystem.Arenas.Last());
 			Main.spawnTileX = spawnX;
 			Main.spawnTileY = spawnY;

@@ -53,7 +53,7 @@ namespace TerrabotStateTracker
 
 				// Add them to the panel's teleport list too (Arena.Y is the floor row, one below the feet).
 				foreach (ArenaRecord r in Arenas)
-					ArenaSystem.Add(r.Id, r.Spawn.X, r.Spawn.Y + 1);
+					ArenaSystem.Add(r.Label, r.Spawn.X, r.Spawn.Y + 1);
 
 				ArenaRecord a = Arenas.First(r => r.Id == "A");
 				Main.spawnTileX = a.Spawn.X;

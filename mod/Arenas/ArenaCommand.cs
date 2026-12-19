@@ -36,7 +36,7 @@ namespace TerrabotStateTracker
 				throw new UsageException("/arena build only works in singleplayer.");
 
 			ArenaBuilder.Build(caller.Player, id);
-			caller.Reply($"Built arena {id.ToUpperInvariant()} around you and saved its spawn.", Color.LightGreen);
+			caller.Reply($"Built arena {ArenaBuilder.Canonical(id)} around you and saved its spawn.", Color.LightGreen);
 		}
 
 		static void Save(CommandCaller caller, string name)

@@ -12,7 +12,7 @@ using Terraria.UI;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Collapsible panel (top-left): an aimbot toggle, then one teleport button per saved arena.
+	/// Collapsible panel (top-left): an auto-combat toggle, then one teleport button per saved arena.
 	/// Rows are rebuilt every frame, so new arenas show up immediately.
 	/// </summary>
 	public class ControlPanel : ModSystem
@@ -46,8 +46,10 @@ namespace TerrabotStateTracker
 		static List<Row> BuildRows()
 		{
 			var rows = new List<Row> {
-				new(Aimbot.Enabled ? "Aimbot: ON" : "Aimbot: OFF", Aimbot.Enabled ? Active : Idle,
-					() => Aimbot.Enabled = !Aimbot.Enabled),
+				new(AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF", AutoCombat.Enabled ? Active : Idle,
+					() => AutoCombat.Enabled = !AutoCombat.Enabled),
+				new(EnemyFilter.Disabled ? "Enemies: OFF" : "Enemies: ON", EnemyFilter.Disabled ? Active : Idle,
+					() => EnemyFilter.Disabled = !EnemyFilter.Disabled),
 			};
 
 			if (ArenaSystem.Arenas.Count > 0) {
@@ -70,7 +72,7 @@ namespace TerrabotStateTracker
 			List<Row> rows = BuildRows();
 
 			// Layout: a header row, then (when expanded) one row per entry, as wide as the longest label.
-			float textWidth = font.MeasureString("Aimbot: OFF").X;
+			float textWidth = font.MeasureString("Auto-combat: OFF").X;
 			foreach (Row r in rows)
 				textWidth = Math.Max(textWidth, font.MeasureString(r.Label).X);
 			int width = (int)(textWidth * TextScale) + Pad * 4;
@@ -129,7 +131,7 @@ namespace TerrabotStateTracker
 
 		/// <summary>
 		/// Mouse position in UI space. Uses the real mouse, not Main.mouseX/Y,
-		/// because the aimbot overwrites those to aim.
+		/// because auto-combat overwrites those to aim.
 		/// </summary>
 		static Point UiMouse()
 		{

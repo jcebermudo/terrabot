@@ -36,7 +36,7 @@ namespace TerrabotStateTracker
 				CheckFurniture(r);
 			}
 			foreach (ArenaRecord r in arenas) {
-				Arena listed = ArenaSystem.Arenas.FirstOrDefault(a => a.Name == r.Id);
+				Arena listed = ArenaSystem.Arenas.FirstOrDefault(a => a.Name == r.Label);
 				Add(r.Id, "listed in the teleport panel at its spawn", listed != null && listed.X == r.Spawn.X && listed.Y == r.Spawn.Y + 1,
 					listed == null ? "missing from ArenaSystem" : $"({listed.X},{listed.Y})");
 			}
