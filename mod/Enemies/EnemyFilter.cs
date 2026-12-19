@@ -12,8 +12,8 @@ namespace TerrabotStateTracker
 	/// </summary>
 	public class EnemyFilter : GlobalNPC
 	{
-		/// <summary>Flipped by the panel button. Off by default. Singleplayer only: it is not synced to a server.</summary>
-		public static bool Disabled;
+		/// <summary>Flipped by the panel button. On by default (no enemies). Singleplayer only: it is not synced to a server.</summary>
+		public static bool Disabled = true;
 
 		static int checkedTick = -1;
 		static bool bossAlive;

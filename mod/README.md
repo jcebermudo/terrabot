@@ -203,7 +203,7 @@ Auto-combat aims and attacks. It does not walk. A sword only connects if the ene
 
 ## Enemy filter
 
-The Enemies button on the panel. When it reads `OFF`:
+The Enemies button on the panel. It starts at `OFF`. When it reads `OFF`:
 
 - `EditSpawnPool` empties the spawn pool, so nothing spawns on its own.
 - `PreAI` removes hostile NPCs that already exist.
