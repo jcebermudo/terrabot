@@ -1,15 +1,15 @@
 # Terrabot State Tracker (mod)
 
-A tModLoader mod for the Terrabot project. It does four things:
+A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 
-| Feature | What it does | Where |
+| Feature | What it does | Folder |
 |---|---|---|
-| **Auto-combat** | Locks the cursor on the nearest valid target and attacks it | `AutoCombat/` |
-| **Enemy filter** | Optional switch that removes hostile NPCs and stops spawns (not during boss fights) | `Enemies/` |
-| **Arenas** | Saved spawn points with teleport buttons, plus `/arena build` to build the five boss arenas | `Arenas/` |
-| **Benchmark world** | Generates a full test world with the arenas carved in, headlessly, and audits it | `Benchmark/` |
+| Auto-combat | Aims at the nearest valid enemy and attacks it for you | `AutoCombat/` |
+| Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
+| Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
+| Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
 
-The panel at the top-left of the screen (`UI/`) is the control surface for the first three.
+A small panel in the top-left corner of the screen (`UI/`) controls the first three.
 
 ## Setup
 
@@ -26,152 +26,249 @@ The panel at the top-left of the screen (`UI/`) is the control surface for the f
    ```bat
    mklink /J "%USERPROFILE%\Documents\My Games\Terraria\tModLoader\ModSources\TerrabotStateTracker" "%cd%"
    ```
-   If Documents is redirected (e.g. OneDrive), use that path.
+   If Documents is redirected (for example to OneDrive), use that path.
 
-4. In tModLoader: **Workshop → Develop Mods → Build + Reload**.
+4. In tModLoader, go to Workshop, then Develop Mods, then Build + Reload.
 
-Bump `version` in `build.txt` when you change code. The Mods menu shows it, which is the quickest way to tell whether the game loaded your latest build.
+When you change code, raise `version` in `build.txt`. The Mods menu shows it, so you can tell at a glance whether the game loaded your newest build.
 
 ## How the code is organized
 
-Everything is plain tModLoader. Four base classes carry the whole mod:
+The mod uses four standard tModLoader building blocks:
 
-| tModLoader type | Used for | Classes |
+| Building block | What it is for | Our classes |
 |---|---|---|
-| `ModPlayer` | Per-tick hooks on the local player | `AutoCombatPlayer` |
-| `ModSystem` | World-level hooks (draw UI, save data, world generation) | `ControlPanel`, `ArenaSystem`, `BenchmarkWorld` |
+| `ModPlayer` | Code that runs every tick for the local player | `AutoCombatPlayer` |
+| `ModSystem` | World-level code: drawing UI, saving data, generating worlds | `ControlPanel`, `ArenaSystem`, `BenchmarkWorld` |
 | `ModCommand` | Chat commands | `ArenaCommand` |
-| `GlobalNPC` | Change how every NPC behaves | `EnemyFilter` |
+| `GlobalNPC` | Code that runs for every NPC in the game | `EnemyFilter` |
 
 ```
 mod/
-├── TerrabotStateTracker.cs     empty Mod class (tModLoader needs one)
+├── TerrabotStateTracker.cs     empty Mod class (tModLoader requires one)
 ├── AutoCombat/
-│   ├── AutoCombatPlayer.cs     the SetControls hook: calls AutoCombat.Tick each tick
-│   ├── AutoCombat.cs           the loop: look → aim lock → attack decision
-│   └── TargetPicker.cs         chooses the target; knows what counts as a boss part
+│   ├── AutoCombatPlayer.cs     the hook: calls AutoCombat.Tick every tick
+│   ├── AutoCombat.cs           the loop: look, aim lock, attack decision
+│   └── TargetPicker.cs         chooses the target and knows what a boss part is
 ├── Enemies/
-│   └── EnemyFilter.cs          GlobalNPC: blocks spawns, removes hostiles
+│   └── EnemyFilter.cs          blocks spawns and removes hostile NPCs
 ├── Arenas/
-│   ├── Arena.cs                a saved arena: name + floor tile
-│   ├── ArenaSystem.cs          the list, per-world save data, teleport
-│   ├── ArenaCommand.cs         /arena build | save | remove | list
+│   ├── Arena.cs                one saved arena: a name and a floor tile
+│   ├── ArenaSystem.cs          the arena list, saving it with the world, teleporting
+│   ├── ArenaCommand.cs         /arena build, save, remove, list
 │   ├── ArenaBuilder.cs         picks a recipe, runs it, registers the arena
-│   ├── ArenaCanvas.cs          drawing helpers (fill, clear, walls, liquid, torches, furniture)
-│   └── Recipes/                one file per arena + ArenaParts.cs (shared room, platforms, torches)
+│   ├── ArenaCanvas.cs          drawing helpers: fill, clear, walls, liquid, torches, furniture
+│   └── Recipes/                one file per arena, plus ArenaParts.cs with shared pieces
 ├── Benchmark/
-│   ├── BenchmarkWorld.cs       world-gen hooks, outputs, save data, reload check
+│   ├── BenchmarkWorld.cs       world generation hooks, output files, save data, reload check
 │   ├── BenchmarkArenas.cs      where each arena goes and how it is built
-│   ├── BenchmarkVerifier.cs    the audit (115 pass/fail checks)
+│   ├── BenchmarkVerifier.cs    the audit: 115 pass or fail checks
 │   ├── ArenaRecord.cs          everything known about one built arena
-│   └── ArenaAscii.cs           text map of an arena
+│   └── ArenaAscii.cs           draws an arena as a text map
 └── UI/
     └── ControlPanel.cs         the collapsible panel
 ```
 
 ## Auto-combat
 
-Toggle it with the **Auto-combat** button. Off by default. The panel also shows a `Target:` line: the target's name, `no target`, or `<name> (hold a weapon)`.
+### The idea
 
-`AutoCombatPlayer.SetControls` runs on the local player every tick, after the game has read the mouse and before it uses the held item. That is the right moment to change what the player "pressed". `AutoCombat.Tick` then does three things:
+Auto-combat does what a player does with a mouse: point at an enemy, then hold the attack button. It does this on every game tick (60 times per second) and only when there is something worth attacking. If there is nothing to attack, it keeps the attack button released, so the held item cannot fire by accident.
 
-1. **Look** (every 3rd tick, 20 Hz; Terraria runs at 60). `TargetPicker.Pick` chooses a target:
-   - Candidates are active NPCs that are boss parts (worm segments, Moon Lord eyes and so on) or hostiles that can damage the player.
-   - Drop any that are off screen or have no clear line from the player (so bosses underground are ignored).
-   - Take the nearest. Moon Lord overrides this: forehead eye if open, then the core if vulnerable, then the nearest hand.
-2. **Aim lock** (every tick). Put the cursor on the target. The game resets the cursor each tick, so this cannot be skipped. For arrow weapons the point is raised to offset arrow drop.
-3. **Attack decision** (every tick). Attack only if the cursor is locked on a target **and** the held item is a weapon (damage above 0, not a pickaxe, axe, hammer or placeable block).
-   - Weapons with auto-reuse, and channeled ones (Last Prism), are held down.
-   - Other weapons are pressed every other tick, because the game only starts a use on a fresh press.
-   - With no target, the use button is released so the held item cannot fire.
+Turn it on with the Auto-combat button on the panel. It starts off. While it is on, a `Target:` line on the panel shows what it is doing: the target's name, `no target`, or `<name> (hold a weapon)`.
 
-Gotcha: while the real mouse is over a UI panel, the game sets `delayUseItem` every tick, and that blocks item use until the button is released. A held button never releases, so `AutoCombat.Hold` clears `mouseInterface` and `delayUseItem` whenever it presses.
+### Where it runs
 
-Melee only connects if the target is within reach. Auto-combat aims and swings. It does not move the character.
+`AutoCombatPlayer` overrides `ModPlayer.SetControls`. The game calls that hook once per tick, after it has read your mouse and keyboard and before it uses the item in your hand. That timing matters. Anything we change there is treated as if the player did it.
+
+### The loop, step by step
+
+Every tick, `AutoCombat.Tick` runs these three steps in order.
+
+1. **Look.** Every 3rd tick, pick a target (20 times per second). On the other ticks, reuse the last one. Picking is the expensive part, and a target rarely changes in 1/60 of a second.
+2. **Aim lock.** Move the cursor onto the target. This happens every tick, because the game resets the cursor every tick and a single missed tick would let it drift.
+3. **Attack decision.** Press the attack button only if two things are true: there is a locked target, and the item in your hand is a weapon.
+
+```
+                 every tick
+                     |
+                     v
+        +-----------------------------+
+        | tick number divisible by 3? |
+        +-----------------------------+
+            | yes                | no
+            v                    |
+   pick a new target             | keep the last target
+            |                    |
+            +----------+---------+
+                       v
+              is there a target?
+               | no            | yes
+               v               v
+      release attack      move the cursor onto the target
+      status: no target          |
+                                 v
+                       is the held item a weapon?
+                        | no              | yes
+                        v                 v
+               release attack      does it hold or repeat on its own?
+               status: hold        | yes                | no
+               a weapon            v                    v
+                              hold attack        press attack every other tick
+```
+
+### The same logic as code
+
+This is a shortened version of `AutoCombat.Tick`, with the names kept so you can find each line in the real file.
+
+```csharp
+// 1. LOOK
+if (Main.GameUpdateCount % 3 == 0)
+    target = TargetPicker.Pick(player);
+if (target == null || !target.active)
+    return Hold(player, press: false, "no target");
+
+// 2. AIM LOCK
+Vector2 aim = TargetPicker.AimPoint(player, target);
+Main.mouseX = (int)(aim.X - Main.screenPosition.X);   // world position to screen position
+Main.mouseY = (int)(aim.Y - Main.screenPosition.Y);
+
+// 3. ATTACK DECISION
+Item item = player.HeldItem;
+if (!IsWeapon(item))
+    return Hold(player, press: false, target.FullName + " (hold a weapon)");
+
+bool holdDown = item.autoReuse || item.channel;
+Hold(player, press: holdDown || Main.GameUpdateCount % 2 == 0, target.FullName);
+```
+
+### How the target is chosen
+
+`TargetPicker.Pick` looks at every active NPC and applies these rules in order.
+
+1. Keep only threats. A threat is a boss or a part of a boss (worm segments, Moon Lord's eyes and hands), or a hostile NPC that can damage the player. Critters and town NPCs are never threats.
+2. Keep only what you could actually shoot. The NPC's center must be on your screen, and there must be a clear line between you and it. A boss tunneling underground fails the second test, so you do not waste shots on it.
+3. Take the nearest one that is left.
+4. Exception: Moon Lord. If any part of it is shootable, it wins over everything else, in this order: the forehead eye if it is open, then the core if it is vulnerable, then the nearest open hand, then any hand. Terraria marks a closed eye or a protected core with `dontTakeDamage`, which is how the code tells them apart.
+
+### How the aim point is chosen
+
+The aim point is the target's center. Arrow weapons are the one exception: arrows fall as they fly, so the cursor is placed a little above the target. The offset grows with distance (it is the estimated drop over the arrow's flight time) and is capped at 48 pixels.
+
+### How the attack decision works
+
+A held item counts as a weapon when it does damage and is not a tool or a block. In code: damage above 0, a use animation, and no pickaxe, axe, hammer, tile or wall placement. This is why a torch or a pickaxe in your hand never gets "fired".
+
+Once the item is a weapon, the question is how to press the button. Terraria only starts a new use when it sees a fresh press, so the right pattern depends on the weapon:
+
+| Weapon type | What auto-combat does | Why |
+|---|---|---|
+| Auto-reuse weapons (Zenith, most guns) | Holds the button down | The game repeats the use by itself while the button is held |
+| Channeled weapons (Last Prism, Vortex Beater) | Holds the button down | They only work while held |
+| Everything else (many swords and bows) | Presses on one tick, releases on the next | Each use needs a fresh press, and holding the button would fire once and stop |
+
+### Examples
+
+| Situation | Panel shows | What happens |
+|---|---|---|
+| Auto-combat on, nothing hostile on screen | `Target: no target` | Cursor is left alone, attack stays released |
+| Zombie on screen, Zenith in hand | `Target: Zombie` | Cursor locks on, attack is held, Zenith fires |
+| Zombie on screen, torch in hand | `Target: Zombie (hold a weapon)` | Cursor locks on, nothing is pressed |
+| Zombie behind a wall | `Target: no target` | Fails the line-of-sight test |
+| Eater of Worlds on screen | `Target: Eater of Worlds` (nearest segment) | Every segment counts as a boss part |
+| Moon Lord with its eye closed, core protected | `Target: Moon Lord` (a hand) | Falls through the priority list to a hand |
+
+### A trap this code avoids
+
+While your real mouse is over a UI panel, the game sets a flag called `delayUseItem` on every tick. That flag blocks item use, and the game only clears it when the attack button is released. Auto-combat holds the button down, so it never releases it, and the flag stays set forever. That is exactly what happens after you click the Auto-combat button, since your mouse is still on the panel.
+
+So `AutoCombat.Hold` clears both `mouseInterface` and `delayUseItem` every time it presses the button. Without those two lines, auto-attack stops working as soon as you click the toggle.
+
+### Limits
+
+Auto-combat aims and attacks. It does not walk. A sword only connects if the enemy is already within reach.
 
 ## Enemy filter
 
-The **Enemies** button. While it reads `OFF`:
+The Enemies button on the panel. When it reads `OFF`:
 
-- `EditSpawnPool` clears the spawn pool, so nothing spawns naturally.
+- `EditSpawnPool` empties the spawn pool, so nothing spawns on its own.
 - `PreAI` removes hostile NPCs that already exist.
-- **During a boss fight nothing is removed.** The check is "is any boss or boss part alive" (`TargetPicker.IsBossPart`), looked up once per tick. This keeps the boss, all its parts and its minions.
+- Nothing is removed while a boss is alive. The check is whether any boss or boss part exists (`TargetPicker.IsBossPart`), and it runs once per tick, not once per NPC. That keeps the boss, every part of it, and its minions.
 - Town NPCs, critters and target dummies are never touched.
 
-Singleplayer only: the switch is not synced to a server.
+The switch works in singleplayer only. It is not synced to a server.
 
 ## Arenas
 
-An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list, saves it with the world (`SaveWorldData` / `LoadWorldData`), and clears it between worlds (`ClearWorld`). Each arena is a teleport button on the panel. Teleporting also sets your respawn point.
+An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list. It saves the list with the world (`SaveWorldData` and `LoadWorldData`) and empties it when a world unloads (`ClearWorld`), so one world's arenas never leak into another. Every arena becomes a teleport button on the panel, and teleporting also sets your respawn point.
 
 Chat commands (`ArenaCommand`):
 
-- `/arena build <name>`: build that arena around where you stand, save it, teleport you in, and make it your respawn and the world spawn. Singleplayer only. Names: `surface`, `corruption`, `underworld`, `jungle`, `temple` (case does not matter).
-- `/arena save <name>`: save the spot under your feet (same name replaces it).
+- `/arena build <name>` builds that arena around where you stand, saves it, teleports you in, and makes it your respawn point and the world spawn. Singleplayer only. The names are `surface`, `corruption`, `underworld`, `jungle` and `temple`, in any capitalization.
+- `/arena save <name>` saves the spot under your feet. Reusing a name replaces it.
 - `/arena remove <name>` and `/arena list`.
 
 How a build works:
 
-1. `ArenaBuilder` takes the tile under your feet as the origin and looks up the recipe in `Recipes/`.
-2. The recipe draws on an `ArenaCanvas`, which uses coordinates relative to that origin: `dx` is columns right, `up` is rows above the floor row (`0` is the floor row, `1` is the first air row, negative is below). A rectangle's `(dx, up)` is its bottom-left corner and it grows right and up.
-3. `canvas.Finish()` lets Terraria fix tile frames, then the arena is registered and you are teleported.
+1. `ArenaBuilder` takes the tile under your feet as the origin and finds the recipe for that name in `Recipes/`.
+2. The recipe draws on an `ArenaCanvas`. The canvas uses coordinates relative to the origin. `dx` is columns to the right. `up` is rows above the floor row: 0 is the floor row itself, 1 is the first row of air, and negative numbers are below the floor. A rectangle's `(dx, up)` is its bottom-left corner, and it grows right and up.
+3. `canvas.Finish()` asks Terraria to fix tile shapes and frames, and then the arena is registered and you are teleported.
 
-| Arena | What it is | Built around |
+| Arena | What it is | Stand |
 |---|---|---|
-| `surface` | 400-wide open arena, 4 platforms | the spot you stand on |
-| `corruption` | 140×50 room in an Ebonstone shell, 4 platforms | inside rock |
-| `underworld` | 1,500-tile ash bridge over lava, builds to the right | the bridge start |
-| `jungle` | 120×100 room, mud shell with jungle grass, 3 platforms | inside rock |
-| `temple` | 60×40 Lihzahrd room with an altar, 2 platforms | inside rock |
+| `surface` | 400 tiles wide, open sky, 4 platforms | on the surface |
+| `corruption` | 140 by 50 room in an Ebonstone shell, 4 platforms | inside rock |
+| `underworld` | 1,500 tile ash bridge over lava, built to the right | at the bridge start |
+| `jungle` | 120 by 100 room, mud shell with a jungle grass coat, 3 platforms | inside rock |
+| `temple` | 60 by 40 Lihzahrd room with an altar, 2 platforms | inside rock |
 
-Sizes come from `World Specs.md`. The in-game builder uses thin shells (8 or 4 tiles). The benchmark world uses thick ones, so biome counts hold.
+The sizes come from `World Specs.md`. The in-game builder uses thin shells (4 or 8 tiles). The benchmark world uses thick ones, so the biome tile counts stay high enough.
 
 ## Benchmark world
 
-One command builds a Small, Corruption world with the five arenas carved in, checks it, and reloads it:
+One command builds a Small Corruption world with the five arenas inside, checks it, and reloads it to check again:
 
 ```sh
 python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001
 ```
 
-Options: `--world-name` (defaults to the seed), `--difficulty` (`0` Classic default, `3` Journey), `--out-dir` (default `worlds/master`), `--workspace`, `--port`, `--timeout`.
+Options: `--world-name` (defaults to the seed), `--difficulty` (0 is Classic and the default, 3 is Journey), `--out-dir` (default `worlds/master`), `--workspace`, `--port` and `--timeout`.
 
-What the script does, all headless:
+The script runs without any GUI:
 
-1. Copies the mod into an isolated workspace (`.benchmark-workspace/`) and builds it there. Your own saves and mods are never touched.
-2. **Boot 1:** runs a tModLoader server with `autocreate`. The mod forces Corruption (`PreWorldGen`), then after every vanilla pass carves the arenas and audits them (`PostWorldGen`).
-3. Checks that `.wld`, `.twld` and `world_verify.json` exist and passed.
-4. **Boot 2:** loads the saved world and re-runs the full audit on it (during the exit save), so what is delivered is known to survive a save and load.
-5. Copies the original generated world and the results to `--out-dir`.
+1. It copies the mod into its own workspace (`.benchmark-workspace/`) and builds it there. Your saves and mods are never touched.
+2. First boot: it starts a tModLoader server that creates the world. The mod forces Corruption (`PreWorldGen`). After all the normal world generation steps, it carves the arenas and audits them (`PostWorldGen`).
+3. It checks that the `.wld`, the `.twld` and `world_verify.json` exist and that the audit passed.
+4. Second boot: it loads the saved world and runs the whole audit again while the server saves on exit. This proves the arenas survive a save and a load.
+5. It copies the original generated world and the results to `--out-dir`.
 
-The generator only runs when the script sets `TERRABOT_OUT_DIR`, so normal worlds you create with the mod enabled are left alone.
+The generator only runs when the script sets the `TERRABOT_OUT_DIR` environment variable. Worlds you create by hand with the mod enabled are left alone.
 
-Output in `--out-dir`:
+Files written to `--out-dir`:
 
-- `<name>.wld` and `<name>.twld`: the world and the mod's data in it.
-- `arenas_manifest.json`: arena coordinates for other tools (`arena_id` is the letter A–E).
-- `world_verify.json`: every check with pass or fail and a detail line. Read this first if the run fails.
-- `artifacts/arena_*.txt`: text maps of each arena.
+- `<name>.wld` and `<name>.twld`: the world, and the mod's data for it.
+- `arenas_manifest.json`: arena coordinates for other tools. Its `arena_id` is the letter A to E.
+- `world_verify.json`: every check with pass or fail and a detail line. Read this first when a run fails.
+- `artifacts/arena_*.txt`: a text map of each arena.
 
-Layout and key numbers (x grows right, y grows **down**):
+Where everything goes (x grows to the right, y grows downward):
 
-| Arena | Letter | Where | Spawn |
+| Arena | Letter | Location | Player spawn |
 |---|---|---|---|
 | Surface | A | centered, on the natural surface | center, on the floor |
 | Corruption | B | Cavern layer, x = 900 | center, on the floor |
-| Underworld | C | Underworld, x = 2400–3899 | 30 tiles from the right end |
+| Underworld | C | Underworld, x = 2400 to 3899 | 30 tiles from the right end |
 | Jungle | D | Cavern layer, x = 2100 | center of the lowest platform |
 | Temple | E | Cavern layer, x = 3300 | 10 tiles from the left wall |
 
-A spawn tile is the bottom-left tile of the player's 2×3 hitbox. The floor is one row below.
+A spawn tile is the bottom-left tile of the player's 2 by 3 hitbox, so the floor is the row just below it. The generated arenas are also added to the panel's teleport list under their names.
 
-Generated arenas are also added to the panel's teleport list (names: Surface, Corruption, Underworld, Jungle, Temple).
+## Good to know
 
-## Things to know
-
-- **Tile coordinates:** x grows right, y grows down. "Up" in `ArenaCanvas` means a smaller y.
-- **Placing a tile clears the wall behind it** (`ResetToType`). Draw walls last.
-- **The game resets the mouse every tick**, which is why aim lock re-applies every tick.
-- **Panel clicks use the real mouse** (`PlayerInput.MouseX/Y`), because auto-combat overwrites `Main.mouseX/Y`.
-- **Crash on Build + Reload (Apple Silicon):** tModLoader can crash while unloading the old mod. The fix is `"System.GC.Concurrent": false` in `tModLoader.runtimeconfig.json` in the tModLoader folder. A tModLoader update can overwrite it.
-- **Localization:** `Localization/` is generated by tModLoader. Keep it as is.
+- Tile coordinates have y growing downward, so "up" in `ArenaCanvas` means a smaller y.
+- Placing a tile erases the wall behind it (`ResetToType` does this). Draw walls last.
+- The game resets the mouse every tick. That is why the aim lock runs every tick.
+- Panel clicks read the real mouse (`PlayerInput.MouseX` and `MouseY`), because auto-combat overwrites `Main.mouseX` and `Main.mouseY`.
+- On Apple Silicon, tModLoader can crash while it unloads the old mod during Build + Reload. Setting `"System.GC.Concurrent": false` in `tModLoader.runtimeconfig.json` (in the tModLoader folder) fixes it. A tModLoader update may overwrite that file.
+- `Localization/` is generated by tModLoader. Leave it as it is.
