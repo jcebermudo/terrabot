@@ -33,8 +33,19 @@ While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last re
 4. **Aim:** move the mouse to the target. For arrow weapons, aim higher to offset arrow drop.
 5. **No target:** don't move the mouse and block the held item from firing.
 
-Code is in `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control), `AimbotPanel.cs` (UI).
+## Arenas
+
+Saved spawn points you can teleport to. Stand where you want to spawn, then:
+
+- `/arena save <name>`: save the spot under your feet (same name replaces it).
+- `/arena remove <name>` / `/arena list`.
+
+Each saved arena becomes a button in the panel. Clicking it teleports you there and makes it your respawn point. Arenas are saved with the world.
 
 ## Layout
 
-One mod, one folder per feature. The world builder will go in `Build/`.
+One mod, one folder per feature:
+
+- `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control).
+- `Arenas/`: `ArenaSystem.cs` (list, save data, teleport), `ArenaCommand.cs` (`/arena`).
+- `UI/`: `ControlPanel.cs` (the panel).
