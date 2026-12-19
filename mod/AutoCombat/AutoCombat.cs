@@ -27,6 +27,9 @@ namespace TerrabotStateTracker
 
 		static NPC target;
 
+		/// <summary>What auto-combat is aiming at, or null.</summary>
+		public static NPC Target => target;
+
 		public static void Tick(Player player)
 		{
 			TryHeal(player);

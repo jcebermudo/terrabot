@@ -9,6 +9,7 @@ A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
 | Boss loadouts | A button per boss on the panel equips boss-specific gear, applies the preset health cap, adds a Zenith backup, and spawns that boss | `BossLoadouts.cs`, `BossLoadoutPlayer.cs` |
+| State viewer | Shows the game's current state live in its own panel, using the observation feature names | `State/`, `UI/StatePanel.cs` |
 
 One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
@@ -67,8 +68,22 @@ mod/
 │   ├── BenchmarkVerifier.cs    the audit: 115 pass or fail checks
 │   ├── ArenaRecord.cs          everything known about one built arena
 │   └── ArenaAscii.cs           draws an arena as a text map
+├── State/
+│   ├── Fields.cs               a section's feature names and values, and the unit constants
+│   ├── EncounterTracker.cs     follows the boss fight every tick: which boss, start time, health left
+│   └── Features/               one file per section of notes/OBSERVATION_SPACE.md
+│       ├── MovementFeatures.cs       A.1 player physics and movement
+│       ├── SurvivabilityFeatures.cs  A.2 survivability, buffs and debuffs
+│       ├── CombatFeatures.cs         A.3 combat context
+│       ├── EncounterFeatures.cs      A.4 boss and encounter context
+│       ├── EnvironmentFeatures.cs    A.5 environment context
+│       ├── EntityFeatures.cs         B. variable entities
+│       ├── TerrainFeatures.cs        C. spatial terrain
+│       └── DebugFeatures.cs          player values that are not model inputs
 └── UI/
-    └── ControlPanel.cs         the collapsible panel
+    ├── PanelKit.cs             shared drawing (rounded fills, icons, mouse) and the draggable title bar
+    ├── ControlPanel.cs         the main panel
+    └── StatePanel.cs           the state viewer (drawing only)
 ```
 
 ## Auto-combat
@@ -201,6 +216,23 @@ So `AutoCombat.Hold` clears both `mouseInterface` and `delayUseItem` every time 
 ### Limits
 
 Auto-combat aims and attacks. It does not walk. A sword only connects if the enemy is already within reach.
+
+## State viewer
+
+Click Show state on the panel to open a second draggable panel. It shows the game's current state in raw game units, with the feature names from `notes/OBSERVATION_SPACE.md`. The values are read every frame while the panel is open. Nothing is stored or recorded.
+
+Each section of the spec has its own file in `State/Features/`, and the panel uses the spec's section titles. To check a section by hand, open its file next to the spec table. The `Read` method at the top lists the features in the spec's order, one line each, with the unit in a comment. Longer calculations are in named helpers below it.
+
+- First column: A.1 movement and A.2 survivability.
+- Second column: A.3 combat, A.4 encounter, A.5 environment, then the debug values that are not model inputs (`abs_x`, `abs_y`, `knockback`, `raw_buff_ids`, `raw_buff_times`).
+- Third column: C. the 33 by 33 terrain window (the player's tile is outlined) with its color key, then B. the 8 nearest entities with all their fields. The rest are counted.
+
+`EncounterTracker` runs every tick, even while the viewer is closed, so the fight's start time and health are right when the viewer opens.
+
+Not shown yet:
+
+- `effective_weapon_range` shows `n/a`. It is meant to be a fixed number per loadout, and the loadouts don't have one yet.
+- The decoded boss fields `individual_phase`, `attack_state` and `attack_state_timer` are left out. Each boss needs its `ai[]` slots checked first. `raw_ai` is shown instead.
 
 ## Enemy filter
 
