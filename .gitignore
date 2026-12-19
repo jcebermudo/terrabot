@@ -7,3 +7,6 @@
 mod/bin/
 mod/obj/
 
+
+# tModLoader generates an empty localization file on every build
+mod/Localization/
