@@ -20,29 +20,37 @@ namespace TerrabotStateTracker
 			string name = args.Length > 1 ? args[1] : null;
 
 			switch (action) {
-				case "build" when name != null:
-					if (!ArenaBuilder.Exists(name))
-						throw new UsageException($"No arena \"{name}\" yet. Available: {string.Join(", ", ArenaBuilder.Ids)}");
-					if (Main.netMode != NetmodeID.SinglePlayer)
-						throw new UsageException("/arena build only works in singleplayer.");
-					ArenaBuilder.Build(caller.Player, name);
-					caller.Reply($"Built arena {name.ToUpperInvariant()} around you and saved its spawn.", Color.LightGreen);
-					break;
-				case "save" when name != null:
-					ArenaSystem.Save(caller.Player, name);
-					caller.Reply($"Saved arena {name} at your feet.", Color.LightGreen);
-					break;
-				case "remove" when name != null:
-					caller.Reply(ArenaSystem.Remove(name) ? $"Removed arena {name}." : $"No arena named {name}.", Color.Yellow);
-					break;
-				case "list":
-					caller.Reply(ArenaSystem.Arenas.Count == 0
-						? "No arenas saved."
-						: string.Join(", ", ArenaSystem.Arenas.Select(a => a.Name)), Color.White);
-					break;
-				default:
-					throw new UsageException("Usage: " + Usage);
+				case "build" when name != null: Build(caller, name); break;
+				case "save" when name != null: Save(caller, name); break;
+				case "remove" when name != null: Remove(caller, name); break;
+				case "list": List(caller); break;
+				default: throw new UsageException("Usage: " + Usage);
 			}
 		}
+
+		static void Build(CommandCaller caller, string id)
+		{
+			if (!ArenaBuilder.Exists(id))
+				throw new UsageException($"No arena \"{id}\" yet. Available: {string.Join(", ", ArenaBuilder.Ids)}");
+			if (Main.netMode != NetmodeID.SinglePlayer)
+				throw new UsageException("/arena build only works in singleplayer.");
+
+			ArenaBuilder.Build(caller.Player, id);
+			caller.Reply($"Built arena {id.ToUpperInvariant()} around you and saved its spawn.", Color.LightGreen);
+		}
+
+		static void Save(CommandCaller caller, string name)
+		{
+			ArenaSystem.Save(caller.Player, name);
+			caller.Reply($"Saved arena {name} at your feet.", Color.LightGreen);
+		}
+
+		static void Remove(CommandCaller caller, string name) =>
+			caller.Reply(ArenaSystem.Remove(name) ? $"Removed arena {name}." : $"No arena named {name}.", Color.Yellow);
+
+		static void List(CommandCaller caller) =>
+			caller.Reply(ArenaSystem.Arenas.Count == 0
+				? "No arenas saved."
+				: string.Join(", ", ArenaSystem.Arenas.Select(a => a.Name)), Color.White);
 	}
 }
