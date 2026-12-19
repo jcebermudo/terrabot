@@ -64,7 +64,7 @@ namespace TerrabotStateTracker
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Plantera)),
 			new("Golem", NPCID.GolemHead, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
 				ItemID.VenusMagnum, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
-				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Golem)),
+				SpawnGolem),
 			new("Lunatic Cultist", NPCID.CultistBoss, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
 				ItemID.Xenopopper, ItemID.MusketBall, ItemID.GreaterHealingPotion, 500, LateAccessories,
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.CultistBoss)),
@@ -105,6 +105,17 @@ namespace TerrabotStateTracker
 			SetNight();
 			NPC.SpawnOnPlayer(player.whoAmI, NPCID.Retinazer);
 			NPC.SpawnOnPlayer(player.whoAmI, NPCID.Spazmatism);
+		}
+
+		/// <summary>
+		/// Vanilla's NPC.SpawnOnPlayer only spawns Golem within 20 tiles of a Lihzahrd Altar, which sits in the Jungle
+		/// Temple that only opens after Plantera. Spawning it directly skips that, so Golem works anywhere.
+		/// </summary>
+		static void SpawnGolem(Player player)
+		{
+			if (NPC.AnyNPCs(NPCID.Golem))
+				return;
+			NPC.SpawnBoss((int)player.Center.X, (int)player.Bottom.Y, NPCID.Golem, player.whoAmI);
 		}
 
 		static void SpawnAtNight(Player player, Action<Player> spawn)
