@@ -27,11 +27,9 @@ data/
 │   ├── golem/
 │   ├── lunatic-cultist/
 │   └── moon-lord/
-├── processed_v1/                    # Rebuildable .npz caches, same folders and file names
-│   └── eye-of-cthulhu/
-│       └── eye-of-cthulhu_jc_20261219T143205Z_7f3a.npz
-└── splits/                          # Train/val/test lists, by whole fight
-    └── eye-of-cthulhu_v1.json
+└── processed_v1/                    # Rebuildable .npz caches, same folders and file names
+    └── eye-of-cthulhu/
+        └── eye-of-cthulhu_jc_20261219T143205Z_7f3a.npz
 ```
 
 The folder name is the boss's ID, the same value as `boss` in `episode_meta`. `data/` is not in git (see section 7).
@@ -267,17 +265,33 @@ For a fight of $T$ steps with $E$ entity instances in total:
 
 ### Splitting fights into train, validation and test
 
-Split by whole fight. Frames are only 1/20 of a second apart, so neighboring frames look almost the same. If frames from one fight landed in both train and validation, the model would be tested on near-copies of what it trained on, and its scores would look better than they are.
+The model learns by copying the recorded moves. A score measured on the same fights it trained on only shows how well it memorized them. To see whether it can dodge in fights it hasn't seen, some fights are held back:
 
-- Put each fight file in exactly one of `train`, `val` or `test`, listed in `data/splits/eye-of-cthulhu_v1.json` (for example 80%, 10% and 10% of fights).
-- During training, shuffle frames freely across all training fights (`shuffle=True` in the `DataLoader`). Mixing frames is safe once the split is by fight.
+| Split | Share | Used for |
+| --- | --- | --- |
+| `train` | 80% | The only fights the model learns from. |
+| `val` | 10% | Measured during training to see whether the model is improving on unseen fights or only memorizing, to pick settings, and to decide when to stop. |
+| `test` | 10% | Measured once at the end for the final score. Never used for any decision during training, so the score is not tuned to these fights. |
+
+Split whole fights, never single frames. Frames are only 1/20 of a second apart, so neighboring frames are nearly identical. If one fight had frames in both `train` and `val`, the model would be measured on near-copies of frames it trained on, and its score would look better than it is.
+
+Each fight's split is decided by its `episode_id`, so there is no list file to keep:
+
+```python
+h = int(hashlib.sha256(episode_id.encode()).hexdigest(), 16) % 10
+split = "train" if h < 8 else "val" if h == 8 else "test"
+```
+
+- The same fight always lands in the same split, for everyone and on every machine. Scores from different runs and different people are measured on the same fights.
+- New fights get a split automatically, and old fights never move.
+- During training, frames from all `train` fights are shuffled together (`shuffle=True` in the `DataLoader`). That's safe because each fight is in only one split.
 - A training run uses only fights with the same `schema_version`, `combat_controller_version`, `mod_version` and `world_id`. The preprocessor rejects any fight that doesn't match.
 
 ### Keeping only human frames (Phases 1 and 2)
 
 In these phases the model learns by copying what a human did, so it trains only on frames where the human chose the action. When building the list of training frames (the `Dataset` index):
 
-- Go through the `.npz` files in the split.
+- Go through the `.npz` files of the fights in the split being loaded.
 - Keep each `(episode_idx, step_idx)` pair where `is_human[step_idx]` is true.
 - In Phase 1 every frame is human. In Phase 2 this drops the frames where the agent was in control, so only the human corrections are kept.
 
