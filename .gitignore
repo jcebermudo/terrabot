@@ -9,3 +9,6 @@ mod/obj/
 
 .benchmark-workspace/
 worlds/
+
+# Recorded fights and caches (shared outside git)
+data/

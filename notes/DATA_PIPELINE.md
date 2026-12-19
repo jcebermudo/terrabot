@@ -13,19 +13,28 @@ Feature names, order and units are in `OBSERVATION_SPACE.md`. Episode start and 
 
 ```text
 data/
-├── raw/                             # Immutable C# recordings (1 file per fight)
-│   └── eye_of_cthulhu/
-│       ├── eoc_001.jsonl.gz
-│       ├── eoc_002.jsonl.gz
-│       └── ...
-├── processed_v1/                    # Regeneratable NumPy caches (1 file per fight)
-│   └── eye_of_cthulhu/
-│       ├── eoc_001.npz
-│       ├── eoc_002.npz
-│       └── ...
-└── splits/                          # Episode-level train/val/test manifests
-    └── eoc_v1_split.json
+├── recordings/                      # Raw fights (.jsonl.gz), one folder per boss
+│   ├── eye-of-cthulhu/
+│   │   ├── eye-of-cthulhu_jc_20261219T143205Z_7f3a.jsonl.gz
+│   │   └── ...
+│   ├── eater-of-worlds/
+│   ├── skeletron/
+│   ├── wall-of-flesh/
+│   ├── the-destroyer/
+│   ├── the-twins/
+│   ├── skeletron-prime/
+│   ├── plantera/
+│   ├── golem/
+│   ├── lunatic-cultist/
+│   └── moon-lord/
+├── processed_v1/                    # Rebuildable .npz caches, same folders and file names
+│   └── eye-of-cthulhu/
+│       └── eye-of-cthulhu_jc_20261219T143205Z_7f3a.npz
+└── splits/                          # Train/val/test lists, by whole fight
+    └── eye-of-cthulhu_v1.json
 ```
+
+The folder name is the boss's ID, the same value as `boss` in `episode_meta`. `data/` is not in git (see section 7).
 
 Three versioned files define the format:
 
@@ -61,11 +70,12 @@ This keeps the order $s_t \rightarrow a_t \rightarrow s_{t+1}$, so $a_t$ can't l
 - The snapped action is held for all 3 ticks, exactly like an agent action.
 - During demos and takeover, the combat controller owns the mouse and the Use button. The human only moves.
 
-### Crash-safe streaming
+### Saving each recording
 
-- Open the `.jsonl.gz` writer when the episode starts.
-- Write `episode_meta` on line 1, then one `step` line per decision, flushing periodically.
-- Write `episode_summary` when the episode ends.
+- **File name.** The file is named after its `episode_id`: `<boss>_<player_id>_<UTC start time>_<4 random hex digits>`, for example `eye-of-cthulhu_jc_20261219T143205Z_7f3a.jsonl.gz`. Names can't collide between people or between fights, so there are no counters to keep in sync.
+- **Location.** The mod writes to `<recordings root>/data/recordings/<boss>/` and creates the folder if it's missing. The recordings root is a mod config setting, so each person can point it at their clone of the repo. `player_id` is a mod config setting too: a short handle, not a real name.
+- **While recording.** The mod writes `episode_meta` on line 1, then one `step` line per decision, flushing periodically, to `<episode_id>.jsonl.gz.partial`.
+- **When the fight ends.** The mod writes `episode_summary`, closes the file, and renames it to `<episode_id>.jsonl.gz`. A finished name means a complete recording. A `.partial` file left behind means the game crashed mid-fight.
 
 ## 3. Raw format (`.jsonl.gz`)
 
@@ -73,14 +83,21 @@ Each line is one compact JSON object. The `"record_type"` field says which kind.
 
 ### Line 1: `episode_meta`
 
-Written once when the episode starts.
+Written once when the episode starts. `mod_version` is the mod's version plus its git commit. `world_id` is the world's unique ID (`Main.ActiveWorldFileData.UniqueId`), which stays the same across saves, unlike a hash of the `.wld` file. `arena_check` is the result of the arena audit run at episode start (see `COMBAT_CONTROLLER.md`). Screen size and zoom are logged for checking, since the combat controller is meant to ignore them (see `COMBAT_CONTROLLER.md`).
 
 ```json
 {
   "record_type": "episode_meta",
   "schema_version": "v1.0",
-  "episode_id": "eoc_001",
-  "boss": "eye_of_cthulhu",
+  "episode_id": "eye-of-cthulhu_jc_20261219T143205Z_7f3a",
+  "boss": "eye-of-cthulhu",
+  "player_id": "jc",
+  "mod_version": "0.4+a09c5f3",
+  "world_id": "5c2e8f0a-41d3-4b7e-9a61-2f8d0c3e7b19",
+  "arena_check": "passed",
+  "screen_width": 1920,
+  "screen_height": 1080,
+  "zoom": 1.0,
   "difficulty": "classic",
   "arena_id": "A",
   "world_seed": "terrabot_v1_seed001",
@@ -151,7 +168,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
       "line_of_sight_to_target": true
     },
     "encounter": {
-      "boss_encounter_type": "eye_of_cthulhu",
+      "boss_encounter_type": "eye-of-cthulhu",
       "time_since_fight_started": 2.0,
       "encounter_hp_fraction": 0.88,
       "has_encounter_hp": true
@@ -252,9 +269,9 @@ For a fight of $T$ steps with $E$ entity instances in total:
 
 At 20 Hz, neighboring frames are nearly identical, so splitting single frames at random would leak near-duplicates into validation. Split by fight instead.
 
-- Split whole fight files into `train`, `val` and `test` lists in `data/splits/eoc_v1_split.json` (for example 80%, 10% and 10% of fights).
+- Split whole fight files into `train`, `val` and `test` lists in `data/splits/eye-of-cthulhu_v1.json` (for example 80%, 10% and 10% of fights).
 - Inside the training `DataLoader`, shuffle single `(s_t, a_t)` frames freely across all training fights (`shuffle=True`).
-- Never mix fights recorded with different `combat_controller_version` or `schema_version` values in one run.
+- Never mix fights with different `schema_version`, `combat_controller_version`, `mod_version` or `world_id` values in one run. The preprocessor rejects any fight that doesn't match the run's values.
 
 ### Human-only filtering (Phases 1 and 2)
 
@@ -305,3 +322,31 @@ Before training on a new batch of fights, run these checks on the `.npz` caches:
 - **Zero-entity frames.** Check that `collate_fn` and the encoder handle `N_t == 0` without NaN gradients.
 - **Scale check.** Count how often each normalized feature hits the `[-5, 5]` clip. Frequent clipping means its scale in `features.json` is wrong.
 - **Replay.** Reset with the logged `rng_seed`, replay `action_executed` at 20 Hz, and confirm the trajectory matches the log. If boss AI turns out to draw from randomness other than `Main.rand`, limit this check to the player alone in an empty arena.
+
+## 7. Recording with several people
+
+Several people record on their own machines, then pool their fights.
+
+### Same setup for everyone
+
+- **One world file.** Everyone uses the same `terrabot_v1_seed001_classic.wld` and `.twld`, copied from one person, not regenerated. `world_id` in `episode_meta` confirms it.
+- **No world saves while recording.** Killing a boss changes the world, and killing the Wall of Flesh turns it to Hardmode, which carves Hallow and evil stripes that can cut through the arenas. In recording mode the mod turns off world saving, so every session starts from the clean world.
+- **Arena checked every episode.** Small changes outside the arenas (broken blocks, leaves) don't matter. A damaged arena does, and the boss button refuses to start until it passes the audit.
+- **One mod build.** Everyone installs the same build. `mod_version` confirms it.
+- **Screen size doesn't matter.** The combat controller checks a fixed-size box around the player instead of the real screen, so a bigger monitor or a different zoom doesn't change what it targets (see `COMBAT_CONTROLLER.md`).
+
+### Pooling the recordings
+
+Raw data stays out of git (`data/` is in `.gitignore`). The pooled `data/recordings/` lives in one shared folder, and fights get into it only through the intake script:
+
+```sh
+python3 scripts/ingest_recordings.py <folder with someone's recordings>
+```
+
+For each `.jsonl.gz` file it:
+
+1. Rejects a file whose `episode_id` is already in the pool.
+2. Flags a file that has no `episode_summary` and any leftover `.partial` file.
+3. Flags a `world_id`, `mod_version`, `schema_version` or `combat_controller_version` that doesn't match the current setup, and any `arena_check` other than `passed`.
+4. Copies accepted files into `data/recordings/<boss>/`.
+5. Prints the number of fights per boss and per player.
