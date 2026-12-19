@@ -16,10 +16,7 @@ namespace TerrabotStateTracker
 		/// <summary>Where the player spawns, relative to the build origin (floor row).</summary>
 		record Spawn(int Dx, int Up);
 
-		/// <summary>Optional switches typed after the arena id.</summary>
-		public record Options(bool Mirror, bool NoLanterns);
-
-		static readonly Dictionary<string, Func<ArenaCanvas, Options, Spawn>> Recipes = new(StringComparer.OrdinalIgnoreCase) {
+		static readonly Dictionary<string, Func<ArenaCanvas, Spawn>> Recipes = new(StringComparer.OrdinalIgnoreCase) {
 			["A"] = BuildA,
 			["B"] = BuildB,
 			["C"] = BuildC,
@@ -32,18 +29,18 @@ namespace TerrabotStateTracker
 		public static bool Exists(string id) => Recipes.ContainsKey(id);
 
 		/// <summary>Builds the arena, saves it to the arena list, teleports the player to its spawn and sets it as the spawn point.</summary>
-		public static void Build(Player player, string id, Options options)
+		public static void Build(Player player, string id)
 		{
 			int originX = (int)(player.Center.X / 16f);
 			int floorY = (int)((player.position.Y + player.height) / 16f);
 
-			var canvas = new ArenaCanvas(originX, floorY, options.Mirror);
-			Spawn spawn = Recipes[id](canvas, options);
+			var canvas = new ArenaCanvas(originX, floorY);
+			Spawn spawn = Recipes[id](canvas);
 			canvas.Finish();
 
 			// Spawn at the arena's spawn point: save it, teleport there (which also sets the player's
 			// respawn point), and make it the world spawn so new characters start there too.
-			int spawnX = originX + (options.Mirror ? -spawn.Dx : spawn.Dx);
+			int spawnX = originX + spawn.Dx;
 			int spawnY = floorY - spawn.Up;
 			ArenaSystem.Add(id.ToUpperInvariant(), spawnX, spawnY);
 			ArenaSystem.TeleportTo(player, ArenaSystem.Arenas.Last());
@@ -57,9 +54,9 @@ namespace TerrabotStateTracker
 		/// 400-wide open arena: flat stone floor, nothing overhead or at the sides, four wood platform
 		/// layers. The floor and clear air extend 175 tiles past each side of the 400 so the Moon Lord
 		/// and the Twins have room. Extras: 3 campfires on top of the highest platform, 3 heart lanterns
-		/// under it (skipped with "nolanterns", for the Eye of Cthulhu), torches along floor and platforms.
+		/// under it, torches along floor and platforms.
 		/// </summary>
-		static Spawn BuildA(ArenaCanvas c, Options o)
+		static Spawn BuildA(ArenaCanvas c)
 		{
 			const int arenaWidth = 400, margin = 175, airHeight = 100, floorDepth = 8;
 			const int flatWidth = arenaWidth + margin * 2;
@@ -75,7 +72,7 @@ namespace TerrabotStateTracker
 			c.TorchRow(-arenaWidth / 2, arenaWidth / 2, 1, 20, 5); // floor
 
 			int top = heights[^1];
-			PlaceHealing(c, top, new[] { -130, 0, 130 }, o);
+			PlaceHealing(c, top, new[] { -130, 0, 130 });
 
 			return new Spawn(0, 0); // center, ground level
 		}
@@ -86,7 +83,7 @@ namespace TerrabotStateTracker
 		/// 140x50 room inside a thick ebonstone shell. Four platforms (width 120). Campfire and heart
 		/// lantern at the center of the top platform; torches on platforms and both side walls.
 		/// </summary>
-		static Spawn BuildB(ArenaCanvas c, Options o)
+		static Spawn BuildB(ArenaCanvas c)
 		{
 			const int width = 140, height = 50, shell = 8;
 			int half = width / 2;
@@ -99,18 +96,18 @@ namespace TerrabotStateTracker
 			PlatformsWithTorches(c, heights, Same(120, heights.Length), torchStep: 20, torchPhase: 10);
 			WallTorches(c, half, 1, height, step: 15, phase: 8);
 
-			PlaceHealing(c, heights[^1], new[] { 0 }, o);
+			PlaceHealing(c, heights[^1], new[] { 0 });
 			return new Spawn(0, 0);
 		}
 
 		// ---- C: underworld runway ----------------------------------------------------------
 
 		/// <summary>
-		/// 1,500-tile ash bridge running right from the build spot (add "mirror" to run left), with
+		/// 1,500-tile ash bridge running right from the build spot, with
 		/// 40 tiles of cleared air above (this also removes ruined houses) and lava in a basin below.
 		/// Torches every 25 tiles. No campfires or lanterns.
 		/// </summary>
-		static Spawn BuildC(ArenaCanvas c, Options o)
+		static Spawn BuildC(ArenaCanvas c)
 		{
 			const int length = 1500, clearance = 40, lavaDepth = 11;
 
@@ -134,7 +131,7 @@ namespace TerrabotStateTracker
 		/// Three platforms (width 100) with a 30-tile pit below the lowest. Campfire and heart lantern
 		/// at the center of the middle platform. Spawn on the lowest platform.
 		/// </summary>
-		static Spawn BuildD(ArenaCanvas c, Options o)
+		static Spawn BuildD(ArenaCanvas c)
 		{
 			const int width = 120, height = 100, shell = 8;
 			int half = width / 2;
@@ -152,7 +149,7 @@ namespace TerrabotStateTracker
 			PlatformsWithTorches(c, heights, Same(100, heights.Length), torchStep: 20, torchPhase: 10);
 			WallTorches(c, half, 1, height, step: 20, phase: 10);
 
-			PlaceHealing(c, heights[1], new[] { 0 }, o);
+			PlaceHealing(c, heights[1], new[] { 0 });
 			return new Spawn(0, heights[0]); // center of the lowest platform
 		}
 
@@ -163,7 +160,7 @@ namespace TerrabotStateTracker
 		/// Two platforms (width 48). Campfire and heart lantern at the center of the lower platform.
 		/// Torches on platforms and the background wall. Spawn 10 tiles from the left wall.
 		/// </summary>
-		static Spawn BuildE(ArenaCanvas c, Options o)
+		static Spawn BuildE(ArenaCanvas c)
 		{
 			const int width = 60, height = 40, shell = 4;
 			int half = width / 2;
@@ -178,7 +175,7 @@ namespace TerrabotStateTracker
 			PlatformsWithTorches(c, heights, Same(48, heights.Length), torchStep: 15, torchPhase: 7);
 			c.TorchRow(-half, half - 1, 20, 15, 7); // on the background wall between the platforms
 
-			PlaceHealing(c, heights[0], new[] { 0 }, o);
+			PlaceHealing(c, heights[0], new[] { 0 });
 			return new Spawn(-half + 10, 0);
 		}
 
@@ -204,12 +201,11 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>A campfire on top of the platform and a heart lantern hanging under it, at each x.</summary>
-		static void PlaceHealing(ArenaCanvas c, int platformUp, int[] xs, Options o)
+		static void PlaceHealing(ArenaCanvas c, int platformUp, int[] xs)
 		{
 			foreach (int x in xs) {
 				c.PlaceItem(ItemID.Campfire, x, platformUp + 1);
-				if (!o.NoLanterns)
-					c.PlaceItem(ItemID.HeartLantern, x, platformUp - 1);
+				c.PlaceItem(ItemID.HeartLantern, x, platformUp - 1);
 			}
 		}
 	}

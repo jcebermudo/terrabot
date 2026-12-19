@@ -9,19 +9,16 @@ namespace TerrabotStateTracker
 	/// <c>dx</c> is columns right of the origin, <c>up</c> is rows above the floor row
 	/// (0 = the floor row itself, 1 = the first air row, -1 = just below the floor).
 	/// A rectangle's (dx, up) is its bottom-left corner and it grows right and up.
-	/// With <c>mirror</c> on, everything is flipped left-to-right around the origin.
 	/// </summary>
 	public class ArenaCanvas
 	{
 		readonly int originX, floorY;
-		readonly bool mirror;
 		int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
 
-		public ArenaCanvas(int originX, int floorY, bool mirror = false)
+		public ArenaCanvas(int originX, int floorY)
 		{
 			this.originX = originX;
 			this.floorY = floorY;
-			this.mirror = mirror;
 		}
 
 		/// <summary>Places a solid tile type over the rectangle, replacing whatever was there.</summary>
@@ -88,11 +85,11 @@ namespace TerrabotStateTracker
 				WorldGen.RangeFrame(minX, minY, maxX, maxY);
 		}
 
-		int WorldX(int dx) => mirror ? originX - dx : originX + dx;
+		int WorldX(int dx) => originX + dx;
 
 		void ForEach(int dx, int up, int w, int h, Action<Tile> edit)
 		{
-			int left = mirror ? originX - dx - (w - 1) : originX + dx;
+			int left = originX + dx;
 			int bottom = floorY - up;   // world y grows downward
 			int top = bottom - (h - 1);
 

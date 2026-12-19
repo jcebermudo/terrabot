@@ -37,10 +37,9 @@ While on, steps 1-4 run every 3rd tick (20 Hz; Terraria runs at 60). The last re
 
 Arenas are spawn points you can teleport to, and some can be built for you.
 
-- `/arena build <id> [mirror] [nolanterns]`: build that arena around where you stand (the tile under your feet is its floor, or the start of the bridge for C), save it, teleport you to its spawn and make that your respawn point and the world spawn. Singleplayer only. Per the spec in `World Specs.md`, with campfires, heart lanterns and torches.
-  - **A** surface (stand on the surface near the Dungeon), **B** underground corruption, **C** underworld runway (builds to the right, `mirror` builds to the left), **D** underground jungle, **E** jungle temple.
+- `/arena build <id>`: build that arena around where you stand (the tile under your feet is its floor, or the start of the bridge for C), save it, teleport you to its spawn and make that your respawn point and the world spawn. Singleplayer only. Per the spec in `World Specs.md`, with campfires, heart lanterns and torches.
+  - **A** surface (stand on the surface near the Dungeon), **B** underground corruption, **C** underworld runway (builds to the right), **D** underground jungle, **E** jungle temple.
   - B, D and E are built inside a shell, so stand in the matching biome (inside the rock, they carve their own room).
-  - `nolanterns` leaves out heart lanterns (for the Eye of Cthulhu).
 - `/arena save <name>`: just save the spot under your feet (same name replaces it).
 - `/arena remove <name>` / `/arena list`.
 
