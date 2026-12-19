@@ -263,27 +263,27 @@ For a fight of $T$ steps with $E$ entity instances in total:
 | `terminated` | `(T,)` | `bool` | Episode ended naturally |
 | `truncated` | `(T,)` | `bool` | Episode was cut off |
 
-## 5. Splitting, retrieval and batching (PyTorch)
+## 5. Loading data for training (PyTorch)
 
-### Episode-level splits (required)
+### Splitting fights into train, validation and test
 
-At 20 Hz, neighboring frames are nearly identical, so splitting single frames at random would leak near-duplicates into validation. Split by fight instead.
+Split by whole fight. Frames are only 1/20 of a second apart, so neighboring frames look almost the same. If frames from one fight landed in both train and validation, the model would be tested on near-copies of what it trained on, and its scores would look better than they are.
 
-- Split whole fight files into `train`, `val` and `test` lists in `data/splits/eye-of-cthulhu_v1.json` (for example 80%, 10% and 10% of fights).
-- Inside the training `DataLoader`, shuffle single `(s_t, a_t)` frames freely across all training fights (`shuffle=True`).
-- Never mix fights with different `schema_version`, `combat_controller_version`, `mod_version` or `world_id` values in one run. The preprocessor rejects any fight that doesn't match the run's values.
+- Put each fight file in exactly one of `train`, `val` or `test`, listed in `data/splits/eye-of-cthulhu_v1.json` (for example 80%, 10% and 10% of fights).
+- During training, shuffle frames freely across all training fights (`shuffle=True` in the `DataLoader`). Mixing frames is safe once the split is by fight.
+- A training run uses only fights with the same `schema_version`, `combat_controller_version`, `mod_version` and `world_id`. The preprocessor rejects any fight that doesn't match.
 
-### Human-only filtering (Phases 1 and 2)
+### Keeping only human frames (Phases 1 and 2)
 
-When building the PyTorch `Dataset` index:
+In these phases the model learns by copying what a human did, so it trains only on frames where the human chose the action. When building the list of training frames (the `Dataset` index):
 
-- Go through the `.npz` files in the active split.
-- Keep only the `(episode_idx, step_idx)` pairs where `is_human[step_idx]` is true.
-- In Phase 2 this drops agent-controlled frames, so the model learns only from the human corrections.
+- Go through the `.npz` files in the split.
+- Keep each `(episode_idx, step_idx)` pair where `is_human[step_idx]` is true.
+- In Phase 1 every frame is human. In Phase 2 this drops the frames where the agent was in control, so only the human corrections are kept.
 
-### Single sample (`__getitem__`)
+### Reading one frame (`__getitem__`)
 
-For a global index that points to `(ep, t)`:
+`__getitem__` is the function PyTorch calls to fetch one training example. Given a fight `ep` and a step `t`, it reads:
 
 ```python
 fixed_t   = ep["fixed"][t]                                      # (F,) float32
@@ -294,11 +294,15 @@ present_t = ep["entity_present"][start:end]                     # (N_t, D) bool
 action_t  = ep["actions"][t]                                    # scalar int64 in [0, 8]
 ```
 
-### Batching (`collate_fn`)
+Step `t`'s entities are the rows from `entity_offsets[t]` up to `entity_offsets[t+1]`. When the two numbers are equal, the frame has no entities.
 
-`collate_fn` turns entities into tokens. For each entity, every column marked present becomes one token, with the `feature_id` and token type from the token table.
+### Building a batch (`collate_fn`)
 
-The entity count and the token count per entity both vary, so `collate_fn` pads entities to `N_max = max(1, max_i(N_i))` and tokens to `K_max`, the most tokens of any entity in the minibatch of size $B$:
+PyTorch trains on a batch of $B$ frames at once, stacked into rectangular tensors. `collate_fn` is the function that combines single frames into a batch. Fixed features and terrain stack directly, because every frame has the same size. Entities need three extra steps, because frames have different numbers of entities and entities have different numbers of tokens:
+
+1. **Turn entities into tokens.** Each feature marked present in `entity_present` becomes one token, with its `feature_id` and type (number or category) from the token table.
+2. **Pad to one size.** Each frame gets empty entity slots up to `N_max`, the most entities of any frame in the batch (at least 1). Each entity gets empty token slots up to `K_max`, the most tokens of any entity in the batch.
+3. **Mark what's real.** Two masks mark real slots with `1.0` and padding with `0.0`, so the encoder ignores the padding.
 
 | Batched tensor | Shape | Dtype | Notes |
 | --- | --- | --- | --- |
@@ -311,42 +315,45 @@ The entity count and the token count per entity both vary, so `collate_fn` pads 
 | `entity_mask` | `(B, N_max)` | `float32` | `1.0` for real entities, `0.0` for padding |
 | `actions` | `(B,)` | `int64` | Movement label (`0` to `8`) for `nn.CrossEntropyLoss()` |
 
-Because tokens are built here, changing the token layout means editing `collate_fn` and the token table, without rebuilding the `.npz` files.
+The token layout is decided by `collate_fn` and the token table, so changing it doesn't require rebuilding the `.npz` files.
 
 ## 6. Checks before training
 
-Before training on a new batch of fights, run these checks on the `.npz` caches:
+Run these on the `.npz` files before training on a new batch of fights:
 
-- **No NaNs or Infs.** Assert that `fixed` and `entities` are finite.
-- **Action balance.** Print the count and share of each of the 9 actions. A missing action means a broken keybind. Idle, Left and Right will dominate, so track accuracy per action, and weight the loss by class if rare actions are ignored.
-- **Zero-entity frames.** Check that `collate_fn` and the encoder handle `N_t == 0` without NaN gradients.
-- **Scale check.** Count how often each normalized feature hits the `[-5, 5]` clip. Frequent clipping means its scale in `features.json` is wrong.
-- **Replay.** Reset with the logged `rng_seed`, replay `action_executed` at 20 Hz, and confirm the trajectory matches the log. If boss AI turns out to draw from randomness other than `Main.rand`, limit this check to the player alone in an empty arena.
+- **No broken numbers.** Every value in `fixed` and `entities` must be a real number, not NaN ("not a number") or infinity. A single NaN spreads through the math and breaks training.
+- **Action balance.** Count how often each of the 9 actions appears. An action that never appears means a broken keybind. Idle, Left and Right will be the most common, so track accuracy for each action separately. If the model ignores rare actions, give them more weight in the loss.
+- **Frames with no entities.** Check that a frame with zero entities goes through `collate_fn` and the encoder without producing NaN gradients.
+- **Scales.** Count how often each normalized feature gets clipped at -5 or 5. A feature that is clipped often has a scale in `features.json` that is too small.
+- **Replay.** Reset the game with the fight's logged `rng_seed`, play back its `action_executed` values at 20 Hz, and check that the player follows the same path as in the log. If the boss AI turns out to use randomness other than `Main.rand`, run this check with the player alone in an empty arena.
 
 ## 7. Recording with several people
 
-Several people record on their own machines, then pool their fights.
+Everyone records on their own computer, and the fights are then pooled in one place.
 
 ### Same setup for everyone
 
-- **One world file.** Everyone uses the same `terrabot_v1_seed001_classic.wld` and `.twld`, copied from one person, not regenerated. `world_id` in `episode_meta` confirms it.
-- **No world saves while recording.** Killing a boss changes the world, and killing the Wall of Flesh turns it to Hardmode, which carves Hallow and evil stripes that can cut through the arenas. In recording mode the mod turns off world saving, so every session starts from the clean world.
-- **Arena checked every episode.** Small changes outside the arenas (broken blocks, leaves) don't matter. A damaged arena does, and the boss button refuses to start until it passes the audit.
-- **One mod build.** Everyone installs the same build. `mod_version` confirms it.
-- **Screen size doesn't matter.** The combat controller checks a fixed-size box around the player instead of the real screen, so a bigger monitor or a different zoom doesn't change what it targets (see `COMBAT_CONTROLLER.md`).
+Recordings from different people can only be mixed if everyone's game is set up the same way.
+
+- **Same world.** Everyone uses the same `terrabot_v1_seed001_classic.wld` and `.twld`, copied from one person, not regenerated. `world_id` in `episode_meta` proves it.
+- **Same mod build.** Everyone installs the same build. `mod_version` proves it.
+- **World saving off while recording.** Killing a boss changes the world. Killing the Wall of Flesh turns it to Hardmode, which carves Hallow and evil stripes that can cut through the arenas. With saving off, every session starts from the clean world.
+- **Arena checked before each fight.** The boss button runs the arena audit and won't start if the arena is damaged. Changes outside the arenas, like broken blocks or leaves, don't matter.
+- **Screen size doesn't matter.** The combat controller looks at a fixed-size box around the player instead of the real screen, so a bigger monitor or a different zoom doesn't change what it targets (see `COMBAT_CONTROLLER.md`).
 
 ### Pooling the recordings
 
-Raw data stays out of git (`data/` is in `.gitignore`). The pooled `data/recordings/` lives in one shared folder, and fights get into it only through the intake script:
+Recordings stay out of git (`data/` is in `.gitignore`). The pooled `data/recordings/` lives in one shared folder, and fights only get in through the intake script:
 
 ```sh
 python3 scripts/ingest_recordings.py <folder with someone's recordings>
 ```
 
-For each `.jsonl.gz` file it:
+For each `.jsonl.gz` file, the script:
 
-1. Rejects a file whose `episode_id` is already in the pool.
-2. Flags a file that has no `episode_summary` and any leftover `.partial` file.
-3. Flags a `world_id`, `mod_version`, `schema_version` or `combat_controller_version` that doesn't match the current setup, and any `arena_check` other than `passed`.
+1. Rejects it if its `episode_id` is already in the pool.
+2. Flags it if it has no `episode_summary`, and flags any leftover `.partial` file.
+3. Flags it if its `world_id`, `mod_version`, `schema_version` or `combat_controller_version` doesn't match the current setup, or if its `arena_check` isn't `passed`.
 4. Copies accepted files into `data/recordings/<boss>/`.
-5. Prints the number of fights per boss and per player.
+
+When it's done, it prints how many fights there are per boss and per player.
