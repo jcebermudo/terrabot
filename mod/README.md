@@ -52,7 +52,8 @@ mod/
 │   ├── AutoCombat.cs           the loop: look, aim lock, attack decision
 │   └── TargetPicker.cs         chooses the target and knows what a boss part is
 ├── Enemies/
-│   └── EnemyFilter.cs          blocks spawns and removes hostile NPCs
+│   ├── EnemyFilter.cs          blocks spawns and removes hostile NPCs
+│   └── NoLunarEvent.cs         stops the lunar event after the Lunatic Cultist
 ├── Arenas/
 │   ├── Arena.cs                one saved arena: a name and a floor tile
 │   ├── ArenaSystem.cs          the arena list, saving it with the world, teleporting
@@ -211,6 +212,10 @@ The Enemies button on the panel. It starts at `OFF`. When it reads `OFF`:
 - Town NPCs, critters and target dummies are never touched.
 
 The switch works in singleplayer only. It is not synced to a server.
+
+### No lunar event
+
+In vanilla, killing the Lunatic Cultist starts the lunar event: four Celestial Pillars spawn, and killing all four starts a countdown that summons Moon Lord. `NoLunarEvent` replaces the call that starts it (`WorldGen.TriggerLunarApocalypse`) with one that does nothing, so the Cultist fight ends with the Cultist. If a world already has the event running, it is ended on load and the pillars are removed. Moon Lord can still be spawned from the panel.
 
 ## Arenas
 
