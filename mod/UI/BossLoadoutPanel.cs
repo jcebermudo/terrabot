@@ -6,6 +6,7 @@ using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameInput;
+using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.UI;
 
@@ -17,13 +18,14 @@ namespace TerrabotStateTracker
 		const float TextScale = 0.8f;
 		const int Pad = 6;
 		const int DragThreshold = 4;
+		const int IconSize = 26;
 		static Point origin = new(330, 80);
 		static bool collapsed;
 		static bool dragging, dragMoved;
 		static Point dragGrabOffset, dragStart;
 		static readonly Color ButtonColor = new(80, 55, 115);
 
-		record Row(string Label, Action OnClick);
+		record Row(string Label, int IconNpc, Action OnClick);
 
 		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 		{
@@ -43,15 +45,17 @@ namespace TerrabotStateTracker
 			DynamicSpriteFont font = FontAssets.MouseText.Value;
 			Texture2D pixel = TextureAssets.MagicPixel.Value;
 			float lineH = font.LineSpacing * TextScale;
-			int rowH = (int)lineH + Pad;
+			int buttonH = Math.Max((int)lineH, IconSize);
+			int rowH = buttonH + Pad;
 			var rows = new List<Row>();
 			foreach (BossLoadouts.Preset preset in BossLoadouts.Presets)
-				rows.Add(new Row($"Equip + spawn: {preset.Name} ({preset.MaxHealth} HP)", () => BossLoadouts.Apply(preset)));
+				rows.Add(new Row(preset.Name, preset.IconNpc, () => BossLoadouts.Apply(preset)));
 
-			float textWidth = font.MeasureString("TERRABOT BOSSES").X;
+			float titleWidth = font.MeasureString("[-] TERRABOT BOSSES").X * TextScale;
+			float labelWidth = 0;
 			foreach (Row row in rows)
-				textWidth = Math.Max(textWidth, font.MeasureString(row.Label).X);
-			int width = (int)(textWidth * TextScale) + Pad * 4;
+				labelWidth = Math.Max(labelWidth, font.MeasureString(row.Label).X * TextScale);
+			int width = (int)Math.Max(titleWidth, IconSize + Pad + labelWidth) + Pad * 4;
 			int headerH = (int)lineH + Pad * 2;
 			int height = headerH + (collapsed ? 0 : rows.Count * rowH);
 			Point mouse = UiMouse();
@@ -75,16 +79,29 @@ namespace TerrabotStateTracker
 
 			int y = box.Y + headerH;
 			foreach (Row row in rows) {
-				var rect = new Rectangle(box.X + Pad, y, box.Width - Pad * 2, (int)lineH);
+				var rect = new Rectangle(box.X + Pad, y, box.Width - Pad * 2, buttonH);
 				bool hover = rect.Contains(mouse);
 				sb.Draw(pixel, rect, ButtonColor * (hover ? 1f : 0.75f));
+				DrawIcon(sb, row.IconNpc, new Rectangle(rect.X + Pad, rect.Y, IconSize, buttonH));
 				Vector2 size = font.MeasureString(row.Label) * TextScale;
-				sb.DrawString(font, row.Label, rect.Center.ToVector2() - size / 2f, Color.White,
+				sb.DrawString(font, row.Label, new Vector2(rect.X + Pad * 2 + IconSize, rect.Center.Y - size.Y / 2f), Color.White,
 					0f, Vector2.Zero, TextScale, SpriteEffects.None, 0f);
 				if (hover && clicked)
 					row.OnClick();
 				y += rowH;
 			}
+		}
+
+		/// <summary>Draws the boss's map icon, shrunk to fit <paramref name="area"/> and centered in it. Skips bosses without one.</summary>
+		static void DrawIcon(SpriteBatch sb, int npcType, Rectangle area)
+		{
+			int index = ContentSamples.NpcsByNetId[npcType].GetBossHeadTextureIndex();
+			if (index < 0 || index >= TextureAssets.NpcHeadBoss.Length)
+				return;
+			Texture2D icon = TextureAssets.NpcHeadBoss[index].Value;
+			float scale = Math.Min(1f, Math.Min((float)area.Width / icon.Width, (float)area.Height / icon.Height));
+			Vector2 size = new Vector2(icon.Width, icon.Height) * scale;
+			sb.Draw(icon, area.Center.ToVector2() - size / 2f, null, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
 		}
 
 		static void UpdateDrag(Point mouse, int width, int headerH)
