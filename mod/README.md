@@ -45,10 +45,6 @@ Arenas are spawn points you can teleport to, and some can be built for you.
 
 Each saved arena is a button in the panel. Clicking it teleports you and sets your respawn point. Arenas are saved with the world.
 
-## Biomes
-
-The **BIOMES** panel (next to the Terrabot panel) has one button per biome: Forest, Snow, Desert, Jungle, Jungle Temple, Corruption, Crimson, Hallow, Mushroom, Dungeon and Underworld. Click one to teleport to the nearest spot of that biome in the current world. A world only has one of Corruption or Crimson, so the other reports that it can't find it.
-
 ## Layout
 
 One mod, one folder per feature:
@@ -56,6 +52,4 @@ One mod, one folder per feature:
 - `Aimbot/`: `AimTargeting.cs` (target choice), `Aimbot.cs` (scheduling, mouse, fire control).
 - `Arenas/`: `Arena.cs` (saved arena), `ArenaSystem.cs` (list, save data, teleport), `ArenaCommand.cs` (`/arena`), `ArenaBuilder.cs` (runs a recipe and registers the arena), `ArenaCanvas.cs` (drawing helpers).
   - `Recipes/`: one file per arena (`SurfaceArena` A, `CorruptionArena` B, `UnderworldArena` C, `JungleArena` D, `TempleArena` E) plus `ArenaParts.cs` (shared room, platform, torch and healing pieces).
-- `Biomes/`: `Biome.cs` (the biome list), `BiomeFinder.cs` (finds the nearest spot and teleports).
-- `Common/`: `Teleporter.cs` (shared teleport).
-- `UI/`: `Panel.cs` (reusable collapsible panel), `PanelSystem.cs` (the two panels).
+- `UI/`: `ControlPanel.cs` (the panel).

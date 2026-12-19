@@ -6,50 +6,77 @@ using ReLogic.Graphics;
 using Terraria;
 using Terraria.GameContent;
 using Terraria.GameInput;
+using Terraria.ModLoader;
+using Terraria.UI;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>One line in a panel. A null OnClick makes it a plain text label.</summary>
-	public record PanelRow(string Label, Color Fill, Action OnClick);
-
 	/// <summary>
-	/// A collapsible panel: a clickable title bar, then one row per entry.
-	/// Rows are rebuilt every frame, so panels can show live state.
+	/// Collapsible panel (top-left): an aimbot toggle, then one teleport button per saved arena.
+	/// Rows are rebuilt every frame, so new arenas show up immediately.
 	/// </summary>
-	public class Panel
+	public class ControlPanel : ModSystem
 	{
-		public static readonly Color Idle = new(60, 70, 110);
-		public static readonly Color Active = new(40, 150, 60);
-
 		const float TextScale = 0.8f;
 		const int Pad = 6;
+		static readonly Point Origin = new(10, 80);
+		static readonly Color Idle = new(60, 70, 110);
+		static readonly Color Active = new(40, 150, 60);
 
-		readonly string title;
-		readonly Func<List<PanelRow>> buildRows;
-		bool collapsed;
+		static bool collapsed;
 
-		public Panel(string title, Func<List<PanelRow>> buildRows)
+		/// <summary>One line in the panel. A null OnClick makes it a plain text label.</summary>
+		record Row(string Label, Color Fill, Action OnClick);
+
+		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
 		{
-			this.title = title;
-			this.buildRows = buildRows;
+			int index = layers.FindIndex(l => l.Name == "Vanilla: Mouse Text");
+			if (index < 0)
+				return;
+
+			layers.Insert(index, new LegacyGameInterfaceLayer("TerrabotStateTracker: Control Panel", () => {
+				if (!Main.gameMenu)
+					Draw(Main.spriteBatch);
+				return true;
+			}, InterfaceScaleType.UI));
 		}
 
-		/// <summary>Draws the panel with its top-left corner at <c>origin</c> and returns the area it covers.</summary>
-		public Rectangle Draw(SpriteBatch sb, Point origin)
+		// ---- Content ------------------------------------------------------------------------
+
+		static List<Row> BuildRows()
+		{
+			var rows = new List<Row> {
+				new(Aimbot.Enabled ? "Aimbot: ON" : "Aimbot: OFF", Aimbot.Enabled ? Active : Idle,
+					() => Aimbot.Enabled = !Aimbot.Enabled),
+			};
+
+			if (ArenaSystem.Arenas.Count > 0) {
+				rows.Add(new("Teleport to arena", Color.Transparent, null));
+				foreach (Arena arena in ArenaSystem.Arenas.ToArray()) {
+					Arena a = arena;
+					rows.Add(new(a.Name, Idle, () => ArenaSystem.TeleportTo(Main.LocalPlayer, a)));
+				}
+			}
+			return rows;
+		}
+
+		// ---- Drawing ------------------------------------------------------------------------
+
+		static void Draw(SpriteBatch sb)
 		{
 			DynamicSpriteFont font = FontAssets.MouseText.Value;
 			Texture2D pixel = TextureAssets.MagicPixel.Value;
 			float lineH = font.LineSpacing * TextScale;
-			List<PanelRow> rows = buildRows();
+			List<Row> rows = BuildRows();
 
 			// Layout: a header row, then (when expanded) one row per entry, as wide as the longest label.
-			float textWidth = font.MeasureString("[-] " + title).X;
-			foreach (PanelRow r in rows)
+			float textWidth = font.MeasureString("Aimbot: OFF").X;
+			foreach (Row r in rows)
 				textWidth = Math.Max(textWidth, font.MeasureString(r.Label).X);
 			int width = (int)(textWidth * TextScale) + Pad * 4;
 			int rowH = (int)lineH + Pad;
 			int height = (int)lineH + Pad * 2 + (collapsed ? 0 : rows.Count * rowH);
-			var box = new Rectangle(origin.X, origin.Y, width, height);
+			var box = new Rectangle(Origin.X, Origin.Y, width, height);
 			sb.Draw(pixel, box, Color.Black * 0.6f);
 
 			Point mouse = UiMouse();
@@ -59,19 +86,18 @@ namespace TerrabotStateTracker
 
 			DrawHeader(sb, font, pixel, box, lineH, mouse, clicked);
 			if (collapsed)
-				return box;
+				return;
 
 			int y = box.Y + (int)lineH + Pad * 2;
-			foreach (PanelRow row in rows) {
+			foreach (Row row in rows) {
 				var rect = new Rectangle(box.X + Pad, y, box.Width - Pad * 2, (int)lineH);
 				DrawRow(sb, font, pixel, rect, row, mouse, clicked);
 				y += rowH;
 			}
-			return box;
 		}
 
 		/// <summary>Title row. Clicking it collapses or expands the panel.</summary>
-		void DrawHeader(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle box, float lineH, Point mouse, bool clicked)
+		static void DrawHeader(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle box, float lineH, Point mouse, bool clicked)
 		{
 			var header = new Rectangle(box.X, box.Y, box.Width, (int)lineH + Pad * 2);
 			if (header.Contains(mouse)) {
@@ -80,12 +106,12 @@ namespace TerrabotStateTracker
 					collapsed = !collapsed;
 			}
 
-			string text = (collapsed ? "[+] " : "[-] ") + title;
-			sb.DrawString(font, text, new Vector2(box.X + Pad, box.Y + Pad), Color.Cyan, 0f, Vector2.Zero, TextScale, SpriteEffects.None, 0f);
+			string title = collapsed ? "[+] TERRABOT" : "[-] TERRABOT";
+			sb.DrawString(font, title, new Vector2(box.X + Pad, box.Y + Pad), Color.Cyan, 0f, Vector2.Zero, TextScale, SpriteEffects.None, 0f);
 		}
 
 		/// <summary>A button (filled, clickable) or a text label (no fill, no click).</summary>
-		static void DrawRow(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle rect, PanelRow row, Point mouse, bool clicked)
+		static void DrawRow(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle rect, Row row, Point mouse, bool clicked)
 		{
 			bool isButton = row.OnClick != null;
 			bool hover = isButton && rect.Contains(mouse);
