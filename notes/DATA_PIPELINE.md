@@ -205,7 +205,7 @@ A standalone Python script, `scripts/preprocess_episodes.py`, turns each raw fig
 1. **Fixed features (`fixed`).** Extracts and normalizes the player, survivability and buff, combat, encounter and environment fields into a `float32` vector of length $F$.
 2. **Terrain (`terrain`).** Parses the 1,089-character string into a `(33, 33)` `uint8` array of class indices `0` to `5` (stored ID minus 1). It stays `uint8` on disk (1 byte per tile) and is one-hot encoded to `(6, 33, 33)` on the fly in PyTorch, which saves 6× memory.
 3. **Entities (`entities` and `entity_offsets`).**
-   - Turns each entity into a normalized `float32` vector of length $D$. It includes `sin(rotation)`, `cos(rotation)`, the category one-hot, the subtype ID and applicability masks such as `has_hp`.
+   - Turns each entity into a normalized `float32` vector of length $D$. It includes `sin(rotation)`, `cos(rotation)`, the category one-hot, the subtype ID and applicability masks such as `has_hp`. The masks say which features apply to each entity, and `collate_fn` uses them to build tokens (section 5).
    - Joins all entities from the whole fight into one flat array of shape `(total_entities, D)`, with no padding on disk.
    - Builds a CSR-style `entity_offsets` array of shape `(T + 1,)`. Step $t$'s entities are `entities[offsets[t] : offsets[t + 1]]`.
 4. **Labels.** Stores `actions` (`int64`, values `0` to `8`) and `is_human` (`bool`, true when `action_source == "human"`).
@@ -257,17 +257,21 @@ action_t  = ep["actions"][t]                                    # scalar int64 i
 
 ### Batching (`collate_fn`)
 
-`N_t` changes from frame to frame, so a custom `collate_fn` pads entities to `N_max = max(1, max_i(N_i))` for each minibatch of size $B$:
+The `.npz` stores each entity as a fixed vector of length $D$, plus applicability masks. The model wants tokens, so `collate_fn` converts them. A fixed table maps each column of $D$ to a `feature_id`. For every entity, the function keeps only the features that apply (the applicability masks decide) and turns each into a `(feature_id, value)` token.
+
+`N_t` and the token count per entity both change, so `collate_fn` pads entities to `N_max = max(1, max_i(N_i))` and tokens to `K_max`, the largest token count of any entity in the minibatch of size $B$:
 
 | Batched tensor | Shape | Dtype | Notes |
 | --- | --- | --- | --- |
 | `fixed` | `(B, F)` | `float32` | Stacked directly |
 | `terrain` | `(B, 6, 33, 33)` | `float32` | One-hot encoded from `uint8` |
-| `entities` | `(B, N_max, D)` | `float32` | Zero-padded to the batch's `N_max` |
-| `entity_mask` | `(B, N_max)` | `float32` | `1.0` for real entities, `0.0` for padding. Applied after $\phi$, before the sum |
+| `feature_ids` | `(B, N_max, K_max)` | `int64` | Feature ID of each token, from the column-to-ID table |
+| `feature_values` | `(B, N_max, K_max)` | `float32` | Normalized value of each token |
+| `feat_mask` | `(B, N_max, K_max)` | `float32` | `1.0` for real tokens, `0.0` for padding. Applied after $\phi_{\text{in}}$, before the inner sum |
+| `entity_mask` | `(B, N_max)` | `float32` | `1.0` for real entities, `0.0` for padding. Applied after $\phi_{\text{out}}$, before the outer sum |
 | `actions` | `(B,)` | `int64` | Movement label (`0` to `8`) for `nn.CrossEntropyLoss()` |
 
-If you switch from ordinary masked DeepSets to nested DeepSets, the `.npz` entity fields stay the same. Only `collate_fn` changes: it emits 4D `(B, N_max, K_max, T)` tokens with both `feat_mask` and `entity_mask`.
+Because the token conversion happens in `collate_fn`, the `.npz` format does not depend on the encoder. Changing the token layout only means changing `collate_fn` and the column-to-ID table, not re-preprocessing the recordings.
 
 ## 6. Checks before training
 
@@ -275,5 +279,5 @@ Before launching behavioral cloning on a new batch of fights, run these checks o
 
 - **No NaNs or Infs.** Assert that all `fixed` and `entities` arrays are finite.
 - **Action distribution.** Print the count and percentage for each of the 9 actions to catch dead or broken keybinds.
-- **Zero-entity frames.** Check that `collate_fn` and the DeepSets encoder handle `N_t == 0` without NaN gradients.
+- **Zero-entity frames.** Check that `collate_fn` and the nested DeepSets encoder handle `N_t == 0` without NaN gradients.
 - **Causal replay.** Replay `action_executed` at 20 Hz from the same seed and confirm it reproduces the expected trajectory.

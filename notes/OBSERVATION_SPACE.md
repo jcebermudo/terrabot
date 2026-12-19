@@ -6,7 +6,7 @@ The observation has three parts: fixed features `[F]`, a variable set of entitie
 
 ## A. Fixed features `[F]`
 
-These go straight into the Actor and Critic MLPs, next to the DeepSets and CNN embeddings.
+These go straight into the Actor and Critic MLPs, next to the nested DeepSets and CNN embeddings.
 
 ### 1. Player physics and movement
 
@@ -87,7 +87,7 @@ These features exist in any standard Terraria world, so they do not depend on th
 
 ## B. Variable entities (ragged set)
 
-Each active boss, boss part, hostile minion, hostile projectile or special hazard is one entity. Order does not matter. This set is the input to DeepSets (or nested DeepSets later).
+Each active boss, boss part, hostile minion, hostile projectile or special hazard is one entity. Order does not matter. This set is the input to the nested DeepSets encoder. Each entity is sent as `(feature_id, value)` tokens, and only for the features that apply to it. A projectile has no `hp_fraction` token, and only beam entities have `beam_length` and `beam_thickness` tokens.
 
 | Tier | Feature | Meaning | Encoding and tModLoader source |
 | --- | --- | --- | --- |

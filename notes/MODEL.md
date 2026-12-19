@@ -34,25 +34,28 @@ Every 3-tick decision runs in this order, which keeps the causal chain $s_t \rig
 
 The Actor and Critic use the same blueprint (encoders, concatenation, MLP). Only the output head differs.
 
-### A. Entity encoder (DeepSets)
+### A. Entity encoder (nested DeepSets)
 
-Boss fights have a variable number of entities, from 1 boss to 80+ segments and projectiles, in arbitrary order. DeepSets handles both problems. It maps any set $\{e_1, \dots, e_N\}$ to one fixed-size vector $z_{\text{ent}}$ (for example `[B, 64]`):
+Boss fights have a variable number of entities, from 1 boss to 80+ segments and projectiles, in arbitrary order. The entities also differ in which features apply: bosses have `hp_fraction`, projectiles have `remaining_lifetime`, beams have `beam_length`. Nested DeepSets handles both problems. It encodes each entity as a set of `(feature_id, value)` tokens, then encodes the set of entities, and returns one fixed-size vector $z_{\text{ent}}$ (for example `[B, 64]`).
 
-$$z_{\text{ent}} = \rho\!\left(\sum_{i=1}^{N} m_i \cdot \phi(e_i)\right)$$
+**Inner DeepSets: tokens to one entity vector**
 
-**V1: ordinary masked DeepSets**
+$$h_i = \rho_{\text{in}}\!\left(\sum_{k=1}^{K_i} m_{ik} \cdot \phi_{\text{in}}\big([\text{emb}(f_{ik}),\ v_{ik}]\big)\right)$$
 
-- Input: a padded tensor `(B, N_max, D)` and a binary `entity_mask` `(B, N_max)` (unsqueezed to `(B, N_max, 1)` for the multiply).
-- Each entity goes through a shared per-entity MLP $\phi$.
-- Apply the mask after $\phi$ and before the sum. This matters: the bias terms in $\phi$ would otherwise add junk from zero-padded slots.
-- Sum over the entity axis (`dim=1`) for permutation invariance, then apply the post-pooling MLP $\rho$ to get `[B, 64]`.
+- Entity $i$ has $K_i$ tokens, one for each feature that applies to it. A token is a feature ID $f_{ik}$ and a value $v_{ik}$.
+- $\text{emb}$ is a learned embedding of the feature ID. It is concatenated with the value and passed through the shared token MLP $\phi_{\text{in}}$.
+- Inputs are padded to `(B, N_max, K_max)`. The `feat_mask` $m_{ik}$ is applied after $\phi_{\text{in}}$ and before the sum, so the bias terms can't add junk from padded tokens.
+- The post-pooling MLP $\rho_{\text{in}}$ gives one vector $h_i$ per entity: `(B, N_max, H)`.
+
+**Outer DeepSets: entity vectors to one embedding**
+
+$$z_{\text{ent}} = \rho_{\text{out}}\!\left(\sum_{i=1}^{N} m_i \cdot \phi_{\text{out}}(h_i)\right)$$
+
+- A padded entity has no real tokens, but $\rho_{\text{in}}$ still turns an all-zero sum into a nonzero $h_i$. So the `entity_mask` $m_i$ is required. Apply it after $\phi_{\text{out}}$ and before the sum.
+- Sum over the entity axis (`dim=1`) for permutation invariance, then apply $\rho_{\text{out}}$ to get `[B, 64]`.
 - A frame with 0 entities gives a zero vector.
 
-**Later: nested DeepSets**
-
-- Built for multi-boss scaling, where entity types carry different features (bosses have `hp_fraction`, beams have `beam_length`).
-- An inner DeepSets sums `(feature_id, value)` tokens into one vector per entity (using `feat_mask`). An outer DeepSets sums the entity vectors into `[B, 64]` (using `entity_mask`).
-- Both encoders output `[B, 64]`, so they can be swapped behind one interface.
+Why nested: a missing feature is simply a missing token, so there are no placeholder values or per-feature applicability flags. New entity types can bring new features without changing the encoder.
 
 ### B. Terrain encoder (CNN)
 
@@ -67,7 +70,7 @@ Concatenation has no learnable weights. It joins the three vectors end to end:
 $$x_{\text{combined}} = \text{concat}\!\left(x_{\text{fixed}},\ z_{\text{ent}},\ z_{\text{map}}\right) \quad \text{Shape: } [B,\ F + 128]$$
 
 - Forward pass: every neuron in the first hidden layer sees all $F + 128$ inputs, so the network can combine player physics, incoming entity trajectories and local platform layout.
-- Backward pass: gradients split cleanly at the concatenation. Entity gradients go to DeepSets and terrain gradients go to the CNN, so all three modules learn together without separate labels.
+- Backward pass: gradients split cleanly at the concatenation. Entity gradients go to the nested DeepSets and terrain gradients go to the CNN, so all three modules learn together without separate labels.
 
 ### D. Output heads
 
@@ -80,7 +83,7 @@ $$x_{\text{combined}} = \text{concat}\!\left(x_{\text{fixed}},\ z_{\text{ent}},\
 | Component | Input | Output | Notes |
 | --- | --- | --- | --- |
 | Fixed features | `(B, F)` | `(B, F)` | Skips the encoders and goes straight to `torch.cat` |
-| DeepSets encoder | `(B, N_max, D)` plus mask `(B, N_max)` | `(B, 64)` | Mask applied after $\phi$, before the sum |
+| Nested DeepSets encoder | tokens `(B, N_max, K_max)` (feature IDs and values) with `feat_mask` `(B, N_max, K_max)` and `entity_mask` `(B, N_max)` | `(B, 64)` | Each mask applied after its $\phi$, before its sum |
 | Terrain CNN | `(B, 6, 33, 33)` | `(B, 64)` | One-hot encoded on the fly from `uint8` |
 | Concatenation | `(B, F)`, `(B, 64)`, `(B, 64)` | `(B, F + 128)` | Along `dim=-1` |
 | Actor MLP and head | `(B, F + 128)` | `(B, 9)` logits | `Categorical(9)` movement distribution |
