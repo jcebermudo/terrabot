@@ -9,7 +9,7 @@ A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
 
-A small panel in the top-left corner of the screen (`UI/`) controls the first three.
+A small panel (`UI/`) controls the first three. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
 ## Setup
 

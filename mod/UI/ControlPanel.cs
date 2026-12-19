@@ -12,18 +12,23 @@ using Terraria.UI;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Collapsible panel (top-left): an auto-combat toggle, then one teleport button per saved arena.
+	/// Collapsible, draggable panel (starts top-left): an auto-combat toggle, then one teleport button per saved arena.
 	/// Rows are rebuilt every frame, so new arenas show up immediately.
 	/// </summary>
 	public class ControlPanel : ModSystem
 	{
 		const float TextScale = 0.8f;
 		const int Pad = 6;
-		static readonly Point Origin = new(10, 80);
+		const int DragThreshold = 4; // pixels the mouse may move during a click before it counts as a drag
+		static Point origin = new(10, 80);
 		static readonly Color Idle = new(60, 70, 110);
 		static readonly Color Active = new(40, 150, 60);
 
 		static bool collapsed;
+
+		// Dragging by the title bar.
+		static bool dragging, dragMoved;
+		static Point dragGrabOffset, dragStart;
 
 		/// <summary>One line in the panel. A null OnClick makes it a plain text label.</summary>
 		record Row(string Label, Color Fill, Action OnClick);
@@ -83,15 +88,19 @@ namespace TerrabotStateTracker
 			int width = (int)(textWidth * TextScale) + Pad * 4;
 			int rowH = (int)lineH + Pad;
 			int height = (int)lineH + Pad * 2 + (collapsed ? 0 : rows.Count * rowH);
-			var box = new Rectangle(Origin.X, Origin.Y, width, height);
-			sb.Draw(pixel, box, Color.Black * 0.6f);
 
 			Point mouse = UiMouse();
-			bool clicked = Main.mouseLeft && Main.mouseLeftRelease;
-			if (box.Contains(mouse))
+			int headerH = (int)lineH + Pad * 2;
+			UpdateDrag(mouse, width, height, headerH);
+
+			var box = new Rectangle(origin.X, origin.Y, width, height);
+			sb.Draw(pixel, box, Color.Black * 0.6f);
+
+			bool clicked = Main.mouseLeft && Main.mouseLeftRelease && !dragging;
+			if (dragging || box.Contains(mouse))
 				Main.LocalPlayer.mouseInterface = true; // keep panel clicks from firing the held item
 
-			DrawHeader(sb, font, pixel, box, lineH, mouse, clicked);
+			DrawHeader(sb, font, pixel, box, lineH, mouse);
 			if (collapsed)
 				return;
 
@@ -103,15 +112,49 @@ namespace TerrabotStateTracker
 			}
 		}
 
-		/// <summary>Title row. Clicking it collapses or expands the panel.</summary>
-		static void DrawHeader(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle box, float lineH, Point mouse, bool clicked)
+		/// <summary>
+		/// Press on the title bar to pick the panel up, move the mouse to drag it, release to drop it. A press and
+		/// release that barely moves is a click and collapses or expands the panel instead.
+		/// </summary>
+		static void UpdateDrag(Point mouse, int width, int height, int headerH)
+		{
+			var header = new Rectangle(origin.X, origin.Y, width, headerH);
+			bool pressed = Main.mouseLeft && Main.mouseLeftRelease;
+
+			if (!dragging && pressed && header.Contains(mouse)) {
+				dragging = true;
+				dragMoved = false;
+				dragStart = mouse;
+				dragGrabOffset = new Point(mouse.X - origin.X, mouse.Y - origin.Y);
+			}
+			if (!dragging)
+				return;
+
+			if (!Main.mouseLeft) { // dropped
+				dragging = false;
+				if (!dragMoved)
+					collapsed = !collapsed;
+				return;
+			}
+
+			if (Math.Abs(mouse.X - dragStart.X) > DragThreshold || Math.Abs(mouse.Y - dragStart.Y) > DragThreshold)
+				dragMoved = true;
+			if (!dragMoved)
+				return;
+
+			// Follow the mouse, but keep the whole title bar on screen so the panel can't be lost.
+			int screenW = (int)(Main.screenWidth / Main.UIScale), screenH = (int)(Main.screenHeight / Main.UIScale);
+			origin = new Point(
+				Math.Clamp(mouse.X - dragGrabOffset.X, 0, Math.Max(0, screenW - width)),
+				Math.Clamp(mouse.Y - dragGrabOffset.Y, 0, Math.Max(0, screenH - headerH)));
+		}
+
+		/// <summary>Title row. Dragging it moves the panel; clicking it collapses or expands the panel.</summary>
+		static void DrawHeader(SpriteBatch sb, DynamicSpriteFont font, Texture2D pixel, Rectangle box, float lineH, Point mouse)
 		{
 			var header = new Rectangle(box.X, box.Y, box.Width, (int)lineH + Pad * 2);
-			if (header.Contains(mouse)) {
-				sb.Draw(pixel, header, Color.White * 0.15f);
-				if (clicked)
-					collapsed = !collapsed;
-			}
+			if (dragging || header.Contains(mouse))
+				sb.Draw(pixel, header, Color.White * (dragging ? 0.25f : 0.15f));
 
 			string title = collapsed ? "[+] TERRABOT" : "[-] TERRABOT";
 			sb.DrawString(font, title, new Vector2(box.X + Pad, box.Y + Pad), Color.Cyan, 0f, Vector2.Zero, TextScale, SpriteEffects.None, 0f);
