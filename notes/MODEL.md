@@ -1,4 +1,4 @@
-# Model architecture (v1.0)
+# Model architecture
 
 Terrabot splits the job in two. A learned policy handles 2D boss-dodging movement. Hardcoded logic handles aiming, firing and healing. This note covers each module, the order of events in one timestep, and how training uses the network in each phase.
 

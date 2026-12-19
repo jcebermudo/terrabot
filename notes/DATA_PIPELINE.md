@@ -1,4 +1,4 @@
-# Dataset and data pipeline (v1.0)
+# Dataset and data pipeline
 
 This note defines the data pipeline for the supervised phases (Phase 1 behavioral cloning and Phase 2 corrective human takeover). It also keeps all the raw event data that Phase 3 PPO and offline analysis need.
 
@@ -181,7 +181,7 @@ Written once per 3-tick decision window (20 Hz). Each line holds the full observ
 ```
 
 - **`terrain_33x33`** is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, resolved by highest danger priority: Lava, then Damaging Solid, Solid, Platform, Non-Damaging Liquid, Empty.
-- **Debug and future fields.** `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are logged for replay checks and later feature work. They are not part of the normalized V1 model input.
+- **Debug fields.** `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are logged for replay checks and later feature experiments. They are not part of the normalized model input.
 
 ### Final line: `episode_summary`
 

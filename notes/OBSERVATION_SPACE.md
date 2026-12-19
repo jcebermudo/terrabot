@@ -1,4 +1,4 @@
-# Observation space (v1.0)
+# Observation space
 
 Continuous inputs are converted to common units (tiles, tiles/tick, seconds or HP fractions) and normalized before they reach the model. Raw values (`player.buffType[]`, `npc.ai[]`, `knockback`, absolute world coordinates) are still saved in the offline logs for debugging and later feature experiments.
 
@@ -89,10 +89,10 @@ These features exist in any standard Terraria world, so they do not depend on th
 
 Each active boss, boss part, hostile minion, hostile projectile or special hazard is one entity. Order does not matter. This set is the input to the nested DeepSets encoder. Each entity is sent as `(feature_id, value)` tokens, and only for the features that apply to it. A projectile has no `hp_fraction` token, and only beam entities have `beam_length` and `beam_thickness` tokens.
 
-| Tier | Feature | Meaning | Encoding and tModLoader source |
+| Applies to | Feature | Meaning | Encoding and tModLoader source |
 | --- | --- | --- | --- |
-| V1 core | `rel_x`, `rel_y` | Position relative to the player (`+X` right, `+Y` down). | Normalized tiles: `(entity.Center - player.Center) / 16f`. |
-| | `vel_x`, `vel_y` | Direction and speed. Key for predicting collisions. | Normalized tiles/tick: `entity.velocity / 16f`. |
+| All entities | `rel_x`, `rel_y` | Position relative to the player (`+X` right, `+Y` down). | Normalized tiles: `(entity.Center - player.Center) / 16f`. |
+| | `vel_x`, `vel_y` | Direction and speed. Needed to predict collisions. | Normalized tiles/tick: `entity.velocity / 16f`. |
 | | `hp_fraction` | Health left on this enemy or boss part. Not applicable to projectiles. | Float in `[0, 1]` (with a mask, or omitted): `npc.life / npc.lifeMax`, resolved through `npc.realLife` when HP is shared. |
 | | `hitbox_width`, `hitbox_height` | Size of the damaging collision box. | Normalized tiles, from the actual `entity.Hitbox`. |
 | | `damage` | Contact or projectile damage. Lets the agent put lethal attacks ahead of minor ones. | Normalized float: effective contact or projectile damage. |
@@ -102,11 +102,11 @@ Each active boss, boss part, hostile minion, hostile projectile or special hazar
 | | `is_damageable` | Whether the player's attacks can hurt it now (for example `0` during an invulnerable phase). | Binary: `npc.CanBeChasedBy()` for NPCs, `0` for projectiles. |
 | | `is_selected_target` | Marks the entity the combat controller is aiming at. | Binary: `1` for the selected target, `0` for the rest. |
 | | `rotation_sin`, `rotation_cos` | Which way the entity faces. Sine and cosine make the angle wrap smoothly at 0° and 360°. | Two floats in `[-1, 1]`: `sin(entity.rotation)`, `cos(entity.rotation)`. |
-| V1 boss telegraph (Eye of Cthulhu first, expand per boss) | `individual_phase` | Major phase of this boss (for example Eye of Cthulhu phase 1 versus enraged phase 2). | Categorical or one-hot. Decoded per boss from verified `npc.ai[]` slots. Raw `ai[0..3]` is always logged. |
+| Bosses (attack telegraphs) | `individual_phase` | Major phase of this boss (for example Eye of Cthulhu phase 1 versus enraged phase 2). | Categorical or one-hot. Decoded per boss from verified `npc.ai[]` slots. Raw `ai[0..3]` is always logged. |
 | | `attack_state` | Which attack the boss is doing or winding up (hovering versus charging). | Categorical or one-hot. Decoded per boss, so the agent can anticipate a dash before contact. |
 | | `attack_state_timer` | Progress inside the current attack. Shows when a windup is about to become a dash. | Normalized seconds. Decoded per boss from verified `npc.ai[]` timer slots. |
-| Extended (multi-boss) | `remaining_lifetime` | Time before a temporary projectile disappears. | Normalized seconds: `projectile.timeLeft / 60f`. Not applicable to NPCs. |
-| | `collision_shape` | Whether the threat hits as a rectangle, an extended beam or laser, or a custom shape. | Categorical or one-hot. `rectangle` by default in V1, `beam` for the Moon Lord deathray and similar. |
+| Projectiles | `remaining_lifetime` | Time before a temporary projectile disappears. | Normalized seconds: `projectile.timeLeft / 60f`. Not applicable to NPCs. |
+| Hazards and beams | `collision_shape` | Whether the threat hits as a rectangle, an extended beam or laser, or a custom shape. | Categorical or one-hot. `rectangle` by default, `beam` for the Moon Lord deathray and similar. |
 | | `beam_length`, `beam_thickness` | Size of sweeping beams whose danger zone a simple box can't describe. | Normalized tiles. Extracted only for beam projectiles and hazards. |
 
 ## C. Spatial terrain `[6, 33, 33]`
