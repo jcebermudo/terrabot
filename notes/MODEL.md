@@ -12,7 +12,7 @@ Three branches run in parallel at 20 Hz (one decision held for 3 game ticks at 6
 
 ### Why the Actor and Critic share no weights
 
-Sharing CNN or DeepSets weights between the policy and value heads often causes gradient interference in PPO. The value loss can disturb the movement features that behavioral cloning built. Separate encoders keep policy updates stable.
+Sharing CNN or DeepSets weights between the policy and value heads can cause gradient interference in PPO: the value loss can disturb the movement features that behavioral cloning built.
 
 ## 2. Data flow for one timestep $t$
 
@@ -53,9 +53,9 @@ $$z_{\text{ent}} = \rho_{\text{out}}\!\left(\sum_{i=1}^{N} m_i \cdot \phi_{\text
 
 - A padded entity has no real tokens, but $\rho_{\text{in}}$ still turns an all-zero sum into a nonzero $h_i$. So the `entity_mask` $m_i$ is required. Apply it after $\phi_{\text{out}}$ and before the sum.
 - Sum over the entity axis (`dim=1`) for permutation invariance, then apply $\rho_{\text{out}}$ to get `[B, 64]`.
-- A frame with 0 entities gives a zero vector.
+- A frame with 0 entities makes the sum zero, so $z_{\text{ent}}$ is a constant vector ($\rho_{\text{out}}$ applied to zero), not a zero vector.
 
-Why nested: a missing feature is simply a missing token, so there are no placeholder values or per-feature applicability flags. New entity types can bring new features without changing the encoder.
+A feature that does not apply to an entity is simply absent, so no placeholder values are needed, and new entity types can add features without changing the encoder.
 
 ### B. Terrain encoder (CNN)
 
@@ -69,8 +69,7 @@ Concatenation has no learnable weights. It joins the three vectors end to end:
 
 $$x_{\text{combined}} = \text{concat}\!\left(x_{\text{fixed}},\ z_{\text{ent}},\ z_{\text{map}}\right) \quad \text{Shape: } [B,\ F + 128]$$
 
-- Forward pass: every neuron in the first hidden layer sees all $F + 128$ inputs, so the network can combine player physics, incoming entity trajectories and local platform layout.
-- Backward pass: gradients split cleanly at the concatenation. Entity gradients go to the nested DeepSets and terrain gradients go to the CNN, so all three modules learn together without separate labels.
+Every neuron in the first hidden layer sees all $F + 128$ inputs. Gradients split at the concatenation, so the fixed features, the entity encoder and the CNN train together end to end.
 
 ### D. Output heads
 

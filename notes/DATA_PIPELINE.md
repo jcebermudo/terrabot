@@ -4,8 +4,6 @@ This note defines the data pipeline for the supervised phases (Phase 1 behaviora
 
 ## 1. Two-stage storage
 
-Raw recordings stay permanent and human-readable, separate from any model-specific tensor layout.
-
 1. **Raw per-fight recordings (`.jsonl.gz`).** The C# side streams them line by line with `System.Text.Json` and `GZipStream`. There is one self-contained file per boss fight, and files are never overwritten.
 2. **Preprocessed training caches (`.npz`).** Python builds these offline from the `.jsonl.gz` files into dense NumPy arrays, with CSR-style ragged entity offsets for fast PyTorch loading. They can be regenerated whenever normalization, features or the entity encoder format change.
 
@@ -37,7 +35,7 @@ For a fight of about 2 minutes (about 2,400 steps at 20 Hz):
 
 ## 2. Recording rules (C# / tModLoader)
 
-The recorder runs inside `ModPlayer.SetControls()` and must hold three invariants. Each one prevents a subtle imitation-learning bug.
+The recorder runs inside `ModPlayer.SetControls()` and must hold three invariants.
 
 1. **Strict causal alignment ($s_t \rightarrow a_t \rightarrow s_{t+1}$).**
    - Capture the observation $s_t$ before movement physics runs on decision tick $t$.
@@ -209,7 +207,7 @@ A standalone Python script, `scripts/preprocess_episodes.py`, turns each raw fig
    - Joins all entities from the whole fight into one flat array of shape `(total_entities, D)`, with no padding on disk.
    - Builds a CSR-style `entity_offsets` array of shape `(T + 1,)`. Step $t$'s entities are `entities[offsets[t] : offsets[t + 1]]`.
 4. **Labels.** Stores `actions` (`int64`, values `0` to `8`) and `is_human` (`bool`, true when `action_source == "human"`).
-5. **Metadata and events.** Keeps `terminated`, `truncated` and the raw event arrays for offline evaluation or reward tuning.
+5. **Metadata and events.** Keeps `terminated`, `truncated` and the raw event arrays.
 
 ### `.npz` schema
 
