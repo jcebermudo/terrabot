@@ -18,7 +18,6 @@ From `mod/AutoCombat/`:
 ## What is still to build
 
 - **Lead.** The mod aims at the target's center. It should aim where the target will be: find the time $t$ when a projectile fired now at `projectile_speed` meets the target (assuming constant target velocity), and aim at `target.Center + target.velocity * t`. Melee and weapons without projectiles skip this.
-- **Healing.** Runs every tick, separate from targeting, so it heals even with no target in view. When HP is below the heal threshold and `player.potionDelay == 0`, it drinks the loadout's healing potion.
 - **Fixed view box.** Replace the on-screen check with a fixed box centered on the player: the area a 1920 × 1080 screen shows at zoom 1 (120 × 67.5 tiles). Then screen size and zoom can't change what the controller targets, and recordings from different machines match.
 - **Observation hooks.** Write the target picked on each decision tick into `selected_target_rel_x/y`, `has_valid_target`, `line_of_sight_to_target` and each entity's `is_selected_target`.
 
@@ -28,10 +27,8 @@ Each boss has one fixed loadout, identified by `loadout_id` in `episode_meta`. A
 
 - armor and accessories
 - weapon and ammo
-- healing potion and its HP (`potion_healing_amount`)
-- buff potions
-- `effective_weapon_range`
-- the heal threshold
+- healing potion type
+- max health
 
 Every loadout follows the limits in `ACTION_SPACE.md`.
 
