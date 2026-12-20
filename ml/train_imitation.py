@@ -3,44 +3,30 @@
 Example:
     python train_imitation.py --recordings "C:/Users/me/Documents/My Games/Terraria/tModLoader/TerrabotRecordings"
 
-What main() does, in order:
-  1. Load fights   read the recordings, keep the chosen bosses (--boss), skip Zenith wins (--keep-zenith keeps
-                   them), keep only human-driven steps recorded with the fight's auto-combat setting, keep fights
-                   from one recording setup
-  2. Split         put each fight in train / validation / test by a hash of its ID
-  3. Encode        learn the ObservationEncoder from the data, then encode every step, plus a left-right mirrored
-                   copy of every training step (--no-mirror turns it off); then drop the raw recordings
-  4. Train         for each epoch, learn from the train steps and measure the validation steps;
-                   save the epoch with the lowest validation loss, and the last epoch
+main() loads the fights, splits them into train / validation / test, encodes every step (plus a left-right
+mirrored copy of each training step), then trains, saving the epoch with the lowest validation loss and the last.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
-from itertools import chain
 from collections import Counter
+from itertools import chain
 from pathlib import Path
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
-from bc_model import ACTION_LABELS, MIRROR_ACTION, SELF_MOTION_FIELDS, Episode, mirror_observation, ObservationEncoder, TerrabotPolicy, batch_samples, read_recordings
+from bc_model import (ACTION_LABELS, MIRROR_ACTION, SELF_MOTION_FIELDS, Episode, ObservationEncoder, TerrabotPolicy,
+                      batch_samples, mirror_observation, read_recordings)
 
 # notes/DATA_PIPELINE.md §5: one training run only mixes fights recorded with the same setup.
 SETUP_KEYS = ("schema_version", "mod_version", "world_id", "auto_combat")
 
-Row = tuple[Episode, dict]  # one step and the fight it came from
-
-
-# =====================================================================================================================
-# 1. Load fights
-# =====================================================================================================================
 
 def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list[Episode]:
-    """Read every recording under root and keep what behavioral cloning can learn from.
-    bosses: only fights against these (episode_meta "boss", e.g. plantera); None keeps every boss.
-    keep_zenith: keep fights where the loadout's backup Zenith was used (skipped by default)."""
+    """Read every recording under root and keep what behavioral cloning can learn from."""
     episodes, errors = read_recordings(root)
     for path, error in errors:
         print(f"SKIP {path}: {error}")
@@ -57,20 +43,22 @@ def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list
     # Zenith wins are short fights with little dodging; copying them teaches the policy to stand still.
     # "zenith" matches the internal name the recorder saves and the English display name older recordings used.
     if not keep_zenith:
-        zenith = [episode for episode in episodes
-                  if any("zenith" in str(weapon).lower() for weapon in episode.summary.get("weapons_used", []))]
-        for episode in zenith:
-            print(f"SKIP {episode.path}: the backup Zenith was used (--keep-zenith keeps these)")
-        episodes = [episode for episode in episodes if episode not in zenith]
+        kept = []
+        for episode in episodes:
+            if any("zenith" in str(weapon).lower() for weapon in episode.summary.get("weapons_used", [])):
+                print(f"SKIP {episode.path}: the backup Zenith was used (--keep-zenith keeps these)")
+            else:
+                kept.append(episode)
+        episodes = kept
 
     # Copy only the human (steps the AI drove would teach the policy its own lagged choices), and only steps
     # recorded with auto-combat as the fight started: toggling it mid-fight makes the rest different data.
     agent_steps = switched_steps = 0
     for episode in episodes:
         human = [step for step in episode.steps if step.get("action_source") == "human"]
+        setting = episode.metadata.get("auto_combat")
+        same = [step for step in human if step.get("auto_combat", setting) == setting]
         agent_steps += len(episode.steps) - len(human)
-        fight_setting = episode.metadata.get("auto_combat")
-        same = [step for step in human if step.get("auto_combat", fight_setting) == fight_setting]
         switched_steps += len(human) - len(same)
         episode.steps = same
     if agent_steps:
@@ -85,27 +73,15 @@ def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list
     if not episodes:
         raise SystemExit("No recordings have enough human steps for a train/validation split")
 
-    episodes, setup = same_setup(episodes)
-    print("setup=" + str(dict(zip(SETUP_KEYS, setup))))
-    return episodes
-
-
-def same_setup(episodes: list[Episode]) -> tuple[list[Episode], tuple]:
-    """Keep the fights of the most common recording setup and report the rest."""
+    # Keep the most common recording setup.
     setup_of = lambda episode: tuple(episode.metadata.get(key) for key in SETUP_KEYS)
     setup = Counter(map(setup_of, episodes)).most_common(1)[0][0]
     for episode in episodes:
         if setup_of(episode) != setup:
             print(f"SKIP {episode.path}: setup {dict(zip(SETUP_KEYS, setup_of(episode)))} differs from the run's")
-    return [episode for episode in episodes if setup_of(episode) == setup], setup
+    print("setup=" + str(dict(zip(SETUP_KEYS, setup))))
+    return [episode for episode in episodes if setup_of(episode) == setup]
 
-
-# =====================================================================================================================
-# 2. Split
-#
-# Whole fights go to one split, never single steps: steps are 1/20 s apart, so a fight split across train and
-# validation would be measured on near-copies of what it trained on.
-# =====================================================================================================================
 
 def split_of(episode_id: str) -> str:
     """80% train, 10% val, 10% test, decided by the fight's ID (DATA_PIPELINE.md §5).
@@ -114,10 +90,12 @@ def split_of(episode_id: str) -> str:
     return "train" if h < 8 else "val" if h == 8 else "test"
 
 
-def split_episodes(episodes: list[Episode], val_fraction: float) -> tuple[list[Row], list[Row], int, bool]:
-    """Returns (train rows, validation rows, number of test fights held out, whether validation fell back to
-    segments of the training fights). Test fights are never loaded into training or validation."""
-    splits: dict[str, list[Episode]] = {"train": [], "val": [], "test": []}
+def split_episodes(episodes: list[Episode], val_fraction: float):
+    """Returns (train rows, validation rows, number of test fights, whether validation fell back to segments of
+    the training fights). A row is (fight, step). Whole fights go to one split, never single steps: steps are
+    1/20 s apart, so a fight split across train and validation would be measured on near-copies of what it
+    trained on. Test fights are never used."""
+    splits = {"train": [], "val": [], "test": []}
     for episode in episodes:
         splits[split_of(episode.metadata["episode_id"])].append(episode)
     if not splits["train"]:
@@ -136,61 +114,50 @@ def split_episodes(episodes: list[Episode], val_fraction: float) -> tuple[list[R
     return train_rows, val_rows, len(splits["test"]), True
 
 
-# =====================================================================================================================
-# 3. Encode
-# =====================================================================================================================
-
-def encode_rows(rows: list[Row], encoder: ObservationEncoder, mirror: bool = False) -> list[dict]:
+def encode_rows(rows, encoder: ObservationEncoder, mirror: bool = False) -> list[dict]:
     """Encode each step's observation and attach the move the human made, which is the label to learn.
     `changed` marks a step whose move differs from the step before in the same fight: starting, stopping,
     turning, jumping. They are about 1 step in 25 but are the decisions worth learning.
 
-    mirror: also add each step flipped left to right (bc_model.mirror_observation), with Left and Right swapped
-    in the label. The flipped observation is encoded at once and dropped, so the raw fight is never held twice."""
-    samples, previous = [], (None, None)
+    mirror: also add each step flipped left to right, with Left and Right swapped in the label. The flipped
+    observation is encoded at once and dropped, so the raw fight is never held twice."""
+    samples, last_episode, last_action = [], None, None
     for episode, step in rows:
-        sample = encoder.encode(step["observation"])
-        sample["action"] = step["action_executed"]
-        sample["changed"] = previous[0] is episode and previous[1] != sample["action"]
-        previous = (episode, sample["action"])
-        samples.append(sample)
+        action = step["action_executed"]
+        changed = last_episode is episode and last_action != action
+        last_episode, last_action = episode, action
+        samples.append({**encoder.encode(step["observation"]), "action": action, "changed": changed})
         if mirror:
-            twin = encoder.encode(mirror_observation(step["observation"]))
-            twin["action"] = MIRROR_ACTION[sample["action"]]
-            twin["changed"] = sample["changed"]  # a change of move is still a change once flipped
-            samples.append(twin)
+            samples.append({**encoder.encode(mirror_observation(step["observation"])),
+                            "action": MIRROR_ACTION[action], "changed": changed})
     return samples
 
 
-# =====================================================================================================================
-# 4. Train
-# =====================================================================================================================
-
-def run_epoch(model, samples, optimizer, device, batch_size, training,
-              change_weight: float, motion_slots: list[int], motion_dropout: float) -> tuple[float, float, float]:
-    """One pass over samples. Learns from them when training is True; only measures them otherwise.
+def run_epoch(model, samples, args, device, motion_slots, optimizer=None) -> tuple[float, float, float]:
+    """One pass over samples. Learns from them when given an optimizer; only measures them otherwise.
     Returns (weighted average loss, share of steps where the top-scored move matched the human's,
     the same share over only the steps where the human changed move)."""
+    training = optimizer is not None
     model.train(training)
     order = np.arange(len(samples))
     if training:
         np.random.shuffle(order)
 
-    loss_sum, weight_sum, correct, count, change_correct, change_count = 0.0, 0.0, 0, 0, 0, 0
-    for start in range(0, len(order), batch_size):
-        batch = [samples[i] for i in order[start:start + batch_size]]
+    loss_sum = weight_sum = correct = change_correct = change_count = 0
+    for start in range(0, len(order), args.batch_size):
+        batch = [samples[i] for i in order[start:start + args.batch_size]]
         inputs, actions = batch_samples(batch, device)
         changed = torch.as_tensor([sample["changed"] for sample in batch], device=device)
-        weights = 1.0 + (change_weight - 1.0) * changed.float()
-        if training and motion_slots and motion_dropout > 0:
+        weights = 1.0 + (args.change_weight - 1.0) * changed.float()
+        if training and motion_slots and args.motion_dropout > 0:
             # Hide the player's own motion on some steps (0 = the training average), so the policy has to find
             # the move from the boss, projectiles and terrain instead of repeating the last one.
-            hide = torch.rand(len(batch), 1, device=device) < motion_dropout
+            hide = torch.rand(len(batch), 1, device=device) < args.motion_dropout
             fixed = inputs["fixed"]
             fixed[:, motion_slots] = fixed[:, motion_slots].masked_fill(hide, 0.0)
         with torch.set_grad_enabled(training):
-            scores, _ = model(**inputs)                 # the critic's output is unused in behavioral cloning
-            losses = F.cross_entropy(scores, actions, reduction="none")  # low when the human's move scored high
+            scores, _ = model(**inputs)  # the critic's output is unused in behavioral cloning
+            losses = F.cross_entropy(scores, actions, reduction="none")
             loss = (losses * weights).sum() / weights.sum()
             if training:
                 optimizer.zero_grad(set_to_none=True)
@@ -201,10 +168,9 @@ def run_epoch(model, samples, optimizer, device, batch_size, training,
         loss_sum += float((losses.detach() * weights).sum())
         weight_sum += float(weights.sum())
         correct += int(hits.sum())
-        count += len(batch)
         change_correct += int(hits[changed].sum())
         change_count += int(changed.sum())
-    return loss_sum / max(weight_sum, 1e-9), correct / max(count, 1), change_correct / max(change_count, 1)
+    return loss_sum / max(weight_sum, 1e-9), correct / max(len(samples), 1), change_correct / max(change_count, 1)
 
 
 def save_checkpoint(path: Path, model, encoder, model_config, epoch, val_loss, run_info: dict) -> None:
@@ -223,10 +189,6 @@ def save_checkpoint(path: Path, model, encoder, model_config, epoch, val_loss, r
         **run_info,
     }, path)
 
-
-# =====================================================================================================================
-# Main
-# =====================================================================================================================
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Terrabot's 9-action movement policy from recorder episodes.")
@@ -270,70 +232,64 @@ def main():
     if device.type == "cpu":
         torch.set_num_threads(max(1, args.cpu_threads))
 
-    # 1-2. Load fights and split them.
     episodes = load_fights(args.recordings, args.boss, args.keep_zenith)
     train_rows, val_rows, test_count, segment_split = split_episodes(episodes, args.validation_fraction)
-    real_train_steps = len(train_rows)
     train_ids = sorted({episode.metadata["episode_id"] for episode, _ in train_rows})
     val_ids = sorted({episode.metadata["episode_id"] for episode, _ in val_rows})
-    bosses = sorted({episode.metadata["boss"] for episode in episodes})
+    real_train_steps = len(train_rows)
 
-    # 3. Encode. Layout and scales come from training steps only (scales also from their mirrored copies, which
-    # centre the left-right fields): a label seen only in validation must map to "unknown" (ID 0), not to an
-    # embedding row that was never trained. Validation stays real fights only.
+    # Layout and scales come from training steps only (scales also from their mirrored copies, which centre the
+    # left-right fields): a label seen only in validation must map to "unknown" (ID 0), not to an embedding row
+    # that was never trained. Validation stays real fights only.
     train_obs = [step["observation"] for _, step in train_rows]
-    encoder = ObservationEncoder.fit(train_obs,
-                                     scale_observations=chain(train_obs, map(mirror_observation, train_obs))
-                                     if args.mirror else train_obs)
+    encoder = ObservationEncoder.fit(train_obs, chain(train_obs, map(mirror_observation, train_obs)) if args.mirror else None)
     train_samples = encode_rows(train_rows, encoder, mirror=args.mirror)
     val_samples = encode_rows(val_rows, encoder)
-    # The raw recordings are no longer needed; drop them so only the encoded arrays stay in memory.
+    # Drop the raw recordings so only the encoded arrays stay in memory.
     del train_rows, val_rows, train_obs
     for episode in episodes:
         episode.steps = []
 
     train_counts = Counter(sample["action"] for sample in train_samples)
-    absent = [f"{i}:{ACTION_LABELS[i]}" for i in range(len(ACTION_LABELS)) if train_counts[i] == 0]
+    absent = [f"{i}:{label}" for i, label in enumerate(ACTION_LABELS) if not train_counts[i]]
     if absent:
         print("WARNING: no training examples for " + ", ".join(absent))
     if segment_split:
         print("WARNING: no fight falls in the validation split yet; validation is the final segment of each "
               "training fight, so it measures memorizing those fights more than handling new ones.")
 
-    # 4. Build the network to fit the encoder's layout, then train.
-    category_sizes = {key: len(labels) + 1 for key, labels in encoder.entity_category_values.items()}  # +1: ID 0
     model_config = {
         "fixed_dim": len(encoder.fixed_mean),
         "entity_numeric_dim": 2 * len(encoder.entity_numeric_keys),  # numbers + their present flags
-        "category_sizes": category_sizes,
+        "category_sizes": {key: len(labels) + 1 for key, labels in encoder.entity_category_values.items()},  # +1: ID 0
         "actions": len(ACTION_LABELS),
     }
     model = TerrabotPolicy(**model_config).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-4)
-
     run_info = {
         "train_action_counts": {str(k): int(v) for k, v in train_counts.items()},
         "train_episode_ids": train_ids,
         "validation_episode_ids": val_ids,
-        "bosses": bosses,
+        "bosses": sorted({episode.metadata["boss"] for episode in episodes}),
         "mirrored": args.mirror,
         "change_weight": args.change_weight,
         "motion_dropout": args.motion_dropout,
     }
     motion_slots = [encoder.fixed_names.index(name) for name in SELF_MOTION_FIELDS if name in encoder.fixed_names]
-    tricks = (args.change_weight, motion_slots, args.motion_dropout)
+
     print(f"episodes={len(episodes)} train_fights={len(train_ids)} validation_fights={len(val_ids)} "
           f"test_fights_held_out={test_count} train_steps={len(train_samples)} (real {real_train_steps}, "
           f"mirrored {len(train_samples) - real_train_steps}) validation_steps={len(val_samples)} device={device}")
-    print(f"fixed_features={model_config['fixed_dim']} entity_numeric_features={len(encoder.entity_numeric_keys)} entity_categories={category_sizes}")
-    print("train_action_counts=" + str({f"{i}:{ACTION_LABELS[i]}": train_counts[i] for i in range(9) if train_counts[i]}))
+    print(f"fixed_features={model_config['fixed_dim']} entity_numeric_features={len(encoder.entity_numeric_keys)} "
+          f"entity_categories={model_config['category_sizes']}")
+    print("train_action_counts=" + str({f"{i}:{label}": train_counts[i] for i, label in enumerate(ACTION_LABELS) if train_counts[i]}))
     print(f"changed_steps={sum(s['changed'] for s in train_samples)} weighted x{args.change_weight}; "
           f"hiding {[encoder.fixed_names[i] for i in motion_slots]} on {args.motion_dropout:.0%} of steps")
 
-    best_loss, best_epoch, val_loss = float("inf"), 0, float("inf")
+    best_loss, best_epoch = float("inf"), 0
     for epoch in range(1, args.epochs + 1):
-        train_loss, train_acc, train_change_acc = run_epoch(model, train_samples, optimizer, device, args.batch_size, True, *tricks)
-        val_loss, val_acc, val_change_acc = run_epoch(model, val_samples, None, device, args.batch_size, False, *tricks)
+        train_loss, train_acc, train_change_acc = run_epoch(model, train_samples, args, device, motion_slots, optimizer)
+        val_loss, val_acc, val_change_acc = run_epoch(model, val_samples, args, device, motion_slots)
         print(f"epoch={epoch:03d} train_loss={train_loss:.4f} train_acc={train_acc:.3f} train_change_acc={train_change_acc:.3f} "
               f"val_loss={val_loss:.4f} val_acc={val_acc:.3f} val_change_acc={val_change_acc:.3f}")
         if val_loss < best_loss:
