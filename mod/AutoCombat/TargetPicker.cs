@@ -6,11 +6,15 @@ using Terraria.ID;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Chooses what auto-combat attacks: the nearest threat that is on screen and in line of sight.
+	/// Chooses what auto-combat attacks: the nearest threat that is inside the view box and in line of sight.
 	/// A threat is a boss part or a hostile NPC that can damage the player.
 	/// </summary>
 	public static class TargetPicker
 	{
+		// The area a 1920 x 1080 screen shows at zoom 1 (120 x 67.5 tiles), centered on the player.
+		// A fixed box instead of the real screen, so window size and zoom don't change what gets targeted.
+		const int ViewWidth = 1920, ViewHeight = 1080;
+
 		/// <summary>The nearest valid target, or null when there is none.</summary>
 		public static NPC Pick(Player player)
 		{
@@ -55,11 +59,11 @@ namespace TerrabotStateTracker
 		static bool IsThreat(NPC npc) =>
 			IsBossPart(npc) || (npc.CanBeChasedBy() && npc.damage > 0);
 
-		/// <summary>On screen and not behind tiles, so bosses tunnelling underground are ignored.</summary>
+		/// <summary>Inside the view box and not behind tiles, so bosses tunnelling underground are ignored.</summary>
 		static bool IsShootable(Player player, NPC npc)
 		{
-			var screen = new Rectangle((int)Main.screenPosition.X, (int)Main.screenPosition.Y, Main.screenWidth, Main.screenHeight);
-			return screen.Contains(npc.Center.ToPoint())
+			Vector2 offset = npc.Center - player.Center;
+			return Math.Abs(offset.X) <= ViewWidth / 2 && Math.Abs(offset.Y) <= ViewHeight / 2
 				&& Collision.CanHitLine(player.position, player.width, player.height, npc.position, npc.width, npc.height);
 		}
 

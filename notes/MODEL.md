@@ -18,7 +18,7 @@ In PPO, the value loss can disturb shared encoder weights and undo the movement 
 
 Decisions happen every 3rd tick. For decision tick $t$:
 
-1. **Pick the target (in `PostUpdate` of tick $t - 1$).** The combat controller picks the nearest threat that is on screen and in line of sight.
+1. **Pick the target (in `PostUpdate` of tick $t - 1$).** The combat controller picks the nearest threat that is inside a fixed view box around the player and in line of sight.
 2. **Capture the observation (same `PostUpdate`).** The C# extractor builds $s_t$ from three streams and includes the new target (`selected_target_rel_x/y`, `has_valid_target`, `line_of_sight_to_target`, and each entity's `is_selected_target`). At that point every stat has its final value (see `DATA_PIPELINE.md`).
    - Fixed features `[B, F]`: player physics, survivability and buffs, combat context, encounter progress, environment.
    - Entities: active bosses, boss parts, hostile minions and hostile projectiles.

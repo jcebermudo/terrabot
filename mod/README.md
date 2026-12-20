@@ -201,7 +201,7 @@ Hold(player, press: holdDown || Main.GameUpdateCount % 2 == 0, target.FullName);
 `TargetPicker.Pick` looks at every active NPC and applies these rules in order.
 
 1. Keep only threats. A threat is a boss or a part of a boss (worm segments, Moon Lord's eyes and hands), or a hostile NPC that can damage the player. Critters and town NPCs are never threats.
-2. Keep only what you could actually shoot. The NPC's center must be on your screen, and there must be a clear line between you and it. A boss tunneling underground fails the second test, so you do not waste shots on it.
+2. Keep only what you could actually shoot. The NPC's center must be inside a fixed box around you, the area a 1920 × 1080 screen shows at zoom 1, and there must be a clear line between you and it. A boss tunneling underground fails the second test, so you do not waste shots on it.
 3. Take the nearest one that is left.
 4. Exception: Moon Lord. If any part of it is shootable, it wins over everything else, in this order: the forehead eye if it is open, then the core if it is vulnerable, then the nearest open hand, then any hand. Terraria marks a closed eye or a protected core with `dontTakeDamage`, which is how the code tells them apart.
 

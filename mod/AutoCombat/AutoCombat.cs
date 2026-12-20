@@ -45,8 +45,9 @@ namespace TerrabotStateTracker
 
 			// 2. LOCK
 			Vector2 aim = TargetPicker.AimPoint(player, target);
-			Main.mouseX = (int)Math.Clamp(aim.X - Main.screenPosition.X, 0, Main.screenWidth - 1);
-			Main.mouseY = (int)Math.Clamp(aim.Y - Main.screenPosition.Y, 0, Main.screenHeight - 1);
+			// Not clamped to the screen: the view box can reach past a small window, and a clamped cursor would aim off target.
+			Main.mouseX = (int)(aim.X - Main.screenPosition.X);
+			Main.mouseY = (int)(aim.Y - Main.screenPosition.Y);
 
 			// 3. DECIDE
 			Item item = player.HeldItem;

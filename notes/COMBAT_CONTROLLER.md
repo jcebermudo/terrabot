@@ -10,7 +10,7 @@ From `mod/AutoCombat/`:
 
 1. **Look, every 3rd tick (20 Hz).** `TargetPicker.Pick` chooses the nearest threat.
    - A threat is a boss or boss part (including Eater of Worlds segments and parts linked through `npc.realLife`), or a hostile NPC with `npc.CanBeChasedBy()` and `npc.damage > 0`.
-   - The threat must be on the real screen and in line of sight (`Collision.CanHitLine`).
+   - The threat must be inside a fixed view box and in line of sight (`Collision.CanHitLine`). The box is centered on the player and is the area a 1920 × 1080 screen shows at zoom 1 (120 × 67.5 tiles), so window size and zoom don't change what the controller targets.
    - Moon Lord parts use their own order: the forehead eye if open, else the core if vulnerable, else a hand eye.
 2. **Lock, every tick.** Puts the cursor on the target (the game resets the cursor every tick). Arrow weapons aim higher to offset arrow drop.
 3. **Decide, every tick.** Presses Use only when there is a target and the held item is a weapon. Auto-reuse and channeled weapons hold the button. Other weapons press every other tick, because the game only starts a use on a fresh press.
@@ -18,7 +18,6 @@ From `mod/AutoCombat/`:
 ## What is still to build
 
 - **Lead.** The mod aims at the target's center. It should aim where the target will be: find the time $t$ when a projectile fired now at `projectile_speed` meets the target (assuming constant target velocity), and aim at `target.Center + target.velocity * t`. Melee and weapons without projectiles skip this.
-- **Fixed view box.** Replace the on-screen check with a fixed box centered on the player: the area a 1920 × 1080 screen shows at zoom 1 (120 × 67.5 tiles). Then screen size and zoom can't change what the controller targets, and recordings from different machines match.
 - **Observation hooks.** Write the target picked on each decision tick into `selected_target_rel_x/y`, `has_valid_target`, `line_of_sight_to_target` and each entity's `is_selected_target`.
 
 ## Loadouts
