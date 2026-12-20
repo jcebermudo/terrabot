@@ -15,3 +15,6 @@ data/
 
 # Local copy of the tModLoader API docs, searched by tmodloader-docs/docs.py
 tmodloader-docs/
+
+# Local project context for agents
+context.md
