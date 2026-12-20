@@ -76,6 +76,7 @@ mod/
 │   ├── Fields.cs               a section's feature names and values, and the unit constants
 │   ├── EncounterTracker.cs     follows the boss fight every tick: which boss, start time, health left
 │   ├── ActionTracker.cs        snaps the player's keys to one of the 9 movement actions every 3 ticks, and presses it while recording
+│   ├── MoveActions.cs          the 9 actions: keys to action and action to keys
 │   ├── Bosses/                 turns a boss's raw ai[] numbers into phase, attack and attack timer
 │   │   ├── BossDecoder.cs          picks the boss file by NPC type and holds the shared helpers
 │   │   ├── BossStateTracker.cs     decodes every boss NPC each tick and times how long its attack has lasted
@@ -90,7 +91,11 @@ mod/
 │       ├── 7_TerrainFeatures.cs        terrain (C)
 │       └── 8_DebugFeatures.cs          player values that are not model inputs
 ├── Recording/
-│   ├── Recorder.cs             starts and ends recordings, checks the arena, writes each step, chat messages
+│   ├── Recorder.cs             the flow: toggle, start, capture each tick, end
+│   ├── StartChecks.cs          what must be true before a fight is recorded, including the arena audit
+│   ├── Episode.cs              one fight: pairs each state with its action and writes the lines
+│   ├── FightOutcome.cs         the outcomes and the check for whether the fight ended
+│   ├── RecorderChat.cs         the green, orange and red chat messages
 │   ├── RecorderConfig.cs       the recording path and player_id (Settings > Mod Configuration)
 │   ├── Observation.cs          one step's state, built from the same readers as the state viewer
 │   ├── EpisodeFile.cs          the .jsonl.gz file: writing, the .partial name, renaming when done
