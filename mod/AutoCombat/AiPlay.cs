@@ -149,6 +149,7 @@ namespace TerrabotStateTracker
 			}
 			catch (Exception error) {
 				if (generation == Volatile.Read(ref runGeneration)) {
+					Volatile.Write(ref currentAction, 0); // Idle: don't keep holding the last move while the server is down
 					Volatile.Write(ref status, "offline");
 					Volatile.Write(ref retryAfterTick, (long)submittedTick + 120); // retry after two seconds
 					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn($"AI inference unavailable: {error.Message}");
@@ -196,8 +197,10 @@ namespace TerrabotStateTracker
 			serverProcess.OutputDataReceived += (_, args) => LogServerLine(args.Data, false);
 			serverProcess.ErrorDataReceived += (_, args) => LogServerLine(args.Data, true);
 			serverProcess.Exited += (_, _) => {
-				if (Enabled)
+				if (Enabled) {
+					Volatile.Write(ref currentAction, 0);
 					Volatile.Write(ref status, "offline");
+				}
 			};
 			if (!serverProcess.Start())
 				throw new InvalidOperationException("Python process did not start");
