@@ -115,6 +115,14 @@ def _numeric(value: Any) -> bool:
     return isinstance(value, (int, float, bool)) and not isinstance(value, complex)
 
 
+def _scales(rows: np.ndarray) -> tuple[list[float], list[float]]:
+    """Per-feature mean and std, summed in float64 so a constant feature's mean is exact.
+    A feature that never varied in training has no learned meaning: dividing a play-time change by its ~0 std
+    would slam it to the ±10 clip. An infinite std makes it encode as 0 in training and play alike."""
+    std = rows.std(axis=0, dtype=np.float64)
+    return rows.mean(axis=0, dtype=np.float64).tolist(), np.where(std < 1e-4, np.inf, std).tolist()
+
+
 class ObservationEncoder:
     """Turns the recorder's structured JSON observation into model-ready tensors."""
 
@@ -197,8 +205,7 @@ class ObservationEncoder:
 
         fixed_rows = np.stack([encoder.fixed_raw(obs) for obs in scale_observations])
         if fixed_rows.shape[1]:
-            state["fixed_mean"] = fixed_rows.mean(axis=0).tolist()
-            state["fixed_std"] = np.maximum(fixed_rows.std(axis=0), 1e-6).tolist()
+            state["fixed_mean"], state["fixed_std"] = _scales(fixed_rows)
         entity_rows: list[list[float]] = []
         for obs in scale_observations:
             for entity in obs.get("entities", []):
@@ -206,8 +213,7 @@ class ObservationEncoder:
                                     for key in encoder.entity_numeric_keys])
         if entity_rows and encoder.entity_numeric_keys:
             values = np.asarray(entity_rows, dtype=np.float32)
-            state["entity_mean"] = values.mean(axis=0).tolist()
-            state["entity_std"] = np.maximum(values.std(axis=0), 1e-6).tolist()
+            state["entity_mean"], state["entity_std"] = _scales(values)
         return cls(state)
 
     def to_state(self) -> dict[str, Any]:
