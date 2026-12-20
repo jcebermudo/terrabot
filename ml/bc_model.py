@@ -27,8 +27,9 @@ FIXED_CATEGORIES = {
     "encounter.boss_encounter_type": "single",
     "environment.world_depth_layer": "single",
     "environment.active_biome_flags": "multi",
-    "player.raw_buff_ids": "multi",
 }
+# Recorded for checking recordings only; notes/DATA_PIPELINE.md says they are not model inputs.
+DEBUG_FIELDS = {"abs_x", "abs_y", "raw_buff_ids", "raw_buff_times", "raw_ai", "entity_id", "name"}
 FIXED_VOCABULARIES = {
     "encounter.boss_encounter_type": (
         "eye-of-cthulhu", "eater-of-worlds", "skeletron", "wall-of-flesh", "the-destroyer",
@@ -43,7 +44,10 @@ ENTITY_FIXED_VOCABULARIES = {
     "entity_category": ("boss", "boss_part", "minion", "projectile", "hazard"),
     "collision_shape": ("rectangle", "beam"),
 }
-ENTITY_CATEGORIES = ("entity_category", "entity_subtype", "collision_shape")
+# Entity text fields the model sees, each with its embedding size. individual_phase and attack_state let the
+# policy tell a boss winding up a dash from one hovering. Older checkpoints only have the first three.
+ENTITY_CATEGORIES = {"entity_category": 8, "entity_subtype": 16, "collision_shape": 4,
+                     "individual_phase": 8, "attack_state": 8}
 
 
 @dataclass
@@ -126,7 +130,7 @@ class ObservationEncoder:
 
         self.fixed_names = [".".join(path) for path in self.numeric_paths]
         for path, values in self.category_values.items():
-            mode = FIXED_CATEGORIES[path]
+            mode = FIXED_CATEGORIES.get(path, "multi")  # older checkpoints also have player.raw_buff_ids
             self.fixed_names.extend(f"{path}={v}" for v in values)
             if mode == "single":
                 self.fixed_names.append(f"{path}=<unknown>")
@@ -159,6 +163,8 @@ class ObservationEncoder:
                 values = obs.get(section, {})
                 for key, value in values.items():
                     path = f"{section}.{key}"
+                    if key in DEBUG_FIELDS:
+                        continue
                     if path in FIXED_CATEGORIES and isinstance(value, (str, list)):
                         category_values[path].update(
                             str(v) for v in (value if isinstance(value, list) else [value])
@@ -167,6 +173,8 @@ class ObservationEncoder:
                         numeric_paths.add((section, key))
             for entity in obs.get("entities", []):
                 for key, value in entity.items():
+                    if key in DEBUG_FIELDS:
+                        continue
                     if key in ENTITY_CATEGORIES and isinstance(value, str):
                         entity_category_values[key].add(value)
                     elif _numeric(value):
@@ -180,8 +188,7 @@ class ObservationEncoder:
         }
         # Temporary identity statistics let the schema build raw feature vectors before fitting scales.
         fixed_dim = (len(numeric_paths)
-                     + sum(len(v) + int(FIXED_CATEGORIES[k] == "single") for k, v in category_values.items())
-                     + len(category_values["player.raw_buff_ids"]))
+                     + sum(len(v) + int(FIXED_CATEGORIES[k] == "single") for k, v in category_values.items()))
         state["fixed_mean"] = [0.0] * fixed_dim
         state["fixed_std"] = [1.0] * len(state["fixed_mean"])
         state["entity_mean"] = [0.0] * len(entity_numeric_keys)
@@ -221,12 +228,13 @@ class ObservationEncoder:
         for path, categories in self.category_values.items():
             section, key = path.split(".", 1)
             value = observation.get(section, {}).get(key)
-            if FIXED_CATEGORIES[path] == "multi":
+            if FIXED_CATEGORIES.get(path, "multi") == "multi":
                 active = set(str(item) for item in value) if isinstance(value, list) else set()
                 values.extend(float(category in active) for category in categories)
             else:
                 values.extend(float(value == category) for category in categories)
                 values.append(float(value not in categories))
+        # Buff timers only for older checkpoints that still list player.raw_buff_ids; new encoders have none.
         buff_ids = observation.get("player", {}).get("raw_buff_ids", [])
         buff_times = observation.get("player", {}).get("raw_buff_times", [])
         time_by_id = {str(buff_id): float(buff_times[i]) for i, buff_id in enumerate(buff_ids)
@@ -244,21 +252,21 @@ class ObservationEncoder:
         if entities:
             nums = np.zeros((len(entities), width), dtype=np.float32)
             present = np.zeros_like(nums)
-            cat_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in ENTITY_CATEGORIES}
+            cat_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in self.entity_cat_maps}
             for i, entity in enumerate(entities):
                 for j, key in enumerate(self.entity_numeric_keys):
                     value = entity.get(key)
                     if _numeric(value):
                         nums[i, j] = float(value)
                         present[i, j] = 1.0
-                for key in ENTITY_CATEGORIES:
-                    cat_ids[key][i] = self.entity_cat_maps[key].get(str(entity.get(key, "")), 0)
+                for key, mapping in self.entity_cat_maps.items():
+                    cat_ids[key][i] = mapping.get(str(entity.get(key, "")), 0)
             if width:
                 nums = np.clip((nums - self.entity_mean) / self.entity_std, -10.0, 10.0) * present
             entity_numeric = np.concatenate([nums, present], axis=-1)
         else:
             entity_numeric = np.zeros((0, width * 2), dtype=np.float32)
-            cat_ids = {key: np.zeros(0, dtype=np.int64) for key in ENTITY_CATEGORIES}
+            cat_ids = {key: np.zeros(0, dtype=np.int64) for key in self.entity_cat_maps}
 
         terrain_string = observation.get("terrain_33x33", "")
         if len(terrain_string) != 1089 or set(terrain_string) - set("123456"):
@@ -292,10 +300,8 @@ class DeepSetEncoder(nn.Module):
     def __init__(self, numeric_dim: int, category_sizes: dict[str, int], output_dim: int = 128):
         super().__init__()
         self.embeddings = nn.ModuleDict({
-            key: nn.Embedding(max(size, 1), dim, padding_idx=0)
-            for key, size, dim in (("entity_category", category_sizes["entity_category"], 8),
-                                   ("entity_subtype", category_sizes["entity_subtype"], 16),
-                                   ("collision_shape", category_sizes["collision_shape"], 4))
+            key: nn.Embedding(max(category_sizes[key], 1), dim, padding_idx=0)
+            for key, dim in ENTITY_CATEGORIES.items() if key in category_sizes
         })
         input_dim = numeric_dim + sum(embedding.embedding_dim for embedding in self.embeddings.values())
         self.entity_mlp = nn.Sequential(
@@ -341,13 +347,14 @@ def batch_samples(samples: list[dict[str, Any]], device: torch.device) -> tuple[
     numeric_dim = samples[0]["entity_numeric"].shape[-1]
     numeric = np.zeros((batch_size, entity_count, numeric_dim), dtype=np.float32)
     mask = np.zeros((batch_size, entity_count), dtype=np.float32)
-    categories = {key: np.zeros((batch_size, entity_count), dtype=np.int64) for key in ENTITY_CATEGORIES}
+    category_keys = [key for key in ENTITY_CATEGORIES if key in samples[0]]
+    categories = {key: np.zeros((batch_size, entity_count), dtype=np.int64) for key in category_keys}
     for i, sample in enumerate(samples):
         n = len(sample["entity_numeric"])
         if n:
             numeric[i, :n] = sample["entity_numeric"]
             mask[i, :n] = 1.0
-            for key in ENTITY_CATEGORIES:
+            for key in category_keys:
                 categories[key][i, :n] = sample[key]
     inputs = {
         "fixed": torch.as_tensor(np.stack([sample["fixed"] for sample in samples]), device=device),
