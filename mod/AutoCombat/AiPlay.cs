@@ -232,8 +232,15 @@ namespace TerrabotStateTracker
 
 		static string FindPythonExecutable()
 		{
-			string local = Path.Combine(FindRepositoryRoot(), "ml", ".venv", "Scripts", "python.exe");
-			return File.Exists(local) ? local : "python";
+			string venv = Path.Combine(FindRepositoryRoot(), "ml", ".venv");
+			foreach (string local in new[] {
+				Path.Combine(venv, "Scripts", "python.exe"), // Windows
+				Path.Combine(venv, "bin", "python3"),        // macOS and Linux
+				Path.Combine(venv, "bin", "python"),
+			})
+				if (File.Exists(local))
+					return local;
+			return OperatingSystem.IsWindows() ? "python" : "python3";
 		}
 
 		static string ResolveExecutable(string executable)
