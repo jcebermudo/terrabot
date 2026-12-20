@@ -10,8 +10,8 @@ namespace TerrabotStateTracker
 	/// ones are removed, except during a boss fight: while any boss is alive nothing is removed, so the boss, all
 	/// its parts and its minions stay. Town NPCs and critters are never touched.
 	///
-	/// Separately, and whatever the switch says: while a boss is alive, town NPC shots hit nothing, so the boss
-	/// and its minions only take damage from the player.
+	/// Separately, and whatever the switch says: while a boss is alive, town NPC shots are removed
+	/// (<see cref="TownNpcShots"/>), so the boss and its minions only take damage from the player.
 	/// </summary>
 	public class EnemyFilter : GlobalNPC
 	{
@@ -22,7 +22,7 @@ namespace TerrabotStateTracker
 		static bool bossAlive;
 
 		/// <summary>True while any boss (or boss part) is alive. Looked up once per tick, not once per NPC.</summary>
-		static bool BossAlive()
+		internal static bool BossAlive()
 		{
 			if ((int)Main.GameUpdateCount == checkedTick)
 				return bossAlive;
@@ -57,14 +57,6 @@ namespace TerrabotStateTracker
 				pool.Clear();
 		}
 
-		/// <summary>
-		/// The Guide's arrows and other town NPC shots (npcProj) would damage the boss and kill its minions, which
-		/// changes the fight's length and the HP the recording sees. ponytail: covers shooting and magic town NPCs
-		/// only; melee swingers (none in the benchmark world) hit through a different path.
-		/// </summary>
-		public override bool? CanBeHitByProjectile(NPC npc, Projectile projectile) =>
-			projectile.npcProj && BossAlive() ? false : null;
-
 		/// <summary>Removes anything that got through (invasions, statues, spawns from other mods, enemies already alive).</summary>
 		public override bool PreAI(NPC npc)
 		{
@@ -72,6 +64,23 @@ namespace TerrabotStateTracker
 				return true;
 			npc.active = false;
 			npc.netUpdate = true;
+			return false;
+		}
+	}
+
+	/// <summary>
+	/// The Guide's arrows and other town NPC shots would damage the boss and kill its minions, which changes the
+	/// fight's length and the HP the recording sees. While a boss is alive they are removed in their first update,
+	/// before they can hit anything. The game sets npcProj just after creating the shot, so a spawn hook would miss it.
+	/// ponytail: covers shooting and magic town NPCs only; melee swingers (none in the benchmark world) hit directly.
+	/// </summary>
+	public class TownNpcShots : GlobalProjectile
+	{
+		public override bool PreAI(Projectile projectile)
+		{
+			if (!projectile.npcProj || !EnemyFilter.BossAlive())
+				return true;
+			projectile.active = false;
 			return false;
 		}
 	}
