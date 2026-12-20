@@ -5,8 +5,8 @@ using static TerrabotStateTracker.Units;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Player-level values that are not model inputs but are kept for debugging and later experiments
-	/// (notes/OBSERVATION_SPACE.md, "Names, order and units"). Entity debug fields are in <see cref="EntityFeatures"/>.
+	/// Player values kept for debugging and later experiments. The model does not get them.
+	/// Spec: "Names, order and units" in notes/OBSERVATION_SPACE.md. Entity debug fields are in <see cref="EntityFeatures"/>.
 	/// </summary>
 	public static class DebugFeatures
 	{

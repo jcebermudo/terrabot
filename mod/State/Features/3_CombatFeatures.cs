@@ -6,25 +6,25 @@ using static TerrabotStateTracker.Units;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>A.3 Combat context (notes/OBSERVATION_SPACE.md).</summary>
+	/// <summary>Combat context. Spec: "Combat context" in notes/OBSERVATION_SPACE.md.</summary>
 	public static class CombatFeatures
 	{
 		public static Fields Read(Player p, NPC target) => new() {
-			{ "attack_damage",           p.GetWeaponDamage(p.HeldItem) },               // damage per hit, with all bonuses
-			{ "projectile_speed",        ProjectileSpeed(p) },                          // tiles/tick, see helper
-			{ "effective_weapon_range",  null },                                        // tiles; a fixed number per loadout, not set yet
-			{ "attack_cooldown",         Math.Max(p.itemTime, p.itemAnimation) / Tps }, // seconds until the next use
+			{ "attack_damage",           p.GetWeaponDamage(p.HeldItem) },               // damage per hit, all bonuses included
+			{ "projectile_speed",        ProjectileSpeed(p) },                          // tiles/tick, see ProjectileSpeed
+			{ "effective_weapon_range",  null },                                        // tiles; one number per loadout, not set yet
+			{ "attack_cooldown",         Math.Max(p.itemTime, p.itemAnimation) / Tps }, // seconds until the weapon can be used again
 			{ "ready_to_attack",         p.itemTime == 0 },
 			{ "selected_target_rel_x",   TargetOffset(p, target).X },                   // tiles, 0 without a target
 			{ "selected_target_rel_y",   TargetOffset(p, target).Y },                   // tiles, 0 without a target
 			{ "has_valid_target",        HasTarget(target) },
-			{ "line_of_sight_to_target", LineOfSight(p, target) },                      // see helper
+			{ "line_of_sight_to_target", LineOfSight(p, target) },                      // see LineOfSight
 		};
 
-		/// <summary>What auto-combat is aiming at, or what it would pick when it is off.</summary>
+		/// <summary>The NPC auto-combat is aiming at. When auto-combat is off, the one it would pick.</summary>
 		public static NPC SelectedTarget(Player p) => AutoCombat.Enabled ? AutoCombat.Target : TargetPicker.Pick(p);
 
-		/// <summary>Weapon plus ammo knockback. Not a model input (bosses ignore knockback); shown for debugging.</summary>
+		/// <summary>Weapon plus ammo knockback. Debug only, because bosses ignore knockback.</summary>
 		public static float Knockback(Player p) => Shot(p).Knockback;
 
 		// ---- Helpers ----------------------------------------------------------------------------------------------
@@ -35,8 +35,8 @@ namespace TerrabotStateTracker
 			HasTarget(target) ? (target.Center - p.Center) / TileSize : Vector2.Zero;
 
 		/// <summary>
-		/// The game's own shot math (Player.PickAmmo), without using up ammo: weapon speed plus ammo speed, Archery and
-		/// Magic Quiver, and the knockback. Projectile is a sample of what the weapon fires, or null if it fires nothing.
+		/// The game's shot calculation (Player.PickAmmo) without using ammo: speed from the weapon, ammo, Archery and
+		/// Magic Quiver, plus knockback. Projectile is a sample of what the weapon fires, or null if it fires nothing.
 		/// </summary>
 		static (Projectile Projectile, float Speed, float Knockback) Shot(Player p)
 		{
@@ -45,7 +45,7 @@ namespace TerrabotStateTracker
 			return (sample, speed, knockback);
 		}
 
-		/// <summary>Shot speed in tiles/tick. A projectile with extra updates moves that many more steps per tick.</summary>
+		/// <summary>Tiles/tick. A projectile with extra updates moves one more step per tick for each.</summary>
 		static float ProjectileSpeed(Player p)
 		{
 			var shot = Shot(p);
@@ -53,8 +53,8 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>
-		/// Clear path from the player to the target. Shots that ignore tiles (Zenith) always reach. Channeled guns
-		/// (Vortex Beater) fire a held projectile that ignores tiles while their bullets don't, so they still need a clear line.
+		/// True when a shot can reach the target. Shots that pass through tiles (Zenith) always can. Channeled guns
+		/// (Vortex Beater) hold a projectile that passes through tiles, but their bullets don't, so they need a clear line.
 		/// </summary>
 		static bool LineOfSight(Player p, NPC target)
 		{

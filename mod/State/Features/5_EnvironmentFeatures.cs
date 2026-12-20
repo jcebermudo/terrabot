@@ -4,11 +4,11 @@ using static TerrabotStateTracker.Units;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>A.5 Environment context (notes/OBSERVATION_SPACE.md).</summary>
+	/// <summary>Environment context. Spec: "Environment context" in notes/OBSERVATION_SPACE.md.</summary>
 	public static class EnvironmentFeatures
 	{
 		public static Fields Read(Player p) => new() {
-			{ "active_biome_flags",           ActiveBiomes(p) },       // the Zone* flags that are on, in spec order
+			{ "active_biome_flags",           ActiveBiomes(p) },       // the Zone* flags that are on, in the spec's order
 			{ "world_depth_layer",            DepthLayer(p) },         // space, surface, underground, cavern or underworld
 			{ "is_daytime",                   Main.dayTime },
 			{ "time_to_day_night_transition", SecondsToTransition() }, // seconds until sunrise or sunset
@@ -34,7 +34,7 @@ namespace TerrabotStateTracker
 			: p.ZoneRockLayerHeight ? "cavern"
 			: "underworld";
 
-		/// <summary>Day lasts 54,000 ticks and night 32,400; Main.time counts up from 0 in each.</summary>
+		/// <summary>Day is 54,000 ticks and night 32,400. Main.time counts up from 0 in each.</summary>
 		static float SecondsToTransition() =>
 			(float)(((Main.dayTime ? Main.dayLength : Main.nightLength) - Main.time) / Tps);
 	}

@@ -4,15 +4,15 @@ using static TerrabotStateTracker.Units;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// A.4 Boss and encounter context (notes/OBSERVATION_SPACE.md). The values come from
-	/// <see cref="EncounterTracker"/>, which follows the fight every tick.
+	/// Boss and encounter context. Spec: "Boss and encounter context" in notes/OBSERVATION_SPACE.md.
+	/// The values come from <see cref="EncounterTracker"/>, which follows the fight every tick.
 	/// </summary>
 	public static class EncounterFeatures
 	{
 		public static Fields Read() => new() {
 			{ "boss_encounter_type",      EncounterTracker.Boss },           // one of EncounterTracker.BossIds
 			{ "time_since_fight_started", InFight ? FightTicks / Tps : 0f }, // seconds
-			{ "encounter_hp_fraction",    EncounterTracker.HpFraction },     // [0, 1], see EncounterTracker
+			{ "encounter_hp_fraction",    EncounterTracker.HpFraction },     // 0 to 1, see EncounterTracker
 			{ "has_encounter_hp",         InFight },
 		};
 

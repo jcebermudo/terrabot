@@ -5,15 +5,15 @@ using static TerrabotStateTracker.Units;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// C. Spatial terrain (notes/OBSERVATION_SPACE.md): the 33 x 33 tiles around the player's center tile,
-	/// one class ID per tile, row-major from the top-left.
+	/// Terrain. Spec: "Spatial terrain" in notes/OBSERVATION_SPACE.md.
+	/// The 33 x 33 tiles centered on the player's tile, one class ID per tile, row by row from the top-left.
 	/// </summary>
 	public static class TerrainFeatures
 	{
 		public const int Size = 33;
 		const int Half = Size / 2; // 16 tiles each way from the center tile
 
-		// Class IDs as stored in the logs.
+		// Class IDs as written to the logs.
 		public const byte SafeSolid = 1, Empty = 2, Platform = 3, Liquid = 4, DamagingSolid = 5, Lava = 6;
 
 		public static byte[] Read(Player p)
@@ -26,11 +26,11 @@ namespace TerrabotStateTracker
 			return grid;
 		}
 
-		/// <summary>One tile's class. The checks run in the spec's priority order, so the first match wins.</summary>
+		/// <summary>One tile's class. Checks run in the spec's priority order and the first match wins.</summary>
 		static byte Classify(int x, int y)
 		{
 			if (!WorldGen.InWorld(x, y))
-				return SafeSolid;                                      // past the world edge: treat as a wall
+				return SafeSolid;                                      // past the world edge: treated as a wall
 			Tile tile = Main.tile[x, y];
 			bool liquid = tile.LiquidAmount >= 128;                    // at least half full
 			bool block = tile.HasTile && !tile.IsActuated;             // actuated blocks don't collide

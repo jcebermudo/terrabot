@@ -9,12 +9,12 @@ using static TerrabotStateTracker.Units;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// B. Variable entities (notes/OBSERVATION_SPACE.md): every boss, boss part and hostile NPC, and every hostile
-	/// projectile, nearest first. Each entity only has the features that apply to it.
+	/// Entities. Spec: "Variable entities" in notes/OBSERVATION_SPACE.md.
+	/// Every boss, boss part, hostile NPC and hostile projectile, nearest first. Each gets only the features that apply to it.
 	/// </summary>
 	public static class EntityFeatures
 	{
-		/// <summary>Projectiles that hit along a beam, not a box. Only the Moon Lord deathray so far.</summary>
+		/// <summary>Projectiles that hit along a line instead of a box. Only the Moon Lord deathray for now.</summary>
 		static readonly HashSet<int> BeamProjectiles = new() { ProjectileID.PhantasmalDeathray };
 
 		public static List<Fields> Read(Player p, NPC target)
@@ -32,9 +32,9 @@ namespace TerrabotStateTracker
 		static Fields ReadNpc(Player p, NPC npc, bool isTarget)
 		{
 			var f = new Fields();
-			// All entities
-			f.Add("rel_x",              (npc.Center.X - p.Center.X) / TileSize); // tiles, +X right
-			f.Add("rel_y",              (npc.Center.Y - p.Center.Y) / TileSize); // tiles, +Y down
+			// Every entity
+			f.Add("rel_x",              (npc.Center.X - p.Center.X) / TileSize); // tiles, + is right
+			f.Add("rel_y",              (npc.Center.Y - p.Center.Y) / TileSize); // tiles, + is down
 			f.Add("vel_x",              npc.velocity.X / TileSize);              // tiles/tick
 			f.Add("vel_y",              npc.velocity.Y / TileSize);              // tiles/tick
 			f.Add("hitbox_width",       npc.width / TileSize);                   // tiles
@@ -45,11 +45,11 @@ namespace TerrabotStateTracker
 			f.Add("is_selected_target", isTarget);
 			f.Add("entity_category",    NpcCategory(npc));                       // boss, boss_part or minion
 			f.Add("entity_subtype",     "npc:" + npc.type);
-			// NPCs
-			f.Add("hp_fraction",        HpFraction(npc));                        // [0, 1], shared HP read from the owner
+			// NPCs only
+			f.Add("hp_fraction",        HpFraction(npc));                        // 0 to 1; parts that share HP read it from the owner
 			f.Add("is_damageable",      npc.CanBeChasedBy());
-			// Bosses and boss parts: individual_phase, attack_state and attack_state_timer are not decoded yet.
-			// Debug, not model inputs
+			// Boss phase and attack (individual_phase, attack_state, attack_state_timer): not decoded yet, see raw_ai
+			// Debug only, not model inputs
 			f.Add("entity_id",          npc.whoAmI);
 			f.Add("name",               npc.FullName);
 			f.Add("raw_ai",             new[] { npc.ai[0], npc.ai[1], npc.ai[2], npc.ai[3] });
@@ -59,9 +59,9 @@ namespace TerrabotStateTracker
 		static Fields ReadProjectile(Player p, Projectile proj)
 		{
 			var f = new Fields();
-			// All entities
-			f.Add("rel_x",              (proj.Center.X - p.Center.X) / TileSize); // tiles, +X right
-			f.Add("rel_y",              (proj.Center.Y - p.Center.Y) / TileSize); // tiles, +Y down
+			// Every entity
+			f.Add("rel_x",              (proj.Center.X - p.Center.X) / TileSize); // tiles, + is right
+			f.Add("rel_y",              (proj.Center.Y - p.Center.Y) / TileSize); // tiles, + is down
 			f.Add("vel_x",              proj.velocity.X / TileSize);              // tiles/tick
 			f.Add("vel_y",              proj.velocity.Y / TileSize);              // tiles/tick
 			f.Add("hitbox_width",       proj.width / TileSize);                   // tiles
@@ -69,26 +69,26 @@ namespace TerrabotStateTracker
 			f.Add("damage",             proj.damage);
 			f.Add("rotation",           proj.rotation);                           // radians
 			f.Add("is_hostile",         true);                                    // only hostile projectiles are read
-			f.Add("is_selected_target", false);                                   // the controller only targets NPCs
+			f.Add("is_selected_target", false);                                   // targets are always NPCs
 			f.Add("entity_category",    IsBeam(proj) ? "hazard" : "projectile");
 			f.Add("entity_subtype",     "proj:" + proj.type);
-			// Projectiles
+			// Projectiles only
 			f.Add("remaining_lifetime", proj.timeLeft / Tps);                     // seconds
-			// Hazards and beams
+			// Beams only
 			if (IsBeam(proj)) {
 				f.Add("collision_shape", "beam");
-				f.Add("beam_length",     proj.localAI[1] / TileSize);                // tiles; the deathray's current length (unverified)
+				f.Add("beam_length",     proj.localAI[1] / TileSize);                // tiles; the deathray's current length, not checked in-game yet
 				f.Add("beam_thickness",  proj.width * proj.scale / TileSize);        // tiles
 			}
-			// Debug, not model inputs
-			f.Add("entity_id",          Main.maxNPCs + proj.whoAmI);              // after the NPC slots, so IDs never clash
+			// Debug only, not model inputs
+			f.Add("entity_id",          Main.maxNPCs + proj.whoAmI);              // numbered after the NPC slots so IDs never clash
 			f.Add("name",               Lang.GetProjectileName(proj.type).Value);
 			return f;
 		}
 
 		// ---- Helpers ----------------------------------------------------------------------------------------------
 
-		/// <summary>Bosses and their parts, plus any other hostile NPC with contact damage. Town NPCs and critters are left out.</summary>
+		/// <summary>Bosses, boss parts and any other hostile NPC with contact damage. Skips town NPCs and critters.</summary>
 		static bool IsEntity(NPC npc) =>
 			npc.active && !npc.friendly && !npc.townNPC && (TargetPicker.IsBossPart(npc) || npc.damage > 0);
 
@@ -97,7 +97,7 @@ namespace TerrabotStateTracker
 			: TargetPicker.IsBossPart(npc) ? "boss_part"
 			: "minion";
 
-		/// <summary>Parts that share health (worm segments, Wall of Flesh eyes) keep it on the owner, found through realLife.</summary>
+		/// <summary>Parts that share health (worm segments, Wall of Flesh eyes) store it on the owner NPC, found through realLife.</summary>
 		static float HpFraction(NPC npc)
 		{
 			NPC owner = npc.realLife >= 0 ? Main.npc[npc.realLife] : npc;
