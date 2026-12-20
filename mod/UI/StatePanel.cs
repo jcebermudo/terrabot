@@ -13,8 +13,8 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// Draggable viewer for the game's current state, read live every frame. Drawing only: the values come from the
-	/// feature files in State/Features, one per section of notes/OBSERVATION_SPACE.md, and the section titles here
-	/// match the spec's. Opened with the "Show state" button.
+	/// feature files in State/Features, one per section of notes/OBSERVATION_SPACE.md, shown in the files' numbered
+	/// order. Opened with the "Show state" button.
 	/// </summary>
 	public class StatePanel : ModSystem
 	{
@@ -40,8 +40,11 @@ namespace TerrabotStateTracker
 		};
 		static readonly string[] TerrainNames = { "", "safe solid", "empty", "platform", "liquid", "damaging solid", "lava" };
 
-		/// <summary>One text line. A section title, a key with a value, or plain text; optionally with a color swatch.</summary>
-		record Line(string Key, string Value = null, Color? ValueColor = null, bool Section = false, Color? Swatch = null);
+		/// <summary>
+		/// One text line: a section title, a key with a value, or plain text, optionally with a color swatch.
+		/// A Grid line stands for the terrain grid and takes its height.
+		/// </summary>
+		record Line(string Key, string Value = null, Color? ValueColor = null, bool Section = false, Color? Swatch = null, bool Grid = false);
 
 		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers) =>
 			PanelKit.AddLayer(layers, "State Panel", Draw);
@@ -58,12 +61,10 @@ namespace TerrabotStateTracker
 			NPC target = CombatFeatures.SelectedTarget(player);
 			List<Fields> entities = EntityFeatures.Read(player, target);
 			List<Line>[] columns = BuildColumns(player, target, entities);
+			int LineHeight(Line l) => l.Grid ? gridSize + Pad : (int)lineH;
 			int[] keyWidths = columns.Select(KeyWidth).ToArray();
-			int[] widths = columns.Select((c, i) => ColumnWidth(c, keyWidths[i])).ToArray();
-			int[] heights = columns.Select(c => (int)(c.Count * lineH)).ToArray();
-			// The last column starts with the terrain grid.
-			widths[^1] = Math.Max(widths[^1], gridSize);
-			heights[^1] += gridSize + Pad;
+			int[] widths = columns.Select((c, i) => Math.Max(ColumnWidth(c, keyWidths[i]), c.Any(l => l.Grid) ? gridSize : 0)).ToArray();
+			int[] heights = columns.Select(c => c.Sum(LineHeight)).ToArray();
 
 			int width = widths.Sum() + Pad * 2 * (columns.Length + 1);
 			int height = headerH + (panel.Collapsed ? 0 : heights.Max() + Pad * 2);
@@ -77,13 +78,12 @@ namespace TerrabotStateTracker
 			int x = box.X + Pad * 2;
 			for (int i = 0; i < columns.Length; i++) {
 				int y = box.Y + headerH + Pad;
-				if (i == columns.Length - 1) {
-					DrawTerrain(sb, TerrainFeatures.Read(player), new Point(x, y));
-					y += gridSize + Pad;
-				}
 				foreach (Line line in columns[i]) {
-					DrawLine(sb, line, x, y, keyWidths[i]);
-					y += (int)lineH;
+					if (line.Grid)
+						DrawTerrain(sb, TerrainFeatures.Read(player), new Point(x, y));
+					else
+						DrawLine(sb, line, x, y, keyWidths[i]);
+					y += LineHeight(line);
 				}
 				x += widths[i] + Pad * 2;
 			}
@@ -91,30 +91,30 @@ namespace TerrabotStateTracker
 
 		// ---- Content --------------------------------------------------------------------------------------------
 
+		/// <summary>The sections in order, left to right: player, fight and surroundings, entities, terrain.</summary>
 		static List<Line>[] BuildColumns(Player p, NPC target, List<Fields> entities)
 		{
 			var player = new List<Line>();
-			AddSection(player, "A.1 Player physics and movement", MovementFeatures.Read(p));
-			AddSection(player, "A.2 Survivability, buffs and debuffs", SurvivabilityFeatures.Read(p));
+			AddSection(player, "Player physics and movement", MovementFeatures.Read(p));
+			AddSection(player, "Survivability, buffs and debuffs", SurvivabilityFeatures.Read(p));
 
-			var middle = new List<Line>();
-			AddSection(middle, "A.3 Combat context", CombatFeatures.Read(p, target));
-			AddSection(middle, "A.4 Boss and encounter context", EncounterFeatures.Read());
-			AddSection(middle, "A.5 Environment context", EnvironmentFeatures.Read(p));
-			AddSection(middle, "Debug (not model inputs)", DebugFeatures.Read(p));
+			var context = new List<Line>();
+			AddSection(context, "Combat context", CombatFeatures.Read(p, target));
+			AddSection(context, "Boss and encounter context", EncounterFeatures.Read());
+			AddSection(context, "Environment context", EnvironmentFeatures.Read(p));
 
-			// The terrain grid is drawn above these lines.
-			var world = new List<Line> { new("C. Spatial terrain (33 x 33)", Section: true) };
-			for (int id = 1; id < TerrainColors.Length; id++)
-				world.Add(new($"{id} {TerrainNames[id]}", Swatch: TerrainColors[id]));
-			world.Add(new(""));
-			world.Add(new($"B. Variable entities ({entities.Count})", Section: true));
-			foreach (Fields entity in entities.Take(MaxEntities))
-				AddEntity(world, entity);
+			var entity = new List<Line> { new($"Entities ({entities.Count})", Section: true) };
+			foreach (Fields e in entities.Take(MaxEntities))
+				AddEntity(entity, e);
 			if (entities.Count > MaxEntities)
-				world.Add(new($"... and {entities.Count - MaxEntities} more", ValueColor: Color.Gray));
+				entity.Add(new($"... and {entities.Count - MaxEntities} more", ValueColor: Color.Gray));
 
-			return new[] { player, middle, world };
+			var terrain = new List<Line> { new("Terrain (33 x 33)", Section: true), new("", Grid: true) };
+			for (int id = 1; id < TerrainColors.Length; id++)
+				terrain.Add(new($"{id} {TerrainNames[id]}", Swatch: TerrainColors[id]));
+			AddSection(terrain, "Debug (not model inputs)", DebugFeatures.Read(p));
+
+			return new[] { player, context, entity, terrain };
 		}
 
 		static void AddSection(List<Line> lines, string title, Fields fields)

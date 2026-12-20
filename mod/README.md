@@ -72,14 +72,14 @@ mod/
 │   ├── Fields.cs               a section's feature names and values, and the unit constants
 │   ├── EncounterTracker.cs     follows the boss fight every tick: which boss, start time, health left
 │   └── Features/               one file per section of notes/OBSERVATION_SPACE.md
-│       ├── MovementFeatures.cs       A.1 player physics and movement
-│       ├── SurvivabilityFeatures.cs  A.2 survivability, buffs and debuffs
-│       ├── CombatFeatures.cs         A.3 combat context
-│       ├── EncounterFeatures.cs      A.4 boss and encounter context
-│       ├── EnvironmentFeatures.cs    A.5 environment context
-│       ├── EntityFeatures.cs         B. variable entities
-│       ├── TerrainFeatures.cs        C. spatial terrain
-│       └── DebugFeatures.cs          player values that are not model inputs
+│       ├── 1_MovementFeatures.cs       player physics and movement (spec A.1)
+│       ├── 2_SurvivabilityFeatures.cs  survivability, buffs and debuffs (A.2)
+│       ├── 3_CombatFeatures.cs         combat context (A.3)
+│       ├── 4_EncounterFeatures.cs      boss and encounter context (A.4)
+│       ├── 5_EnvironmentFeatures.cs    environment context (A.5)
+│       ├── 6_EntityFeatures.cs         entities (B)
+│       ├── 7_TerrainFeatures.cs        terrain (C)
+│       └── 8_DebugFeatures.cs          player values that are not model inputs
 └── UI/
     ├── PanelKit.cs             shared drawing (rounded fills, icons, mouse) and the draggable title bar
     ├── ControlPanel.cs         the main panel
@@ -221,11 +221,12 @@ Auto-combat aims and attacks. It does not walk. A sword only connects if the ene
 
 Click Show state on the panel to open a second draggable panel. It shows the game's current state in raw game units, with the feature names from `notes/OBSERVATION_SPACE.md`. The values are read every frame while the panel is open. Nothing is stored or recorded.
 
-Each section of the spec has its own file in `State/Features/`, and the panel uses the spec's section titles. To check a section by hand, open its file next to the spec table. The `Read` method at the top lists the features in the spec's order, one line each, with the unit in a comment. Longer calculations are in named helpers below it.
+Each section of the spec has its own file in `State/Features/`. The files are numbered in the order the panel shows them, which is the spec's order except that entities come before terrain. The panel titles leave out the spec's letters (A.1, B, C). To check a section by hand, open its file next to the spec table. The `Read` method at the top lists the features in the spec's order, one line each, with the unit in a comment. Longer calculations are in named helpers below it.
 
-- First column: A.1 movement and A.2 survivability.
-- Second column: A.3 combat, A.4 encounter, A.5 environment, then the debug values that are not model inputs (`abs_x`, `abs_y`, `knockback`, `raw_buff_ids`, `raw_buff_times`).
-- Third column: C. the 33 by 33 terrain window (the player's tile is outlined) with its color key, then B. the 8 nearest entities with all their fields. The rest are counted.
+- First column: player physics and movement, then survivability, buffs and debuffs.
+- Second column: combat, boss and encounter, then environment.
+- Third column: the 8 nearest entities with all their fields. The rest are counted.
+- Fourth column: the 33 by 33 terrain window (the player's tile is outlined) with its color key, then the debug values that are not model inputs (`abs_x`, `abs_y`, `knockback`, `raw_buff_ids`, `raw_buff_times`).
 
 `EncounterTracker` runs every tick, even while the viewer is closed, so the fight's start time and health are right when the viewer opens.
 
