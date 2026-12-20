@@ -299,6 +299,8 @@ The Enemies button on the panel. It starts at `OFF`. When it reads `OFF`:
 - Nothing is removed while a boss is alive. The check is whether any boss or boss part exists (`TargetPicker.IsBossPart`), and it runs once per tick, not once per NPC. That keeps the boss, every part of it, and its minions.
 - Town NPCs, critters and target dummies are never touched.
 
+Whatever the switch says, town NPC shots (the Guide's arrows and the like) hit nothing while a boss is alive (`CanBeHitByProjectile`). Otherwise the Guide damages the boss and kills its minions, which changes the fight's length and the HP the recording sees. Town NPCs that attack by swinging aren't covered; the benchmark world has none.
+
 The switch works in singleplayer only. It is not synced to a server.
 
 ### No lunar event

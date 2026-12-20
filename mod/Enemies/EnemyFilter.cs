@@ -9,6 +9,9 @@ namespace TerrabotStateTracker
 	/// Optional "no enemies" switch. While <see cref="Disabled"/> is true, hostile NPCs cannot spawn and existing
 	/// ones are removed, except during a boss fight: while any boss is alive nothing is removed, so the boss, all
 	/// its parts and its minions stay. Town NPCs and critters are never touched.
+	///
+	/// Separately, and whatever the switch says: while a boss is alive, town NPC shots hit nothing, so the boss
+	/// and its minions only take damage from the player.
 	/// </summary>
 	public class EnemyFilter : GlobalNPC
 	{
@@ -53,6 +56,14 @@ namespace TerrabotStateTracker
 			if (Disabled)
 				pool.Clear();
 		}
+
+		/// <summary>
+		/// The Guide's arrows and other town NPC shots (npcProj) would damage the boss and kill its minions, which
+		/// changes the fight's length and the HP the recording sees. ponytail: covers shooting and magic town NPCs
+		/// only; melee swingers (none in the benchmark world) hit through a different path.
+		/// </summary>
+		public override bool? CanBeHitByProjectile(NPC npc, Projectile projectile) =>
+			projectile.npcProj && BossAlive() ? false : null;
 
 		/// <summary>Removes anything that got through (invasions, statues, spawns from other mods, enemies already alive).</summary>
 		public override bool PreAI(NPC npc)
