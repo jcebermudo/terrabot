@@ -6,7 +6,7 @@ Example:
 from __future__ import annotations
 
 import argparse
-import random
+import hashlib
 from collections import Counter
 from pathlib import Path
 
@@ -16,22 +16,45 @@ from torch.nn import functional as F
 
 from bc_model import ACTION_LABELS, Episode, ObservationEncoder, TerrabotPolicy, batch_samples, read_recordings
 
+# notes/DATA_PIPELINE.md §5: one training run only mixes fights recorded with the same setup.
+SETUP_KEYS = ("schema_version", "mod_version", "world_id", "auto_combat")
 
-def split_episodes(episodes: list[Episode], val_fraction: float, seed: int):
-    """Hold out whole fights when possible; with one fight, hold out its final time segment."""
-    if len(episodes) >= 2:
-        indices = list(range(len(episodes)))
-        random.Random(seed).shuffle(indices)
-        val_count = max(1, min(len(episodes) - 1, round(len(episodes) * val_fraction)))
-        val_ids = set(indices[:val_count])
-        train = [episode for i, episode in enumerate(episodes) if i not in val_ids]
-        validation = [episode for i, episode in enumerate(episodes) if i in val_ids]
-        return [(ep, step) for ep in train for step in ep.steps], [(ep, step) for ep in validation for step in ep.steps], False
 
-    episode = episodes[0]
-    cut = max(1, min(len(episode.steps) - 1, int(len(episode.steps) * (1.0 - val_fraction))))
-    return ([(episode, step) for step in episode.steps[:cut]],
-            [(episode, step) for step in episode.steps[cut:]], True)
+def split_of(episode_id: str) -> str:
+    """A fight's split comes from its ID (DATA_PIPELINE.md §5), so it never moves when fights are added."""
+    h = int(hashlib.sha256(episode_id.encode()).hexdigest(), 16) % 10
+    return "train" if h < 8 else "val" if h == 8 else "test"
+
+
+def same_setup(episodes: list[Episode]) -> tuple[list[Episode], tuple]:
+    """Keep the fights of the most common recording setup and report the rest."""
+    setup_of = lambda episode: tuple(episode.metadata.get(key) for key in SETUP_KEYS)
+    setup = Counter(map(setup_of, episodes)).most_common(1)[0][0]
+    for episode in episodes:
+        if setup_of(episode) != setup:
+            print(f"SKIP {episode.path}: setup {dict(zip(SETUP_KEYS, setup_of(episode)))} differs from the run's")
+    return [episode for episode in episodes if setup_of(episode) == setup], setup
+
+
+def split_episodes(episodes: list[Episode], val_fraction: float):
+    """Return train rows, validation rows, the held-out test fight count, and whether validation fell back
+    to time segments. Test fights are never loaded into training or validation."""
+    splits = {"train": [], "val": [], "test": []}
+    for episode in episodes:
+        splits[split_of(episode.metadata["episode_id"])].append(episode)
+    if not splits["train"]:
+        raise SystemExit(f"None of the {len(episodes)} fights falls in the train split; record more fights")
+    rows = lambda eps: [(episode, step) for episode in eps for step in episode.steps]
+    if splits["val"]:
+        return rows(splits["train"]), rows(splits["val"]), len(splits["test"]), False
+
+    # Too few fights for any to land in validation: hold out the final segment of each training fight.
+    train_rows, val_rows = [], []
+    for episode in splits["train"]:
+        cut = max(1, min(len(episode.steps) - 1, int(len(episode.steps) * (1.0 - val_fraction))))
+        train_rows += [(episode, step) for step in episode.steps[:cut]]
+        val_rows += [(episode, step) for step in episode.steps[cut:]]
+    return train_rows, val_rows, len(splits["test"]), True
 
 
 def make_samples(rows, encoder: ObservationEncoder):
@@ -95,7 +118,8 @@ def main():
     parser.add_argument("--epochs", type=int, default=30)
     parser.add_argument("--batch-size", type=int, default=256)
     parser.add_argument("--learning-rate", type=float, default=3e-4)
-    parser.add_argument("--validation-fraction", type=float, default=0.2)
+    parser.add_argument("--validation-fraction", type=float, default=0.2,
+                        help="share of each training fight held out, only when no fight falls in the validation split")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="auto", help="auto, cpu, or a PyTorch device such as cuda")
     parser.add_argument("--cpu-threads", type=int, default=4, help="PyTorch CPU threads; keeps convolution training responsive on desktops")
@@ -103,7 +127,6 @@ def main():
     if args.epochs < 1 or args.batch_size < 1 or not 0.0 < args.validation_fraction < 1.0:
         parser.error("epochs/batch-size must be positive and validation-fraction must be between 0 and 1")
 
-    random.seed(args.seed)
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
     if args.device == "auto":
@@ -131,10 +154,10 @@ def main():
     if not episodes:
         raise SystemExit("No recordings have enough human steps for a train/validation split")
 
-    train_rows, val_rows, single_episode_split = split_episodes(episodes, args.validation_fraction, args.seed)
-    if not train_rows or not val_rows:
-        raise SystemExit("Need at least two steps for a non-empty train and validation split")
-    all_obs = [step["observation"] for episode in episodes for step in episode.steps]
+    episodes, setup = same_setup(episodes)
+    print("setup=" + str(dict(zip(SETUP_KEYS, setup))))
+    train_rows, val_rows, test_count, segment_split = split_episodes(episodes, args.validation_fraction)
+    all_obs = [step["observation"] for _, step in train_rows + val_rows]
     train_obs = [step["observation"] for _, step in train_rows]
     encoder = ObservationEncoder.fit(all_obs, scale_observations=train_obs)
     train_samples = make_samples(train_rows, encoder)
@@ -143,8 +166,9 @@ def main():
     absent = [f"{i}:{ACTION_LABELS[i]}" for i in range(len(ACTION_LABELS)) if train_counts[i] == 0]
     if absent:
         print("WARNING: no training examples for " + ", ".join(absent))
-    if single_episode_split:
-        print("WARNING: only one fight is available; validation is the final time segment of that same fight, not an independent episode.")
+    if segment_split:
+        print("WARNING: no fight falls in the validation split yet; validation is the final segment of each "
+              "training fight, so it measures memorizing those fights more than handling new ones.")
 
     category_sizes = {key: len(values) + 1 for key, values in encoder.entity_category_values.items()}
     model_config = {
@@ -157,7 +181,8 @@ def main():
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-4)
     train_ids = {episode.metadata["episode_id"] for episode, _ in train_rows}
     val_ids = {episode.metadata["episode_id"] for episode, _ in val_rows}
-    print(f"episodes={len(episodes)} train_steps={len(train_samples)} validation_steps={len(val_samples)} device={device}")
+    print(f"episodes={len(episodes)} train_fights={len(train_ids)} validation_fights={len(val_ids)} "
+          f"test_fights_held_out={test_count} train_steps={len(train_samples)} validation_steps={len(val_samples)} device={device}")
     print(f"fixed_features={model_config['fixed_dim']} entity_numeric_features={len(encoder.entity_numeric_keys)} entity_categories={category_sizes}")
     print("train_action_counts=" + str({f"{i}:{ACTION_LABELS[i]}": train_counts[i] for i in range(9) if train_counts[i]}))
 
