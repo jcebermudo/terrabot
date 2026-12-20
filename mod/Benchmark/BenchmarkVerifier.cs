@@ -47,6 +47,26 @@ namespace TerrabotStateTracker
 			CheckE(Get("E"));
 		}
 
+		/// <summary>
+		/// Only the checks for one arena, for the recorder before a fight. Skips the world-wide checks, which scan every
+		/// tile and need all five arenas.
+		/// </summary>
+		public void RunArena(ArenaRecord r)
+		{
+			CheckSpawn(r);
+			CheckInterior(r);
+			CheckFootprintClean(r);
+			CheckPlatforms(r);
+			CheckFurniture(r);
+			switch (r.Id) {
+				case "A": CheckA(r); break;
+				case "B": CheckB(r); break;
+				case "C": CheckC(r); break;
+				case "D": CheckD(r); break;
+				case "E": CheckE(r); break;
+			}
+		}
+
 		ArenaRecord Get(string id) => arenas.First(a => a.Id == id);
 
 		void Add(string arena, string name, bool passed, string detail = "") =>

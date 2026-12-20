@@ -40,30 +40,31 @@ To decide: the Eye of Cthulhu loadout (`pre_eoc_v1`) and its heal threshold.
 
 Recording starts from a panel button, one per boss. Clicking "Eye of Cthulhu":
 
-1. Runs the arena audit from `mod/Benchmark/` on the boss's arena (empty interior, exact platforms, campfires and lanterns in place). If it fails, the button refuses to record and shows what's wrong, for example "platform at height 12 is missing 3 tiles". So every recording was made in an arena that passed, and no field records it. Not built yet.
+1. Runs the arena audit from `mod/Benchmark/` on the boss's arena (empty interior, exact platforms, campfires and lanterns in place). If it fails, the button refuses to record and shows what's wrong, for example "platform at height 12 is missing 3 tiles". It also refuses if the boss isn't one the arena is built for (each arena lists its bosses). So every recording was made in an arena that passed, and no field records it.
 2. Opens a new recording in `data/recordings/eye-of-cthulhu/` and writes `episode_meta` (file naming and saving are in `DATA_PIPELINE.md`).
-3. Clears the arena: removes leftover enemies, projectiles and dropped items.
-4. Resets the player: full HP, all buffs and debuffs removed, no Potion Sickness.
+3. Clears the arena: removes leftover enemies, projectiles and dropped items. Not built yet.
+4. Resets the player: full HP, all buffs and debuffs removed, no Potion Sickness. Only full HP is built, through the loadout.
 5. Gives the loadout.
-6. Sets the world flags to fixed values for this boss: Hardmode on or off, and which bosses count as defeated. One person's world state can't change another person's fights.
+6. Sets the world flags to fixed values for this boss: Hardmode on or off, and which bosses count as defeated. One person's world state can't change another person's fights. Not built yet.
 7. Sets the time. For Eye of Cthulhu that is the start of night.
 8. Spawns the boss.
 9. Starts writing `step` lines.
 
-World saving stays off while recording (see `DATA_PIPELINE.md`, section 7).
+World saving stays off while recording (see `DATA_PIPELINE.md`, section 7). Not built yet, so don't save the world after recording the Wall of Flesh: killing it turns the world to Hardmode.
 
 The player starts at the arena's spawn tile (see `WORLD.md`). For now, use the panel's arena teleport before clicking the button.
 
 ### End
 
-The episode ends at the first of these, and the outcome goes in `episode_summary`.
+The episode ends at the first of these, and the outcome goes in `episode_summary`. The mod checks at the end of every update. `victory` means every NPC that must die for the fight (for example both Twins, or every Eater of Worlds segment) is gone and one of them was killed in the last 2 ticks, which covers parts that vanish a tick after the kill. If the player dies on the same tick, it is still a `victory`, with `player_died: true`. A fight that ends before any step was written is not saved.
 
 | Outcome | When | `terminated` | `truncated` |
 | --- | --- | --- | --- |
 | `victory` | The boss dies | true | false |
 | `player_death` | The player dies | true | false |
 | `boss_despawn` | The boss leaves (for example at dawn) | false | true |
-| `timeout` | The time limit runs out | false | true |
+| `timeout` | The time limit runs out (no time limit yet) | false | true |
+| `stopped` | Recording is switched off, the player leaves the world, or the boss never appears within 10 seconds | false | true |
 
 A file with no `episode_summary` (the game crashed) counts as `truncated` at its last step.
 

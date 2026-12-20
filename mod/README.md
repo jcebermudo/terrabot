@@ -1,15 +1,17 @@
 # Terrabot State Tracker (mod)
 
-A tModLoader mod for the Terrabot project. It adds four things to Terraria:
+A tModLoader mod for the Terrabot project. It adds these things to Terraria:
 
 | Feature | What it does | Folder |
 |---|---|---|
 | Auto-combat | Aims at the nearest valid enemy and attacks it for you | `AutoCombat/` |
+| AI play | Runs the trained PyTorch movement policy; auto-combat still handles aiming, attacks and healing | `AutoCombat/AiPlay.cs` |
 | Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
 | Boss loadouts | A button per boss on the panel equips boss-specific gear, applies the preset health cap, adds a Zenith backup, and spawns that boss | `BossLoadouts.cs`, `BossLoadoutPlayer.cs` |
 | State viewer | Shows the game's current state live in its own panel, using the observation feature names | `State/`, `UI/StatePanel.cs` |
+| Recorder | Records a boss fight to a file, one step (state and movement action) every 3 ticks, for imitation learning | `Recording/` |
 
 One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
@@ -68,12 +70,14 @@ mod/
 ├── Benchmark/
 │   ├── BenchmarkWorld.cs       world generation hooks, output files, save data, reload check
 │   ├── BenchmarkArenas.cs      where each arena goes and how it is built
-│   ├── BenchmarkVerifier.cs    the audit: 115 pass or fail checks
+│   ├── BenchmarkVerifier.cs    the audit: 115 pass or fail checks, or only one arena's (RunArena)
 │   ├── ArenaRecord.cs          everything known about one built arena
 │   └── ArenaAscii.cs           draws an arena as a text map
 ├── State/
 │   ├── Fields.cs               a section's feature names and values, and the unit constants
 │   ├── EncounterTracker.cs     follows the boss fight every tick: which boss, start time, health left
+│   ├── ActionTracker.cs        snaps the player's keys to one of the 9 movement actions every 3 ticks, and presses it while recording
+│   ├── MoveActions.cs          the 9 actions: keys to action and action to keys
 │   ├── Bosses/                 turns a boss's raw ai[] numbers into phase, attack and attack timer
 │   │   ├── BossDecoder.cs          picks the boss file by NPC type and holds the shared helpers
 │   │   ├── BossStateTracker.cs     decodes every boss NPC each tick and times how long its attack has lasted
@@ -87,6 +91,16 @@ mod/
 │       ├── 6_EntityFeatures.cs         entities (B)
 │       ├── 7_TerrainFeatures.cs        terrain (C)
 │       └── 8_DebugFeatures.cs          player values that are not model inputs
+├── Recording/
+│   ├── Recorder.cs             the flow: toggle, start, capture each tick, end
+│   ├── StartChecks.cs          what must be true before a fight is recorded, including the arena audit
+│   ├── Episode.cs              one fight: pairs each state with its action and writes the lines
+│   ├── FightOutcome.cs         the outcomes and the check for whether the fight ended
+│   ├── RecorderChat.cs         the green, orange and red chat messages
+│   ├── RecorderConfig.cs       the recording path and player_id (Settings > Mod Configuration)
+│   ├── Observation.cs          one step's state, built from the same readers as the state viewer
+│   ├── EpisodeFile.cs          the .jsonl.gz file: writing, the .partial name, renaming when done
+│   └── BossKills.cs            which NPCs must die for each fight to count as won
 └── UI/
     ├── PanelKit.cs             shared drawing (rounded fills, icons, mouse) and the draggable title bar
     ├── ControlPanel.cs         the main panel
@@ -100,6 +114,10 @@ mod/
 Auto-combat does what a player does with a mouse: point at an enemy, then hold the attack button. It does this on every game tick (60 times per second) and only when there is something worth attacking. If there is nothing to attack, it keeps the attack button released, so the held item cannot fire by accident. While enabled, it also uses healing potions when the player's health is low, even if there is no target.
 
 Turn it on with the Auto-combat button on the panel. It starts off. While it is on, a `Target:` line on the panel shows what it is doing: the target's name, `no target`, or `<name> (hold a weapon)`.
+
+### AI play
+
+Train the movement policy using `ml/train_imitation.py`. The AI play panel button starts `ml/ai_server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
 
 ### Automatic healing
 
@@ -247,6 +265,30 @@ Every boss and boss part in the entity list also shows `individual_phase`, `atta
 - `attack_state_timer` is the seconds since `attack_state` last changed. `BossStateTracker` counts it every tick, because many attacks end on a position check and no `ai[]` slot counts their time.
 - Not decoded: the Eater of Worlds' despawn dive, the Wall of Flesh's 30% and 20% leech tiers and Plantera's one-tick tentacle spawn.
 - None of it has been checked in-game yet.
+
+## Recorder
+
+Records boss fights for imitation learning. The format is in `notes/DATA_PIPELINE.md` and the start and end rules are in `notes/COMBAT_CONTROLLER.md`.
+
+To record a fight:
+
+1. Set the recording path and your `player_id` in Settings > Mod Configuration. Point the path at `data/recordings/` in your clone of the repo. An empty path means `TerrabotRecordings` in tModLoader's save folder.
+2. Load the benchmark world, teleport to the boss's arena, and turn on Record during fight in the panel.
+3. Click the boss's button. The recorder checks the arena first. If you aren't standing in a benchmark arena, the arena fails its audit, or the boss isn't one the arena is for, nothing spawns and the chat says why.
+4. Fight. The fight is saved when the boss dies, you die, the boss leaves, or you turn recording off.
+
+Each fight is one file, `<recording path>/<boss>/<boss>_<player_id>_<UTC time>_<4 hex digits>.jsonl.gz`. It is named `.partial` until the fight ends.
+
+The chat says when the path is set, when recording turns on or off, when a recording starts, when it is saved (with the outcome, time and number of steps), and when the arena check or a file write fails.
+
+How it works:
+
+- At the end of each update where the game's tick counter is a multiple of 3, `Recorder` captures the state with `Observation.Read`. The next `SetControls` sees the same counter, and `ActionTracker` picks the action there and hands it to `Recorder.OnDecision`, which writes the step. So each step is (s_t, a_t), exactly 3 ticks after the last. A gap that isn't 3 is counted in `timing_errors` and reported once in chat.
+- While recording, `ActionTracker` presses the chosen action for all 3 ticks it covers, in place of your raw keys (the snapping rules in `notes/DATA_PIPELINE.md`). So each state only shows actions already recorded, and each recorded action is exactly what the game did. You may notice up to 2 ticks (about 33 ms) of input delay while recording. A key counts for a step if it is held on the decision tick or was newly pressed since the last one. If you press Jump again while the current action still holds it (a fast double jump), that step releases Jump and the next one presses it, because the game only fires a double jump after it sees Jump released. That second jump comes 3 ticks (50 ms) later.
+- The newest step is held back one decision, so the last one can be marked `terminated` or `truncated`.
+- `BossKills` lists the NPCs that must die for each fight and notes each real kill. A fight is won when all of them are gone and one was killed in the last 2 ticks. Dying on the same tick is still a win, with `player_died: true`.
+
+Not built yet: clearing the arena, resetting buffs and world flags, a time limit and blocking world saves. Don't save the world after recording the Wall of Flesh, since killing it turns the world to Hardmode. None of the recorder has been tested in-game yet.
 
 ## Enemy filter
 

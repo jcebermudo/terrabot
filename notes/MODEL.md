@@ -108,12 +108,12 @@ The Critic starts untrained, and early PPO updates can wreck a cloned policy. To
 
 ## 6. Running the model in the game
 
-Phases 2 and 3 and deployment need the Actor to play live. The Actor runs in Python, the game in C#, and a local socket joins them:
+Phases 2 and 3 and deployment need the Actor to play live. The Actor runs in Python, the game in C#, and the mod starts Python as a child process and talks to it over its standard input and output:
 
 1. On each decision tick the mod sends the `step` observation, in the same JSON format as the logs.
 2. Python normalizes it with the preprocessor's code, runs the Actor, and replies with an action ID.
 3. The mod applies the action for the next 3 ticks.
 
-In training, the game waits for each reply before advancing, so a slow reply can't shift the timing. In deployment, a late reply means the mod repeats the last action.
+In training, the game waits for each reply before advancing, so a slow reply can't shift the timing. In deployment, a late reply means the mod repeats the last action, and after 1 s without one it stops moving.
 
 Logs and live play share the JSON format and the normalization code, so the model gets the same inputs in both.

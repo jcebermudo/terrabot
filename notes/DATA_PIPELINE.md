@@ -54,8 +54,8 @@ For a fight of about 2 minutes (about 2,400 steps at 20 Hz):
 
 Decision ticks are every 3rd tick. For decision tick $t$:
 
-1. **Capture $s_t$ in `ModPlayer.PostUpdate` of tick $t - 1$.** This is the state right before tick $t$'s movement, and every stat has its final value for the tick. Don't read stats inside `SetControls`: values like `maxRunSpeed`, `wingTimeMax`, `lifeRegen` and `statDefense` are rebuilt every tick, and reading them there can catch them half reset.
-2. **Pick the target in the same `PostUpdate`,** before the observation is written, so the target fields in $s_t$ are fresh.
+1. **Capture $s_t$ in `ModSystem.PostUpdateEverything` at the end of the update before tick $t$.** In each update the game runs the player hooks first, then raises its tick counter, then updates the NPCs and runs `PostUpdateNPCs` (where the boss tracker runs) and `PostUpdateEverything`. So at this point the player, the NPCs and the decoded boss states all have their final values for the update, and the next `SetControls` sees the same counter value. The mod captures when `Main.GameUpdateCount % 3 == 0`. (A player `PostUpdate` would be too early: the NPCs haven't moved yet.) Don't read stats inside `SetControls`: values like `maxRunSpeed`, `wingTimeMax`, `lifeRegen` and `statDefense` are rebuilt every tick, and reading them there can catch them half reset.
+2. **Pick the target during the same capture,** before the observation is written, so the target fields in $s_t$ are fresh.
 3. **Apply $a_t$ in `ModPlayer.SetControls` on ticks $t$, $t+1$ and $t+2$.**
 
 This keeps the order $s_t \rightarrow a_t \rightarrow s_{t+1}$, so $a_t$ can't leak into $s_t$.
@@ -71,7 +71,7 @@ This keeps the order $s_t \rightarrow a_t \rightarrow s_{t+1}$, so $a_t$ can't l
 ### Saving each recording
 
 - **File name.** The file is named after its `episode_id`: `<boss>_<player_id>_<UTC start time>_<4 random hex digits>`, for example `eye-of-cthulhu_jc_20261219T143205Z_7f3a.jsonl.gz`. Names can't collide between people or between fights, so there are no counters to keep in sync.
-- **Location.** The mod writes to `<recordings root>/data/recordings/<boss>/` and creates the folder if it's missing. The recordings root is a mod config setting, so each person can point it at their clone of the repo. `player_id` is a mod config setting too: a short handle, not a real name.
+- **Location.** The mod writes to `<recording path>/<boss>/` and creates the folder if it's missing. The recording path is a mod config setting, so each person can point it at `data/recordings/` in their clone of the repo. `player_id` is a mod config setting too: a short handle, not a real name.
 - **While recording.** The mod writes `episode_meta` on line 1, then one `step` line per decision, flushing periodically, to `<episode_id>.jsonl.gz.partial`.
 - **When the fight ends.** The mod writes `episode_summary`, closes the file, and renames it to `<episode_id>.jsonl.gz`. A finished name means a complete recording. A `.partial` file left behind means the game crashed mid-fight.
 
@@ -100,7 +100,7 @@ Written once when the episode starts. `mod_version` is the mod's version from `b
   "world_seed": "terrabot_v1_seed001",
   "decision_cadence_ticks": 3,
   "auto_combat": true,
-  "loadout_id": "pre_eoc_v1"
+  "loadout_id": "eye-of-cthulhu"
 }
 ```
 
@@ -199,6 +199,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
   },
   "action_executed": 5,
   "action_source": "human",
+  "auto_combat": true,
   "terminated": false,
   "truncated": false
 }
@@ -207,6 +208,8 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 - An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
 - There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
+- `action_from_tick` appears only on `agent` steps (AI play): the tick of the observation the policy's move answered. The reply arrives after the step starts, so it is usually an earlier step's `tick`; the move itself is locked in for the step's 3 ticks like a human's. `-1` means the idle fallback (no reply yet, or Python stopped). Phase 2 uses it to pair each agent move with the state it was chosen from.
+- `auto_combat` is whether auto-combat was on for this step. The meta line's `auto_combat` is the setting when the fight started; training drops steps recorded after it was switched, since they are different data.
 - `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for checking recordings and for later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`
@@ -219,9 +222,13 @@ Written once when the fight ends. The outcomes and how they map to `terminated` 
   "outcome": "victory",
   "total_steps": 2418,
   "duration_sec": 120.9,
-  "player_died": false
+  "player_died": false,
+  "weapons_used": ["Gold Bow"],
+  "timing_errors": 0
 }
 ```
+
+`weapons_used` lists every damaging item used in the fight, so a fight won with the loadout's backup Zenith can be filtered out. `train_imitation.py` skips those fights unless given `--keep-zenith`. `timing_errors` counts steps that weren't exactly 3 ticks after the one before. A clean fight has 0.
 
 ## 4. Offline preprocessing (`.jsonl.gz` to `.npz`)
 

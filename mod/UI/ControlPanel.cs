@@ -34,8 +34,12 @@ namespace TerrabotStateTracker
 		static List<Row> BuildRows()
 		{
 			var rows = new List<Row> {
-				new(AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF", AutoCombat.Enabled ? Active : Idle,
-					() => AutoCombat.Enabled = !AutoCombat.Enabled),
+				new(AiPlay.Enabled ? "AI play: ON (" + AiPlay.Status + ")"
+					: AiPlay.Status == "off" ? "AI play: OFF" : "AI play: OFF (" + AiPlay.Status + ")",
+					AiPlay.Enabled ? Active : Idle, AiPlay.Toggle),
+				new(AiPlay.Enabled ? "Auto-combat: ON (AI)" : AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF",
+					(AiPlay.Enabled || AutoCombat.Enabled) ? Active : Idle,
+					AiPlay.Enabled ? null : () => AutoCombat.Enabled = !AutoCombat.Enabled),
 				// Shows what auto-combat is looking at, so a missing attack can be told apart from a missing target.
 				AutoCombat.Enabled
 					? new("Target: " + AutoCombat.Status, Color.Transparent, null)
@@ -44,6 +48,9 @@ namespace TerrabotStateTracker
 					() => EnemyFilter.Disabled = !EnemyFilter.Disabled),
 				new(StatePanel.Visible ? "Hide state" : "Show state", StatePanel.Visible ? Active : Idle,
 					() => StatePanel.Visible = !StatePanel.Visible),
+				new(Recorder.Enabled ? "Record during fight: ON" : "Record during fight: OFF", Recorder.Enabled ? Active : Idle,
+					Recorder.Toggle),
+				new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder),
 			};
 
 			rows.RemoveAll(r => r == null);
@@ -60,6 +67,13 @@ namespace TerrabotStateTracker
 				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc));
 			}
 			return rows;
+		}
+
+		/// <summary>The last two folders of a path, so the button stays narrow. Set the full path in Mod Configuration.</summary>
+		static string ShortPath(string path)
+		{
+			string[] parts = path.TrimEnd('/', '\\').Split('/', '\\');
+			return parts.Length <= 2 ? path : ".../" + string.Join("/", parts[^2..]);
 		}
 
 		// ---- Drawing ------------------------------------------------------------------------
