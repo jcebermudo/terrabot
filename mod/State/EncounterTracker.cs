@@ -31,6 +31,7 @@ namespace TerrabotStateTracker
 			[NPCID.SkeletronPrime] = "skeletron-prime",
 			[NPCID.Plantera] = "plantera",
 			[NPCID.Golem] = "golem",
+			[NPCID.GolemHead] = "golem",
 			[NPCID.CultistBoss] = "lunatic-cultist",
 			[NPCID.MoonLordCore] = "moon-lord",
 		};
@@ -63,7 +64,7 @@ namespace TerrabotStateTracker
 			counted.Clear();
 			int life = 0, lifeMax = 0;
 			foreach (NPC npc in Main.npc) {
-				if (!npc.active || !TargetPicker.IsBossPart(npc))
+				if (!npc.active || (!TargetPicker.IsBossPart(npc) && !BossByNpc.ContainsKey(npc.type)))
 					continue;
 				NPC owner = npc.realLife >= 0 ? Main.npc[npc.realLife] : npc;
 				if (!BossByNpc.TryGetValue(owner.type, out string ownerBoss) || ownerBoss != boss || !counted.Add(owner.whoAmI))
