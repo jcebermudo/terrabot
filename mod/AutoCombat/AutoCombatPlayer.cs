@@ -12,7 +12,7 @@ namespace TerrabotStateTracker
 	{
 		public override void SetControls()
 		{
-			if (AutoCombat.Enabled)
+			if (AutoCombat.Enabled || AiPlay.Enabled)
 				AutoCombat.Tick(Player);
 		}
 	}

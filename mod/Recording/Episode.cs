@@ -64,14 +64,14 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Pairs the waiting s_t with a_t into one step. Skipped unless s_t was captured for this exact tick.</summary>
-		public void AddStep(int action)
+		public void AddStep(int action, string source)
 		{
 			if (observation == null || observationTick != Main.GameUpdateCount)
 				return;
 
 			CheckSpacing(observationTick);
 			WriteHeldStep();
-			heldStep = Step(observationTick, observation, action);
+			heldStep = Step(observationTick, observation, action, source);
 			lastStepTick = observationTick;
 			observation = null;
 
@@ -148,12 +148,12 @@ namespace TerrabotStateTracker
 			["loadout_id"] = Boss, // one loadout per boss in BossLoadouts
 		};
 
-		static Dictionary<string, object> Step(uint tick, Dictionary<string, object> observation, int action) => new() {
+		static Dictionary<string, object> Step(uint tick, Dictionary<string, object> observation, int action, string source) => new() {
 			["record_type"] = "step",
 			["tick"] = tick,
 			["observation"] = observation,
 			["action_executed"] = action,
-			["action_source"] = "human",
+			["action_source"] = source,
 			["terminated"] = false, // the last step gets its real flags in Finish
 			["truncated"] = false,
 		};

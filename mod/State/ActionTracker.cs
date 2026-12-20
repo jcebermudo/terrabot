@@ -12,11 +12,14 @@ namespace TerrabotStateTracker
 	/// keys, as the snapping rules in notes/DATA_PIPELINE.md require. Otherwise key presses from before s_t was
 	/// captured would already show in s_t, and the recorded action would not be what the game did. The cost is up to
 	/// 2 ticks of input delay while recording. When not recording, it only reads the keys.
+	///
+	/// With AI play on, the trained policy picks the action instead (<see cref="AiPlay"/>), and it is pressed every
+	/// tick whether or not a fight is being recorded.
 	/// </summary>
 	public class ActionTracker : ModPlayer
 	{
-		/// <summary>The last decision: the action and the boss attack that was running when it was taken.</summary>
-		public record Decision(int Action, string Attack, float AttackTimer);
+		/// <summary>The last decision: the action, who chose it, and the boss attack that was running when it was taken.</summary>
+		public record Decision(int Action, string Source, string Attack, float AttackTimer);
 
 		static Decision last;
 
@@ -27,6 +30,15 @@ namespace TerrabotStateTracker
 
 		public override void SetControls()
 		{
+			if (AiPlay.Enabled) {
+				AiPlay.Tick(Player);
+				int action = AiPlay.CurrentAction;
+				if (Main.GameUpdateCount % DecisionTicks == 0)
+					Record(action, "agent");
+				Press(action);
+				return;
+			}
+
 			// The raw keys, read before Press below can overwrite them.
 			left.Read(Player.controlLeft);
 			right.Read(Player.controlRight);
@@ -44,13 +56,18 @@ namespace TerrabotStateTracker
 		void Decide()
 		{
 			int action = FromKeys(left.Take().Counts, right.Take().Counts, JumpCounts(), down.Take().Counts);
+			Record(action, "human");
+		}
 
+		/// <summary>Keeps the decision for the panel and writes the step (s_t, a_t) when a fight is being recorded.</summary>
+		void Record(int action, string source)
+		{
 			// BossStateTracker last ran at the end of the previous update, which is when s_t was captured.
 			NPC target = CombatFeatures.SelectedTarget(Player);
 			var boss = target == null ? null : BossStateTracker.Get(target);
-			last = new Decision(action, boss?.Attack ?? "none", boss?.Timer ?? 0f);
+			last = new Decision(action, source, boss?.Attack ?? "none", boss?.Timer ?? 0f);
 
-			Recorder.OnDecision(action); // writes the step (s_t, a_t) when a fight is being recorded
+			Recorder.OnDecision(action, source);
 		}
 
 		/// <summary>
@@ -107,7 +124,7 @@ namespace TerrabotStateTracker
 		/// <summary>The last decision for the state panel. Not a model input, it is the label that goes with the state.</summary>
 		public static Fields Read() => new() {
 			{ "action_executed",      last == null ? "n/a" : last.Action + " " + Labels[last.Action] },
-			{ "action_source",        "human" },
+			{ "action_source",        last?.Source ?? "n/a" },
 			{ "attack_during_action", last?.Attack ?? "n/a" },
 			{ "attack_timer_then",    last?.AttackTimer ?? 0f }, // seconds since that attack began
 		};

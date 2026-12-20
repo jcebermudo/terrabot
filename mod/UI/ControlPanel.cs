@@ -34,8 +34,12 @@ namespace TerrabotStateTracker
 		static List<Row> BuildRows()
 		{
 			var rows = new List<Row> {
-				new(AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF", AutoCombat.Enabled ? Active : Idle,
-					() => AutoCombat.Enabled = !AutoCombat.Enabled),
+				new(AiPlay.Enabled ? "AI play: ON (" + AiPlay.Status + ")"
+					: AiPlay.Status == "off" ? "AI play: OFF" : "AI play: OFF (" + AiPlay.Status + ")",
+					AiPlay.Enabled ? Active : Idle, AiPlay.Toggle),
+				new(AiPlay.Enabled ? "Auto-combat: ON (AI)" : AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF",
+					(AiPlay.Enabled || AutoCombat.Enabled) ? Active : Idle,
+					AiPlay.Enabled ? null : () => AutoCombat.Enabled = !AutoCombat.Enabled),
 				// Shows what auto-combat is looking at, so a missing attack can be told apart from a missing target.
 				AutoCombat.Enabled
 					? new("Target: " + AutoCombat.Status, Color.Transparent, null)

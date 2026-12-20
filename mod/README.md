@@ -5,6 +5,7 @@ A tModLoader mod for the Terrabot project. It adds these things to Terraria:
 | Feature | What it does | Folder |
 |---|---|---|
 | Auto-combat | Aims at the nearest valid enemy and attacks it for you | `AutoCombat/` |
+| AI play | Runs the trained PyTorch movement policy; auto-combat still handles aiming, attacks and healing | `AutoCombat/AiPlay.cs` |
 | Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
@@ -113,6 +114,10 @@ mod/
 Auto-combat does what a player does with a mouse: point at an enemy, then hold the attack button. It does this on every game tick (60 times per second) and only when there is something worth attacking. If there is nothing to attack, it keeps the attack button released, so the held item cannot fire by accident. While enabled, it also uses healing potions when the player's health is low, even if there is no target.
 
 Turn it on with the Auto-combat button on the panel. It starts off. While it is on, a `Target:` line on the panel shows what it is doing: the target's name, `no target`, or `<name> (hold a weapon)`.
+
+### AI play
+
+Train the movement policy using `ml/train_imitation.py`. The AI play panel button launches the local inference server from `ml/ai_server.py` and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
 
 ### Automatic healing
 

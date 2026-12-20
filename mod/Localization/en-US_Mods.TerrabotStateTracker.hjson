@@ -12,4 +12,28 @@ Configs: {
 			Tooltip: ""
 		}
 	}
+
+	AiPlayConfig: {
+		DisplayName: AI Play Config
+
+		PythonExecutable: {
+			Label: Python Executable
+			Tooltip: Blank uses the project's ml virtual environment when available, then python from PATH.
+		}
+
+		ServerScriptPath: {
+			Label: Inference Server Path
+			Tooltip: Blank uses ml/ai_server.py in the project.
+		}
+
+		CheckpointPath: {
+			Label: Policy Checkpoint Path
+			Tooltip: Blank uses ml/checkpoints/behavioral_cloning.pt in the project.
+		}
+
+		Port: {
+			Label: Local Inference Port
+			Tooltip: The loopback TCP port used by the AI policy.
+		}
+	}
 }
