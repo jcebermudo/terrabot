@@ -40,7 +40,7 @@ The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + J
 import torch
 from bc_model import ObservationEncoder, TerrabotPolicy, predict_action
 
-checkpoint = torch.load("checkpoints/behavioral_cloning.pt", map_location="cpu", weights_only=False)
+checkpoint = torch.load("checkpoints/behavioral_cloning.pt", map_location="cpu", weights_only=True)
 encoder = ObservationEncoder(checkpoint["encoder"])
 model = TerrabotPolicy(**checkpoint["model_config"])
 model.load_state_dict(checkpoint["model_state"])
@@ -51,4 +51,4 @@ action_id, probabilities = predict_action(model, encoder, observation)
 
 ## Play in tModLoader
 
-The mod's **AI play** button starts `ai_server.py` automatically, loads `checkpoints/behavioral_cloning.pt`, and sends the policy one structured observation every three ticks. The local `.venv` Python executable is used when present; otherwise the mod tries `python` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. The server binds to loopback only. AI play controls movement; the mod's target selection, firing, and healing remain active.
+The mod's **AI play** button starts `ai_server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.

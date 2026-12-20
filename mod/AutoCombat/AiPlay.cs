@@ -2,8 +2,6 @@ using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
-using System.Net;
-using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -24,22 +22,27 @@ namespace TerrabotStateTracker
 		[DefaultValue("")] public string PythonExecutable = "";
 		[DefaultValue("")] public string ServerScriptPath = "";
 		[DefaultValue("")] public string CheckpointPath = "";
-		[DefaultValue(5556)] public int Port = 5556;
 	}
 
-	/// <summary>Runs the trained movement policy through a loopback Python inference server.</summary>
+	/// <summary>
+	/// Runs the trained movement policy in a Python process (ml/ai_server.py). Every decision, the observation goes
+	/// to the process's standard input as one JSON line, and the move comes back as one line on its standard output.
+	/// One request is in flight at a time, so the pipe never holds more than one observation.
+	/// </summary>
 	public static class AiPlay
 	{
 		const int DecisionTicks = 3;
+		/// <summary>With no reply for this long (1 s), the player stops moving until one arrives.</summary>
+		const ulong StallTicks = 60;
 		static readonly JsonSerializerOptions ObservationJson = new() {
 			NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
 		};
 
-		static Process serverProcess;
+		static Process python;
 		static int currentAction;
 		static int requestInFlight;
-		static long retryAfterTick;
-		static int runGeneration;
+		static int pythonGone;
+		static ulong sentTick;
 		static string status = "off";
 		static bool previousAutoCombat;
 
@@ -50,12 +53,7 @@ namespace TerrabotStateTracker
 		public static void Toggle()
 		{
 			if (Enabled) {
-				Interlocked.Increment(ref runGeneration);
-				Enabled = false;
-				AutoCombat.Enabled = previousAutoCombat;
-				Volatile.Write(ref currentAction, 0);
-				StopServer();
-				Volatile.Write(ref status, "off");
+				Stop();
 				Main.NewText("AI play: OFF");
 				return;
 			}
@@ -67,7 +65,7 @@ namespace TerrabotStateTracker
 				? Path.Combine(FindRepositoryRoot(), "ml", "checkpoints", "behavioral_cloning.pt") : config.CheckpointPath);
 			if (!File.Exists(script)) {
 				Volatile.Write(ref status, "server script missing");
-				Main.NewText($"AI play: inference server not found: {script}");
+				Main.NewText($"AI play: inference script not found: {script}");
 				return;
 			}
 			if (!File.Exists(checkpoint)) {
@@ -75,37 +73,47 @@ namespace TerrabotStateTracker
 				Main.NewText($"AI play: trained model not found: {checkpoint}");
 				return;
 			}
-			if (config.Port < 1 || config.Port > 65535) {
-				Volatile.Write(ref status, "bad port");
-				Main.NewText("AI play: configure a valid port in Mod Configuration.");
-				return;
-			}
 
 			try {
-				StartServer(config, script, checkpoint);
-				previousAutoCombat = AutoCombat.Enabled;
-				AutoCombat.Enabled = true;
-				Volatile.Write(ref currentAction, 0);
-				Interlocked.Increment(ref runGeneration);
-				Enabled = true;
-				Volatile.Write(ref retryAfterTick, 0);
-				Volatile.Write(ref status, "connecting");
-				Main.NewText("AI play: ON (movement policy starting; combat and healing remain active).");
+				StartPython(config, script, checkpoint);
 			}
 			catch (Exception error) {
-				StopServer();
+				StopPython();
 				Volatile.Write(ref status, "launch failed");
 				Main.NewText($"AI play couldn't start Python: {error.Message}");
+				return;
+			}
+			previousAutoCombat = AutoCombat.Enabled;
+			AutoCombat.Enabled = true;
+			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref requestInFlight, 0);
+			Volatile.Write(ref status, "starting");
+			Enabled = true;
+			Main.NewText("AI play: ON (movement policy starting; combat and healing remain active).");
+		}
+
+		/// <summary>
+		/// Called from ActionTracker.SetControls before it presses <see cref="CurrentAction"/>. With no reply for
+		/// StallTicks, the player stops moving until one arrives (the first reply also waits for the model to load).
+		/// </summary>
+		public static void Tick(Player player)
+		{
+			if (Volatile.Read(ref requestInFlight) == 1 && Main.GameUpdateCount - sentTick > StallTicks && CurrentAction != 0) {
+				Volatile.Write(ref currentAction, 0);
+				Volatile.Write(ref status, "waiting for Python");
 			}
 		}
 
-		/// <summary>Called from ActionTracker.SetControls so policy actions use the same three-tick cadence as demos.</summary>
-		public static void Tick(Player player)
+		/// <summary>
+		/// Sends s_t to Python on decision ticks. Called from PostUpdateEverything, the same point where the recorder
+		/// captures s_t: in SetControls the player's stats (max run speed, wing time, defense, regen) are still being
+		/// rebuilt, so the policy would see values it never saw in training.
+		/// </summary>
+		internal static void Send(Player player)
 		{
-			Apply(player, CurrentAction);
-			if (Main.GameUpdateCount % DecisionTicks != 0 || Main.GameUpdateCount < (ulong)Math.Max(0, Volatile.Read(ref retryAfterTick)))
-				return;
-			if (Interlocked.CompareExchange(ref requestInFlight, 1, 0) != 0)
+			Process process = python;
+			if (process == null || Volatile.Read(ref pythonGone) == 1 || Main.GameUpdateCount % DecisionTicks != 0
+				|| Volatile.Read(ref requestInFlight) == 1)
 				return;
 
 			string observation;
@@ -113,113 +121,140 @@ namespace TerrabotStateTracker
 				observation = JsonSerializer.Serialize(Observation.Read(player), ObservationJson);
 			}
 			catch (Exception error) {
-				Interlocked.Exchange(ref requestInFlight, 0);
+				Volatile.Write(ref currentAction, 0);
+				if (Volatile.Read(ref status) != "observation error")
+					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn("AI play couldn't read the observation", error);
 				Volatile.Write(ref status, "observation error");
-				ModContent.GetInstance<TerrabotStateTracker>().Logger.Error("AI play couldn't encode the observation", error);
 				return;
 			}
-			_ = RequestAction(observation, Main.GameUpdateCount, Volatile.Read(ref runGeneration));
+			Volatile.Write(ref requestInFlight, 1);
+			sentTick = Main.GameUpdateCount;
+			_ = WriteLine(process, observation);
 		}
 
-		static async Task RequestAction(string observation, ulong submittedTick, int generation)
+		/// <summary>
+		/// Writes off the game thread: a large observation can be bigger than the pipe's buffer, and while Python is
+		/// still loading (or if it hangs) a blocking write would freeze the game.
+		/// </summary>
+		static async Task WriteLine(Process process, string line)
 		{
-			AiPlayConfig config = AiPlayConfig.Instance;
 			try {
-				using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-				using var client = new TcpClient();
-				await client.ConnectAsync(IPAddress.Loopback, config.Port, timeout.Token).ConfigureAwait(false);
-				using NetworkStream stream = client.GetStream();
-				using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, leaveOpen: true) { AutoFlush = true };
-				using var reader = new StreamReader(stream, Encoding.UTF8, false, 4096, leaveOpen: true);
-				await writer.WriteLineAsync(observation).ConfigureAwait(false);
-				string response = await reader.ReadLineAsync(timeout.Token).ConfigureAwait(false);
-				if (string.IsNullOrWhiteSpace(response))
-					throw new IOException("inference server closed without an action");
-				using JsonDocument document = JsonDocument.Parse(response);
+				await process.StandardInput.WriteLineAsync(line).ConfigureAwait(false); // AutoFlush sends it now
+			}
+			catch (Exception error) {
+				PythonGone(process, () => $"couldn't send to Python: {error.Message}");
+			}
+		}
+
+		/// <summary>Python exited or its pipe broke: stop sending, stop moving, and log it once.</summary>
+		/// <remarks>
+		/// Runs on a thread-pool thread, where an exception can end the game. reason is built only after the stale
+		/// check: StopPython disposes the process, and reading ExitCode after that throws.
+		/// </remarks>
+		static void PythonGone(Process process, Func<string> reason)
+		{
+			if (process != python || Interlocked.Exchange(ref pythonGone, 1) == 1)
+				return;
+			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref status, "Python exited, see log");
+			string why;
+			try { why = reason(); } catch { why = "Python exited"; }
+			ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn($"AI play: {why}. Toggle AI play to restart it.");
+		}
+
+		/// <summary>One reply line from Python. Runs on a thread-pool thread.</summary>
+		static void OnReply(Process process, string line)
+		{
+			if (line == null || process != python || Volatile.Read(ref pythonGone) == 1)
+				return; // end of output, a late line from a stopped process, or one that came after Python exited
+			try {
+				using JsonDocument document = JsonDocument.Parse(line);
 				JsonElement root = document.RootElement;
 				if (!root.TryGetProperty("action", out JsonElement actionJson)
 					|| !actionJson.TryGetInt32(out int action) || action < 0 || action > 8)
 					throw new InvalidDataException(root.TryGetProperty("error", out JsonElement errorJson)
-						? errorJson.GetString() : "inference server returned an invalid action");
-				if (generation == Volatile.Read(ref runGeneration) && Enabled) {
-					Volatile.Write(ref currentAction, action);
-					Volatile.Write(ref status, "playing");
-					Volatile.Write(ref retryAfterTick, 0);
+						? errorJson.GetString() : "invalid action");
+				Volatile.Write(ref currentAction, action);
+				Volatile.Write(ref status, "playing");
+				if (Volatile.Read(ref pythonGone) == 1) { // Python exited while this reply was being handled
+					Volatile.Write(ref currentAction, 0);
+					Volatile.Write(ref status, "Python exited, see log");
 				}
 			}
 			catch (Exception error) {
-				if (generation == Volatile.Read(ref runGeneration)) {
-					Volatile.Write(ref currentAction, 0); // Idle: don't keep holding the last move while the server is down
-					Volatile.Write(ref status, "offline");
-					Volatile.Write(ref retryAfterTick, (long)submittedTick + 120); // retry after two seconds
-					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn($"AI inference unavailable: {error.Message}");
-				}
+				Volatile.Write(ref currentAction, 0); // Idle: don't keep holding the last move after a bad reply
+				if (Volatile.Read(ref status) != "policy error") // log the first bad reply of a run, not 20 a second
+					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn($"AI play: bad reply from Python ({error.Message}): {line}");
+				Volatile.Write(ref status, "policy error");
 			}
 			finally {
-				Interlocked.Exchange(ref requestInFlight, 0);
+				Volatile.Write(ref requestInFlight, 0);
 			}
 		}
 
-		static void Apply(Player player, int action)
+		static void StartPython(AiPlayConfig config, string script, string checkpoint)
 		{
-			player.controlLeft = action is 1 or 4 or 7;
-			player.controlRight = action is 2 or 5 or 8;
-			player.controlJump = action is 3 or 4 or 5;
-			player.controlDown = action is 6 or 7 or 8;
-		}
-
-		static void StartServer(AiPlayConfig config, string script, string checkpoint)
-		{
-			if (serverProcess != null) {
-				if (!serverProcess.HasExited)
-					return;
-				serverProcess.Dispose();
-				serverProcess = null;
-			}
-			string python = string.IsNullOrWhiteSpace(config.PythonExecutable)
+			StopPython();
+			string executable = string.IsNullOrWhiteSpace(config.PythonExecutable)
 				? FindPythonExecutable() : ResolveExecutable(config.PythonExecutable);
 			var start = new ProcessStartInfo {
-				FileName = python,
+				FileName = executable,
 				WorkingDirectory = Path.GetDirectoryName(script),
 				UseShellExecute = false,
 				CreateNoWindow = true,
+				RedirectStandardInput = true,
 				RedirectStandardOutput = true,
 				RedirectStandardError = true,
+				StandardInputEncoding = new UTF8Encoding(false),
 			};
+			// tModLoader is an Intel app, so on Apple Silicon it runs under Rosetta and anything it starts runs as
+			// Intel too. PyTorch installed on that Mac is usually arm64-only, so start Python through `arch`, which
+			// tries arm64 first and falls back to x86_64 for a Python that is Intel-only.
+			if (OperatingSystem.IsMacOS() && IsAppleSilicon()) {
+				start.FileName = "/usr/bin/arch";
+				start.ArgumentList.Add("-arm64");
+				start.ArgumentList.Add("-x86_64");
+				start.ArgumentList.Add(executable);
+			}
 			start.ArgumentList.Add(script);
 			start.ArgumentList.Add("--checkpoint");
 			start.ArgumentList.Add(checkpoint);
-			start.ArgumentList.Add("--host");
-			start.ArgumentList.Add("127.0.0.1");
-			start.ArgumentList.Add("--port");
-			start.ArgumentList.Add(config.Port.ToString());
-			serverProcess = new Process { StartInfo = start, EnableRaisingEvents = true };
-			serverProcess.OutputDataReceived += (_, args) => LogServerLine(args.Data, false);
-			serverProcess.ErrorDataReceived += (_, args) => LogServerLine(args.Data, true);
-			serverProcess.Exited += (_, _) => {
-				if (Enabled) {
-					Volatile.Write(ref currentAction, 0);
-					Volatile.Write(ref status, "offline");
-				}
+			var process = new Process { StartInfo = start, EnableRaisingEvents = true };
+			process.OutputDataReceived += (_, args) => OnReply(process, args.Data);
+			process.ErrorDataReceived += (_, args) => {
+				if (!string.IsNullOrWhiteSpace(args.Data))
+					ModContent.GetInstance<TerrabotStateTracker>().Logger.Info("AI python: " + args.Data);
 			};
-			if (!serverProcess.Start())
+			process.Exited += (_, _) => PythonGone(process, () => $"Python exited with code {process.ExitCode}");
+			Volatile.Write(ref pythonGone, 0);
+			python = process; // before Start, so an exit during startup is still noticed
+			if (!process.Start())
 				throw new InvalidOperationException("Python process did not start");
-			serverProcess.BeginOutputReadLine();
-			serverProcess.BeginErrorReadLine();
+			process.StandardInput.AutoFlush = true;
+			process.BeginOutputReadLine();
+			process.BeginErrorReadLine();
 		}
 
-		static void LogServerLine(string line, bool error)
+		/// <summary>True on an Apple Silicon Mac, even when this process runs under Rosetta.</summary>
+		static bool IsAppleSilicon()
 		{
-			if (string.IsNullOrWhiteSpace(line))
-				return;
-			var logger = ModContent.GetInstance<TerrabotStateTracker>().Logger;
-			if (error) logger.Warn("AI server: " + line); else logger.Info("AI server: " + line);
+			try {
+				using Process sysctl = Process.Start(new ProcessStartInfo("/usr/sbin/sysctl", "-n hw.optional.arm64") {
+					UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true,
+				});
+				string answer = sysctl.StandardOutput.ReadToEnd();
+				sysctl.WaitForExit();
+				return answer.Trim() == "1"; // the key doesn't exist on Intel Macs
+			}
+			catch {
+				return false;
+			}
 		}
 
-		static void StopServer()
+		static void StopPython()
 		{
-			Process process = serverProcess;
-			serverProcess = null;
+			Process process = python;
+			python = null;
 			if (process == null)
 				return;
 			try {
@@ -228,6 +263,15 @@ namespace TerrabotStateTracker
 			}
 			catch { }
 			process.Dispose();
+		}
+
+		static void Stop()
+		{
+			Enabled = false;
+			AutoCombat.Enabled = previousAutoCombat;
+			StopPython();
+			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref status, "off");
 		}
 
 		static string FindPythonExecutable()
@@ -283,15 +327,19 @@ namespace TerrabotStateTracker
 
 		public static void Shutdown()
 		{
-			Interlocked.Increment(ref runGeneration);
-			Enabled = false;
-			AutoCombat.Enabled = previousAutoCombat;
-			StopServer();
+			if (Enabled || python != null)
+				Stop();
 		}
 	}
 
 	public class AiPlaySystem : ModSystem
 	{
+		public override void PostUpdateEverything()
+		{
+			if (AiPlay.Enabled && !Main.dedServ)
+				AiPlay.Send(Main.LocalPlayer);
+		}
+
 		public override void Unload() => AiPlay.Shutdown();
 	}
 }

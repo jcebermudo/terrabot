@@ -30,10 +30,5 @@ Configs: {
 			Label: Policy Checkpoint Path
 			Tooltip: Blank uses ml/checkpoints/behavioral_cloning.pt in the project.
 		}
-
-		Port: {
-			Label: Local Inference Port
-			Tooltip: The loopback TCP port used by the AI policy.
-		}
 	}
 }

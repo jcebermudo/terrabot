@@ -117,7 +117,7 @@ Turn it on with the Auto-combat button on the panel. It starts off. While it is 
 
 ### AI play
 
-Train the movement policy using `ml/train_imitation.py`. The AI play panel button launches the local inference server from `ml/ai_server.py` and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
+Train the movement policy using `ml/train_imitation.py`. The AI play panel button starts `ml/ai_server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
 
 ### Automatic healing
 

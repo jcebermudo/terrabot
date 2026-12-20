@@ -1,53 +1,34 @@
-"""Local inference server for the trained Terrabot movement policy.
+"""Inference process for the trained Terrabot movement policy. AI play in the mod starts it.
 
-The mod sends one JSON observation per decision over loopback TCP. The server replies
-with one action ID in [0, 8]; combat, aiming, and healing remain in the mod.
+Protocol, over this process's standard input and output, one line per decision:
+    mod -> python   the observation as JSON (same shape as a recorded step's "observation")
+    python -> mod   {"action": 0..8, "confidence": probability of that action}
+                    or {"error": "..."}, after which the mod goes idle until the next reply
+Standard output carries only those replies; log messages go to standard error, which the mod writes to its log.
+Combat, aiming and healing stay in the mod; this only picks the move.
 """
 from __future__ import annotations
 
 import argparse
 import json
-import socketserver
+import sys
 from pathlib import Path
 
 import torch
 
-from bc_model import ObservationEncoder, TerrabotPolicy, predict_action
+from bc_model import ObservationEncoder, TerrabotPolicy, has_bad_value, predict_action
 
 
 HERE = Path(__file__).resolve().parent
 
 
-class Handler(socketserver.StreamRequestHandler):
-    def handle(self):
-        line = self.rfile.readline(2_000_000)
-        if not line:
-            return
-        try:
-            observation = json.loads(line.decode("utf-8"))
-            action, probabilities = predict_action(
-                self.server.model, self.server.encoder, observation, self.server.device
-            )
-            response = {"action": action, "confidence": float(probabilities[action])}
-        except Exception as error:
-            response = {"error": str(error)}
-        self.wfile.write((json.dumps(response, separators=(",", ":")) + "\n").encode("utf-8"))
-
-
-class Server(socketserver.ThreadingTCPServer):
-    allow_reuse_address = True
-    daemon_threads = True
-
-
 def main():
-    parser = argparse.ArgumentParser(description="Serve Terrabot's trained movement policy on localhost.")
+    parser = argparse.ArgumentParser(description="Answer Terrabot observations on stdin with moves on stdout.")
     parser.add_argument("--checkpoint", type=Path, default=HERE / "checkpoints" / "behavioral_cloning.pt")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=5556)
     parser.add_argument("--device", default="cpu", help="cpu or a PyTorch device such as cuda")
     args = parser.parse_args()
-    if args.host not in ("127.0.0.1", "localhost", "::1"):
-        parser.error("the inference server must bind to loopback only")
+
+    # Rebuild the encoder and network exactly as train_imitation.py saved them.
     device = torch.device(args.device)
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
@@ -56,13 +37,21 @@ def main():
     model = TerrabotPolicy(**checkpoint["model_config"]).to(device)
     model.load_state_dict(checkpoint["model_state"])
     model.eval()
+    print(f"Terrabot AI ready; checkpoint={args.checkpoint}", file=sys.stderr, flush=True)
 
-    with Server((args.host, args.port), Handler) as server:
-        server.model = model
-        server.encoder = encoder
-        server.device = device
-        print(f"Terrabot AI ready at {args.host}:{args.port}; checkpoint={args.checkpoint}", flush=True)
-        server.serve_forever()
+    for line in sys.stdin.buffer:  # bytes, so the UTF-8 the mod sends decodes the same on every OS
+        if not line.strip():
+            continue
+        try:
+            observation = json.loads(line)
+            if has_bad_value(observation):  # training never saw these; the encoder would read them as 0
+                raise ValueError("observation has NaN or infinite values")
+            action, probabilities = predict_action(model, encoder, observation, device)
+            reply = {"action": action, "confidence": float(probabilities[action])}
+        except Exception as error:
+            reply = {"error": str(error)}
+        print(json.dumps(reply, separators=(",", ":")), flush=True)
+    # stdin closed: the mod stopped AI play or exited.
 
 
 if __name__ == "__main__":
