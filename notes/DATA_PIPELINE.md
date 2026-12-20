@@ -223,12 +223,12 @@ Written once when the fight ends. The outcomes and how they map to `terminated` 
   "total_steps": 2418,
   "duration_sec": 120.9,
   "player_died": false,
-  "weapons_used": ["Gold Bow"],
+  "weapons_used": ["GoldBow"],
   "timing_errors": 0
 }
 ```
 
-`weapons_used` lists every damaging item used in the fight, so a fight won with the loadout's backup Zenith can be filtered out. `train_imitation.py` skips those fights unless given `--keep-zenith`. `timing_errors` counts steps that weren't exactly 3 ticks after the one before. A clean fight has 0.
+`weapons_used` lists every damaging item used in the fight, by internal item name (the same in every game language; recordings made before this used the English display name, such as `Gold Bow`), so a fight won with the loadout's backup Zenith can be filtered out. `train_imitation.py` skips those fights unless given `--keep-zenith`. `timing_errors` counts steps that weren't exactly 3 ticks after the one before. A clean fight has 0.
 
 ## 4. Offline preprocessing (`.jsonl.gz` to `.npz`)
 

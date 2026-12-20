@@ -49,11 +49,14 @@ namespace TerrabotStateTracker
 
 		// ---- During the fight -------------------------------------------------------------------------------------
 
-		/// <summary>Remembers each damaging item used, so a fight won with the backup Zenith can be filtered out.</summary>
+		/// <summary>
+		/// Remembers each damaging item used, so a fight won with the backup Zenith can be filtered out. Saved by
+		/// internal name ("Zenith", "GoldBow"), which unlike the display name is the same in every game language.
+		/// </summary>
 		public void TrackWeapon(Player player)
 		{
 			if (player.itemAnimation > 0 && player.HeldItem.damage > 0)
-				weapons.Add(player.HeldItem.Name);
+				weapons.Add(ItemID.Search.GetName(player.HeldItem.type));
 		}
 
 		/// <summary>Saves s_t. It is written once its action arrives in <see cref="AddStep"/>.</summary>
