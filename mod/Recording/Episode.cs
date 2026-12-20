@@ -64,7 +64,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Pairs the waiting s_t with a_t into one step. Skipped unless s_t was captured for this exact tick.</summary>
-		public void AddStep(int action, string source)
+		public void AddStep(int action, string source, long fromTick = -1)
 		{
 			if (observation == null || observationTick != Main.GameUpdateCount)
 				return;
@@ -72,6 +72,8 @@ namespace TerrabotStateTracker
 			CheckSpacing(observationTick);
 			WriteHeldStep();
 			heldStep = Step(observationTick, observation, action, source);
+			if (source == "agent")
+				heldStep["action_from_tick"] = fromTick; // the observation the policy answered; -1: idle fallback
 			lastStepTick = observationTick;
 			observation = null;
 

@@ -13,8 +13,8 @@ namespace TerrabotStateTracker
 	/// captured would already show in s_t, and the recorded action would not be what the game did. The cost is up to
 	/// 2 ticks of input delay while recording. When not recording, it only reads the keys.
 	///
-	/// With AI play on, the trained policy picks the action instead (<see cref="AiPlay"/>), and it is pressed every
-	/// tick whether or not a fight is being recorded.
+	/// With AI play on, the trained policy picks the action instead (<see cref="AiPlay"/>). It is locked in on the
+	/// decision tick and pressed for the 3 ticks, whether or not a fight is being recorded.
 	/// </summary>
 	public class ActionTracker : ModPlayer
 	{
@@ -32,10 +32,13 @@ namespace TerrabotStateTracker
 		{
 			if (AiPlay.Enabled) {
 				AiPlay.Tick(Player);
-				int action = AiPlay.CurrentAction;
-				if (Main.GameUpdateCount % DecisionTicks == 0)
-					Record(action, "agent");
-				Press(action);
+				// Like the human path: take the policy's latest move on the decision tick and press it for all three
+				// ticks, so the step records exactly what the game ran. A reply arriving mid-step waits for the next one.
+				if (Main.GameUpdateCount % DecisionTicks == 0) {
+					AiPlay.Reply reply = AiPlay.Current;
+					Record(reply.Action, "agent", reply.FromTick);
+				}
+				Press(last?.Source == "agent" ? last.Action : 0);
 				return;
 			}
 
@@ -60,14 +63,16 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Keeps the decision for the panel and writes the step (s_t, a_t) when a fight is being recorded.</summary>
-		void Record(int action, string source)
+		/// <param name="fromTick">For the agent: the tick of the observation its move answers (usually an earlier
+		/// decision than this step's, since the reply arrives after the step starts). -1 when there is none.</param>
+		void Record(int action, string source, long fromTick = -1)
 		{
 			// BossStateTracker last ran at the end of the previous update, which is when s_t was captured.
 			NPC target = CombatFeatures.SelectedTarget(Player);
 			var boss = target == null ? null : BossStateTracker.Get(target);
 			last = new Decision(action, source, boss?.Attack ?? "none", boss?.Timer ?? 0f);
 
-			Recorder.OnDecision(action, source);
+			Recorder.OnDecision(action, source, fromTick);
 		}
 
 		/// <summary>

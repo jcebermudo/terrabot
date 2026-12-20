@@ -116,10 +116,10 @@ namespace TerrabotStateTracker
 		/// Called by <see cref="ActionTracker"/> when it picks a_t, to write the step (s_t, a_t). Source is "human" for
 		/// the player's keys and "agent" for AI play.
 		/// </summary>
-		public static void OnDecision(int action, string source)
+		public static void OnDecision(int action, string source, long fromTick = -1)
 		{
 			try {
-				episode?.AddStep(action, source);
+				episode?.AddStep(action, source, fromTick);
 			}
 			catch (Exception e) {
 				Fail(e);

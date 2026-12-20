@@ -208,6 +208,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 - An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
 - There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
+- `action_from_tick` appears only on `agent` steps (AI play): the tick of the observation the policy's move answered. The reply arrives after the step starts, so it is usually an earlier step's `tick`; the move itself is locked in for the step's 3 ticks like a human's. `-1` means the idle fallback (no reply yet, or Python stopped). Phase 2 uses it to pair each agent move with the state it was chosen from.
 - `auto_combat` is whether auto-combat was on for this step. The meta line's `auto_combat` is the setting when the fight started; training drops steps recorded after it was switched, since they are different data.
 - `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for checking recordings and for later feature experiments. They are not model inputs.
 

@@ -39,15 +39,23 @@ namespace TerrabotStateTracker
 		};
 
 		static Process python;
-		static int currentAction;
+		static Reply current = Reply.Idle;
 		static int requestInFlight;
 		static int pythonGone;
-		static ulong sentTick;
+		static long sentTick;
 		static string status = "off";
 		static bool previousAutoCombat;
 
 		public static bool Enabled { get; private set; }
-		public static int CurrentAction => Volatile.Read(ref currentAction);
+		/// <summary>A move from the policy and the tick of the observation it answers (-1 for the idle fallback).</summary>
+		public sealed record Reply(int Action, long FromTick)
+		{
+			public static readonly Reply Idle = new(0, -1);
+		}
+
+		/// <summary>The latest move. One object, so the action and its tick are always read together.</summary>
+		public static Reply Current => Volatile.Read(ref current);
+		public static int CurrentAction => Current.Action;
 		public static string Status => Volatile.Read(ref status);
 
 		public static void Toggle()
@@ -85,7 +93,7 @@ namespace TerrabotStateTracker
 			}
 			previousAutoCombat = AutoCombat.Enabled;
 			AutoCombat.Enabled = true;
-			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref current, Reply.Idle);
 			Volatile.Write(ref requestInFlight, 0);
 			Volatile.Write(ref status, "starting");
 			Enabled = true;
@@ -93,13 +101,13 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>
-		/// Called from ActionTracker.SetControls before it presses <see cref="CurrentAction"/>. With no reply for
+		/// Called from ActionTracker.SetControls before it locks in <see cref="Current"/> on decision ticks. With no reply for
 		/// StallTicks, the player stops moving until one arrives (the first reply also waits for the model to load).
 		/// </summary>
 		public static void Tick(Player player)
 		{
-			if (Volatile.Read(ref requestInFlight) == 1 && Main.GameUpdateCount - sentTick > StallTicks && CurrentAction != 0) {
-				Volatile.Write(ref currentAction, 0);
+			if (Volatile.Read(ref requestInFlight) == 1 && (long)Main.GameUpdateCount - Volatile.Read(ref sentTick) > (long)StallTicks && CurrentAction != 0) {
+				Volatile.Write(ref current, Reply.Idle);
 				Volatile.Write(ref status, "waiting for Python");
 			}
 		}
@@ -121,14 +129,14 @@ namespace TerrabotStateTracker
 				observation = JsonSerializer.Serialize(Observation.Read(player), ObservationJson);
 			}
 			catch (Exception error) {
-				Volatile.Write(ref currentAction, 0);
+				Volatile.Write(ref current, Reply.Idle);
 				if (Volatile.Read(ref status) != "observation error")
 					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn("AI play couldn't read the observation", error);
 				Volatile.Write(ref status, "observation error");
 				return;
 			}
 			Volatile.Write(ref requestInFlight, 1);
-			sentTick = Main.GameUpdateCount;
+			Volatile.Write(ref sentTick, (long)Main.GameUpdateCount);
 			_ = WriteLine(process, observation);
 		}
 
@@ -155,7 +163,7 @@ namespace TerrabotStateTracker
 		{
 			if (process != python || Interlocked.Exchange(ref pythonGone, 1) == 1)
 				return;
-			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref current, Reply.Idle);
 			Volatile.Write(ref status, "Python exited, see log");
 			string why;
 			try { why = reason(); } catch { why = "Python exited"; }
@@ -174,15 +182,15 @@ namespace TerrabotStateTracker
 					|| !actionJson.TryGetInt32(out int action) || action < 0 || action > 8)
 					throw new InvalidDataException(root.TryGetProperty("error", out JsonElement errorJson)
 						? errorJson.GetString() : "invalid action");
-				Volatile.Write(ref currentAction, action);
+				Volatile.Write(ref current, new Reply(action, Volatile.Read(ref sentTick))); // one request in flight, so this answers it
 				Volatile.Write(ref status, "playing");
 				if (Volatile.Read(ref pythonGone) == 1) { // Python exited while this reply was being handled
-					Volatile.Write(ref currentAction, 0);
+					Volatile.Write(ref current, Reply.Idle);
 					Volatile.Write(ref status, "Python exited, see log");
 				}
 			}
 			catch (Exception error) {
-				Volatile.Write(ref currentAction, 0); // Idle: don't keep holding the last move after a bad reply
+				Volatile.Write(ref current, Reply.Idle); // Idle: don't keep holding the last move after a bad reply
 				if (Volatile.Read(ref status) != "policy error") // log the first bad reply of a run, not 20 a second
 					ModContent.GetInstance<TerrabotStateTracker>().Logger.Warn($"AI play: bad reply from Python ({error.Message}): {line}");
 				Volatile.Write(ref status, "policy error");
@@ -270,7 +278,7 @@ namespace TerrabotStateTracker
 			Enabled = false;
 			AutoCombat.Enabled = previousAutoCombat;
 			StopPython();
-			Volatile.Write(ref currentAction, 0);
+			Volatile.Write(ref current, Reply.Idle);
 			Volatile.Write(ref status, "off");
 		}
 
