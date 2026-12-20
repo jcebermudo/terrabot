@@ -44,6 +44,9 @@ namespace TerrabotStateTracker
 					() => EnemyFilter.Disabled = !EnemyFilter.Disabled),
 				new(StatePanel.Visible ? "Hide state" : "Show state", StatePanel.Visible ? Active : Idle,
 					() => StatePanel.Visible = !StatePanel.Visible),
+				new(Recorder.Enabled ? "Record during fight: ON" : "Record during fight: OFF", Recorder.Enabled ? Active : Idle,
+					Recorder.Toggle),
+				new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder),
 			};
 
 			rows.RemoveAll(r => r == null);
@@ -60,6 +63,13 @@ namespace TerrabotStateTracker
 				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc));
 			}
 			return rows;
+		}
+
+		/// <summary>The last two folders of a path, so the button stays narrow. Set the full path in Mod Configuration.</summary>
+		static string ShortPath(string path)
+		{
+			string[] parts = path.TrimEnd('/', '\\').Split('/', '\\');
+			return parts.Length <= 2 ? path : ".../" + string.Join("/", parts[^2..]);
 		}
 
 		// ---- Drawing ------------------------------------------------------------------------

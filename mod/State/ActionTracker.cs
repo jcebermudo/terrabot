@@ -6,8 +6,12 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// Finds the movement action (0 to 8, notes/ACTION_SPACE.md) the player takes at each decision tick, and the
-	/// boss attack it was taken in: the pair (s_t, a_t) from notes/DATA_PIPELINE.md. Only reads the keys. It does
-	/// not press anything, so it is a label for demos and for checking the panel, not a controller.
+	/// boss attack it was taken in: the pair (s_t, a_t) from notes/DATA_PIPELINE.md.
+	///
+	/// While a fight is being recorded, it also presses that action for the 3 ticks it covers, in place of the raw
+	/// keys, as the snapping rules in notes/DATA_PIPELINE.md require. Otherwise raw key presses from before s_t was
+	/// captured would already show in s_t, and the recorded action would not be what the game did. The cost is up to
+	/// 2 ticks of input delay while recording. When not recording, it only reads the keys.
 	/// </summary>
 	public class ActionTracker : ModPlayer
 	{
@@ -22,24 +26,80 @@ namespace TerrabotStateTracker
 
 		static Decision last;
 
-		// Keys seen since the last decision. A tap shorter than 3 ticks still counts.
-		bool left, right, jump, down;
+		readonly Key left = new(), right = new(), jump = new(), down = new();
+
+		// A Jump press that was moved to the next decision, so the game first sees Jump released (see Decide).
+		bool jumpQueued;
 
 		public override void SetControls()
 		{
-			left |= Player.controlLeft;
-			right |= Player.controlRight;
-			jump |= Player.controlJump;
-			down |= Player.controlDown;
+			// The raw keys, read before anything below overwrites them.
+			left.Read(Player.controlLeft);
+			right.Read(Player.controlRight);
+			jump.Read(Player.controlJump);
+			down.Read(Player.controlDown);
 
-			if (Main.GameUpdateCount % DecisionTicks != 0)
-				return;
+			if (Main.GameUpdateCount % DecisionTicks == 0)
+				Decide();
 
-			// BossStateTracker last ran at the end of the previous tick, which is the state s_t is captured from.
+			// Ticks N, N+1 and N+2 all execute the action decided at N, so it is exactly what the step records.
+			if (Recorder.Recording && last != null)
+				Press(last.Action);
+		}
+
+		void Decide()
+		{
+			// BossStateTracker last ran at the end of the previous update, which is when s_t was captured.
 			NPC target = CombatFeatures.SelectedTarget(Player);
 			var boss = target == null ? null : BossStateTracker.Get(target);
-			last = new Decision(Snap(left, right, jump, down), boss?.Attack ?? "none", boss?.Timer ?? 0f);
-			left = right = jump = down = false;
+			(bool jumpCounts, bool jumpPressed) = jump.Take();
+			bool wantJump = jumpCounts || jumpQueued;
+			jumpQueued = false;
+
+			// Jump pressed again while the last action still holds it: the game fires a double jump only after it
+			// sees Jump released, so release now and press on the next decision. Costs 3 ticks on the second jump.
+			bool lastHeldJump = last != null && last.Action is 3 or 4 or 5;
+			if (jumpPressed && lastHeldJump) {
+				wantJump = false;
+				jumpQueued = true;
+			}
+
+			int action = Snap(left.Take().Counts, right.Take().Counts, wantJump, down.Take().Counts);
+			last = new Decision(action, boss?.Attack ?? "none", boss?.Timer ?? 0f);
+			Recorder.OnDecision(action); // writes the step (s_t, a_t) when a fight is being recorded
+		}
+
+		/// <summary>
+		/// One key between decisions. It counts for a decision if it is held on the decision tick, or was newly pressed
+		/// since the last one (notes/DATA_PIPELINE.md), so a tap shorter than 3 ticks is not lost.
+		/// </summary>
+		sealed class Key
+		{
+			bool isDown, pressed;
+
+			public void Read(bool down)
+			{
+				if (down && !isDown)
+					pressed = true;
+				isDown = down;
+			}
+
+			/// <summary>Whether the key counts for this decision, and whether it was newly pressed. Starts a new window.</summary>
+			public (bool Counts, bool Pressed) Take()
+			{
+				var result = (isDown || pressed, pressed);
+				pressed = false;
+				return result;
+			}
+		}
+
+		/// <summary>Sets the four movement controls to one action from the table in notes/ACTION_SPACE.md.</summary>
+		void Press(int action)
+		{
+			Player.controlLeft = action is 1 or 4 or 7;
+			Player.controlRight = action is 2 or 5 or 8;
+			Player.controlJump = action is 3 or 4 or 5;
+			Player.controlDown = action is 6 or 7 or 8;
 		}
 
 		/// <summary>The snapping rules in notes/DATA_PIPELINE.md: Left and Right cancel, Jump beats Drop.</summary>

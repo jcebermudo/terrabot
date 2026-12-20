@@ -81,6 +81,10 @@ namespace TerrabotStateTracker
 			}
 
 			Player player = Main.LocalPlayer;
+			// With recording on, the recorder checks the arena first and opens the file. If it refuses, nothing spawns.
+			if (Recorder.Enabled && !Recorder.TryStart(preset, player))
+				return;
+
 			Clear(player);
 			Equip(player, 0, preset.Head);
 			Equip(player, 1, preset.Body);
