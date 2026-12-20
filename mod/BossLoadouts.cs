@@ -46,7 +46,7 @@ namespace TerrabotStateTracker
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.EaterofWorldsHead)),
 			new("Skeletron", NPCID.SkeletronHead, ItemID.ShadowHelmet, ItemID.ShadowScalemail, ItemID.ShadowGreaves,
 				ItemID.MoltenFury, ItemID.WoodenArrow, ItemID.HealingPotion, 300, WormAccessories,
-				p => NPC.SpawnSkeletron(p.whoAmI)),
+				p => SpawnAtNight(p, SpawnSkeletron)),
 			new("Wall of Flesh", NPCID.WallofFlesh, ItemID.NecroHelmet, ItemID.NecroBreastplate, ItemID.NecroGreaves,
 				ItemID.HellwingBow, ItemID.WoodenArrow, ItemID.HealingPotion, 400, WormAccessories,
 				p => NPC.SpawnWOF(p.Center)),
@@ -116,6 +116,13 @@ namespace TerrabotStateTracker
 			if (NPC.AnyNPCs(NPCID.Golem))
 				return;
 			NPC.SpawnBoss((int)player.Center.X, (int)player.Bottom.Y, NPCID.Golem, player.whoAmI);
+		}
+
+		static void SpawnSkeletron(Player player)
+		{
+			if (NPC.AnyNPCs(NPCID.SkeletronHead))
+				return;
+			NPC.SpawnBoss((int)player.Center.X, (int)player.Bottom.Y, NPCID.SkeletronHead, player.whoAmI);
 		}
 
 		static void SpawnAtNight(Player player, Action<Player> spawn)
