@@ -1,5 +1,8 @@
 """Checks for bc_model: left-right mirroring and bad-value detection. Run: .venv/bin/python test_bc_model.py"""
-from bc_model import ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, has_bad_value, mirror_observation
+import math
+
+from bc_model import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, ObservationEncoder, has_bad_value,
+                      mirror_observation)
 
 obs = {
     "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
@@ -30,4 +33,12 @@ assert has_bad_value({"player": {"vel_x": "NaN"}})
 assert has_bad_value({"entities": [{"rotation": "-Infinity"}]})
 assert has_bad_value({"entities": [{"rel_x": float("inf")}]})
 assert not has_bad_value({"encounter": {"boss_encounter_type": "plantera"}})
+# Rotation reaches the network as sine and cosine, not as the raw angle, so 3.1 and -3.1 rad look alike.
+encoder = ObservationEncoder.fit([obs, m])
+assert "rotation" not in encoder.entity_numeric_keys
+assert {"rotation_sin", "rotation_cos"} <= set(encoder.entity_numeric_keys)
+turned = lambda angle: {**obs, "entities": [{**obs["entities"][0], "rotation": angle}]}
+circle = ObservationEncoder.fit([turned(-math.pi + k * math.pi / 8) for k in range(16)])  # rotations all round
+gap = abs(circle.encode(turned(3.1))["entity_numeric"] - circle.encode(turned(-3.1))["entity_numeric"]).max()
+assert gap < 0.5, f"angles either side of pi must encode almost the same (raw angles would differ by ~3.4), got {gap}"
 print("bc_model ok")

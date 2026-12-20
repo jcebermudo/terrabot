@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
@@ -218,6 +219,16 @@ TERRAIN_CLASSES = 6       # tile classes '1'..'6' in the recording, 0..5 once en
 CLIP = 10.0               # scaled numbers are clipped to ±CLIP
 
 
+def with_angle_parts(entity: dict[str, Any]) -> dict[str, Any]:
+    """Adds rotation_sin and rotation_cos (notes/OBSERVATION_SPACE.md). A raw angle wraps: 3.1 and -3.1 rad face
+    almost the same way, and a spinning entity's angle grows without bound, so the network reads sine and cosine
+    instead. The raw rotation stays in the dict only for checkpoints made before this change."""
+    angle = entity.get("rotation")
+    if not _numeric(angle) or isinstance(angle, bool) or not math.isfinite(angle):
+        return entity
+    return {**entity, "rotation_sin": math.sin(angle), "rotation_cos": math.cos(angle)}
+
+
 def _numeric(value: Any) -> bool:
     """True for JSON numbers and booleans (booleans become 0.0 / 1.0)."""
     return isinstance(value, (int, float, bool)) and not isinstance(value, complex)
@@ -303,8 +314,8 @@ class ObservationEncoder:
                     elif _numeric(value):
                         numeric_paths.add((section, key))
             for entity in obs.get("entities", []):
-                for key, value in entity.items():
-                    if key in SKIPPED_FIELDS:
+                for key, value in with_angle_parts(entity).items():
+                    if key in SKIPPED_FIELDS or key == "rotation":  # the network reads rotation_sin/cos instead
                         continue
                     if key in ENTITY_CATEGORIES and isinstance(value, str):
                         entity_category_values[key].add(value)
@@ -330,7 +341,7 @@ class ObservationEncoder:
             if entities and keys:
                 entity_rows.append(np.array(
                     [[float(entity.get(key, 0.0)) if _numeric(entity.get(key, 0.0)) else 0.0 for key in keys]
-                     for entity in entities], dtype=np.float32))
+                     for entity in map(with_angle_parts, entities)], dtype=np.float32))
         if not fixed_rows:
             raise ValueError("no training observations to fit feature scales")
         state["fixed_mean"], state["fixed_std"] = _scales(np.stack(fixed_rows))
@@ -391,7 +402,7 @@ class ObservationEncoder:
         present = np.zeros_like(nums)
         cat_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in self.entity_cat_maps}
 
-        for i, entity in enumerate(entities):
+        for i, entity in enumerate(map(with_angle_parts, entities)):
             # Numbers. An entity only has the fields that apply to it (a projectile has no hp_fraction),
             # so `present` records which ones it had.
             for j, key in enumerate(self.entity_numeric_keys):
