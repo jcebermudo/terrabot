@@ -1,7 +1,7 @@
 """Train Terrabot's movement policy by copying recorded human play (behavioral cloning).
 
 Example:
-    python train_imitation.py --recordings "C:/Users/me/Documents/My Games/Terraria/tModLoader/TerrabotRecordings"
+    python train_behavioral_cloning.py --recordings "C:/Users/me/Documents/My Games/Terraria/tModLoader/TerrabotRecordings"
 
 main() loads the fights, splits them into train / validation / test, encodes every step (plus a left-right
 mirrored copy of each training step), then trains, saving the epoch with the lowest validation loss and the last.
@@ -18,7 +18,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from bc_model import (ACTION_LABELS, MIRROR_ACTION, SELF_MOTION_FIELDS, Episode, ObservationEncoder, TerrabotPolicy,
+from policy import (ACTION_LABELS, MIRROR_ACTION, SELF_MOTION_FIELDS, Episode, ObservationEncoder, TerrabotPolicy,
                       batch_samples, mirror_observation, read_recordings)
 
 # notes/DATA_PIPELINE.md §5: one training run only mixes fights recorded with the same setup.

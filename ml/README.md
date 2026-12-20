@@ -16,7 +16,7 @@ python -m pip install -e .
 Point the trainer at the `TerrabotRecordings` directory. It scans boss subfolders recursively and skips malformed or unsupported files with a message.
 
 ```powershell
-python train_imitation.py `
+python train_behavioral_cloning.py `
   --recordings "$env:USERPROFILE\OneDrive\Documents\My Games\Terraria\tModLoader\TerrabotRecordings" `
   --output checkpoints\behavioral_cloning.pt
 ```
@@ -38,7 +38,7 @@ The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + J
 
 ```python
 import torch
-from bc_model import ObservationEncoder, TerrabotPolicy, predict_action
+from policy import ObservationEncoder, TerrabotPolicy, predict_action
 
 checkpoint = torch.load("checkpoints/behavioral_cloning.pt", map_location="cpu", weights_only=True)
 encoder = ObservationEncoder(checkpoint["encoder"])

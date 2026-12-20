@@ -1,7 +1,7 @@
-"""Checks for bc_model: left-right mirroring and bad-value detection. Run: .venv/bin/python test_bc_model.py"""
+"""Checks for policy: left-right mirroring and bad-value detection. Run: .venv/bin/python test_policy.py"""
 import math
 
-from bc_model import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, ObservationEncoder, has_bad_value,
+from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, ObservationEncoder, has_bad_value,
                       mirror_observation)
 
 obs = {
@@ -55,4 +55,4 @@ labels = ObservationEncoder.fit([obs])
 assert labels.encode({**obs, "entities": [{"attack_state": "p2_spin"}]})["attack_state"][0] == 0
 assert labels.encode(obs)["attack_state"][0] != 0   # "dash" was in training
 assert labels.encode({**obs, "entities": [{"collision_shape": "beam"}]})["collision_shape"][0] == 0
-print("bc_model ok")
+print("policy ok")

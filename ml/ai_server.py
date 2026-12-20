@@ -16,7 +16,7 @@ from pathlib import Path
 
 import torch
 
-from bc_model import ObservationEncoder, TerrabotPolicy, has_bad_value, predict_action
+from policy import ObservationEncoder, TerrabotPolicy, has_bad_value, predict_action
 
 
 HERE = Path(__file__).resolve().parent
@@ -28,7 +28,7 @@ def main():
     parser.add_argument("--device", default="cpu", help="cpu or a PyTorch device such as cuda")
     args = parser.parse_args()
 
-    # Rebuild the encoder and network exactly as train_imitation.py saved them.
+    # Rebuild the encoder and network exactly as train_behavioral_cloning.py saved them.
     device = torch.device(args.device)
     checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
