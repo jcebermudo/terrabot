@@ -2,7 +2,7 @@
 
 The combat controller is the hardcoded part of Terrabot: it picks a target, aims, fires and heals. The learned policy only moves.
 
-Demos record the controller's behavior along with the human's movement, so freeze the controller before recording. Any rule change bumps `combat_controller_version` in `episode_meta`, and fights from different versions are never mixed in one training run.
+Demos record the controller's behavior along with the human's movement, so freeze the controller before recording. Any rule change bumps `mod_version` in `episode_meta`, and fights from different versions are never mixed in one training run.
 
 ## What the mod does today
 
@@ -40,16 +40,15 @@ To decide: the Eye of Cthulhu loadout (`pre_eoc_v1`) and its heal threshold.
 
 Recording starts from a panel button, one per boss. Clicking "Eye of Cthulhu":
 
-1. Runs the arena audit from `mod/Benchmark/` on the boss's arena (empty interior, exact platforms, campfires and lanterns in place). If it fails, the button refuses and shows what's wrong, for example "platform at height 12 is missing 3 tiles".
+1. Runs the arena audit from `mod/Benchmark/` on the boss's arena (empty interior, exact platforms, campfires and lanterns in place). If it fails, the button refuses to record and shows what's wrong, for example "platform at height 12 is missing 3 tiles". So every recording was made in an arena that passed, and no field records it. Not built yet.
 2. Opens a new recording in `data/recordings/eye-of-cthulhu/` and writes `episode_meta` (file naming and saving are in `DATA_PIPELINE.md`).
 3. Clears the arena: removes leftover enemies, projectiles and dropped items.
 4. Resets the player: full HP, all buffs and debuffs removed, no Potion Sickness.
 5. Gives the loadout.
 6. Sets the world flags to fixed values for this boss: Hardmode on or off, and which bosses count as defeated. One person's world state can't change another person's fights.
 7. Sets the time. For Eye of Cthulhu that is the start of night.
-8. Reseeds the game's random number generator (`Main.rand`) with a new seed, and writes that seed to `episode_meta` as `rng_seed`.
-9. Spawns the boss.
-10. Starts writing `step` lines.
+8. Spawns the boss.
+9. Starts writing `step` lines.
 
 World saving stays off while recording (see `DATA_PIPELINE.md`, section 7).
 

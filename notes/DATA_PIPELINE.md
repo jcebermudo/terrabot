@@ -81,7 +81,7 @@ Each line is one compact JSON object. The `"record_type"` field says which kind.
 
 ### Line 1: `episode_meta`
 
-Written once when the episode starts. `mod_version` is the mod's version plus its git commit. `world_id` is the world's unique ID (`Main.ActiveWorldFileData.UniqueId`), which stays the same across saves, unlike a hash of the `.wld` file. `arena_check` is the result of the arena audit run at episode start (see `COMBAT_CONTROLLER.md`). Screen size and zoom are logged for checking, since the combat controller is meant to ignore them (see `COMBAT_CONTROLLER.md`).
+Written once when the episode starts. `mod_version` is the mod's version from `build.txt`. Bump it whenever the combat controller or the recorded features change, since it is the only record of which code played. `world_id` is the world's unique ID (`Main.ActiveWorldFileData.UniqueId`), which stays the same across saves, unlike a hash of the `.wld` file. `arena_id` is the saved arena the player stood in when the fight started, or `null` if none. `auto_combat` says whether auto-combat was on, because a fight where the human aimed is different data. Screen size and zoom are logged for checking, since the combat controller is meant to ignore them (see `COMBAT_CONTROLLER.md`).
 
 ```json
 {
@@ -90,18 +90,16 @@ Written once when the episode starts. `mod_version` is the mod's version plus it
   "episode_id": "eye-of-cthulhu_jc_20261219T143205Z_7f3a",
   "boss": "eye-of-cthulhu",
   "player_id": "jc",
-  "mod_version": "0.4+a09c5f3",
+  "mod_version": "0.4",
   "world_id": "5c2e8f0a-41d3-4b7e-9a61-2f8d0c3e7b19",
-  "arena_check": "passed",
   "screen_width": 1920,
   "screen_height": 1080,
   "zoom": 1.0,
   "difficulty": "classic",
   "arena_id": "A",
   "world_seed": "terrabot_v1_seed001",
-  "rng_seed": 184467,
   "decision_cadence_ticks": 3,
-  "combat_controller_version": "v1.0",
+  "auto_combat": true,
   "loadout_id": "pre_eoc_v1"
 }
 ```
@@ -209,7 +207,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 - An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
 - There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
-- `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for replay checks and later feature experiments. They are not model inputs.
+- `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for checking recordings and for later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`
 
@@ -279,7 +277,7 @@ split = "train" if h < 8 else "val" if h == 8 else "test"
 - The same fight always lands in the same split, for everyone and on every machine. Scores from different runs and different people are measured on the same fights.
 - New fights get a split automatically, and old fights never move.
 - During training, frames from all `train` fights are shuffled together (`shuffle=True` in the `DataLoader`). That's safe because each fight is in only one split.
-- A training run uses only fights with the same `schema_version`, `combat_controller_version`, `mod_version` and `world_id`. The preprocessor rejects any fight that doesn't match.
+- A training run uses only fights with the same `schema_version`, `mod_version`, `world_id` and `auto_combat`. The preprocessor rejects any fight that doesn't match.
 
 ### Keeping only human frames (Phases 1 and 2)
 
@@ -333,7 +331,6 @@ Run these on the `.npz` files before training on a new batch of fights:
 - **Action balance.** Count how often each of the 9 actions appears. An action that never appears means a broken keybind. Idle, Left and Right will be the most common, so track accuracy for each action separately. If the model ignores rare actions, give them more weight in the loss.
 - **Frames with no entities.** Check that a frame with zero entities goes through `collate_fn` and the encoder without producing NaN gradients.
 - **Scales.** Count how often each normalized feature gets clipped at -5 or 5. A feature that is clipped often has a scale in `features.json` that is too small.
-- **Replay.** Reset the game with the fight's logged `rng_seed`, play back its `action_executed` values at 20 Hz, and check that the player follows the same path as in the log. If the boss AI turns out to use randomness other than `Main.rand`, run this check with the player alone in an empty arena.
 
 ## 7. Recording with several people
 
@@ -361,7 +358,7 @@ For each `.jsonl.gz` file, the script:
 
 1. Rejects it if its `episode_id` is already in the pool.
 2. Flags it if it has no `episode_summary`, and flags any leftover `.partial` file.
-3. Flags it if its `world_id`, `mod_version`, `schema_version` or `combat_controller_version` doesn't match the current setup, or if its `arena_check` isn't `passed`.
+3. Flags it if its `world_id`, `mod_version` or `schema_version` doesn't match the current setup.
 4. Copies accepted files into `data/recordings/<boss>/`.
 
 When it's done, it prints how many fights there are per boss and per player.
