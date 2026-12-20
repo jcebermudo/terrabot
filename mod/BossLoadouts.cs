@@ -30,6 +30,10 @@ namespace TerrabotStateTracker
 		};
 		static readonly int[] MechanicalAccessories = {
 			ItemID.LightningBoots, ItemID.RangerEmblem, ItemID.HarpyWings,
+			ItemID.WormScarf, ItemID.MagicQuiver
+		};
+		static readonly int[] PlanteraAccessories = {
+			ItemID.LightningBoots, ItemID.RangerEmblem, ItemID.HarpyWings,
 			ItemID.WormScarf, ItemID.BandofRegeneration
 		};
 		static readonly int[] LateAccessories = {
@@ -60,7 +64,7 @@ namespace TerrabotStateTracker
 				ItemID.DaedalusStormbow, ItemID.HolyArrow, ItemID.HealingPotion, 400, MechanicalAccessories,
 				p => SpawnAtNight(p, target => NPC.SpawnOnPlayer(target.whoAmI, NPCID.SkeletronPrime))),
 			new("Plantera", NPCID.Plantera, ItemID.HallowedHelmet, ItemID.HallowedPlateMail, ItemID.HallowedGreaves,
-				ItemID.Megashark, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 450, MechanicalAccessories,
+				ItemID.Megashark, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 450, PlanteraAccessories,
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.Plantera)),
 			new("Golem", NPCID.GolemHead, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
 				ItemID.VenusMagnum, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
