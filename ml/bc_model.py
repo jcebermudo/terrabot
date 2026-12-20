@@ -126,9 +126,10 @@ BAD_NUMBERS = {"NaN", "Infinity", "-Infinity"}
 
 
 def has_bad_value(value: Any) -> bool:
-    """True if a NaN or infinite number appears anywhere in value (as the mod's strings or as floats)."""
+    """True if a NaN or infinite number appears in a field the model reads (as the mod's strings or as floats).
+    Debug and clock fields (SKIPPED_FIELDS) are ignored: a NaN there must not block a step the model can use."""
     if isinstance(value, dict):
-        return any(has_bad_value(item) for item in value.values())
+        return any(has_bad_value(item) for key, item in value.items() if key not in SKIPPED_FIELDS)
     if isinstance(value, list):
         return any(has_bad_value(item) for item in value)
     if isinstance(value, float):
@@ -198,10 +199,6 @@ ENTITY_CATEGORIES = {
     "individual_phase": 8,
     "attack_state": 8,
 }
-ENTITY_FIXED_VOCABULARIES = {
-    "entity_category": ("boss", "boss_part", "minion", "projectile", "hazard"),
-    "collision_shape": ("rectangle", "beam"),
-}
 
 # Recorded only for checking recordings. notes/DATA_PIPELINE.md says they are not model inputs.
 DEBUG_FIELDS = {"abs_x", "abs_y", "raw_buff_ids", "raw_buff_times", "raw_ai", "entity_id", "name"}
@@ -234,13 +231,21 @@ def _numeric(value: Any) -> bool:
     return isinstance(value, (int, float, bool)) and not isinstance(value, complex)
 
 
-def _scales(rows: np.ndarray) -> tuple[list[float], list[float]]:
+def _scales(rows: np.ndarray, missing_is_nan: bool = False) -> tuple[list[float], list[float]]:
     """Mean and std of each column, summed in float64 so a constant column's mean is exact.
 
     A column that never varied in training gets std = infinity, so it always encodes as 0. The network never
-    learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to ±CLIP."""
-    std = rows.std(axis=0, dtype=np.float64)
-    return rows.mean(axis=0, dtype=np.float64).tolist(), np.where(std < 1e-4, np.inf, std).tolist()
+    learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to ±CLIP.
+
+    missing_is_nan: NaN marks a missing value (an entity without that field), left out of that column's mean and
+    std, as encode() leaves it out with the present mask. Counting it as 0 would skew sparse fields: a beam_length
+    present on 1% of entities would get a mean near 0 and every real beam would clip to +CLIP."""
+    rows = rows.astype(np.float64)
+    present = ~np.isnan(rows) if missing_is_nan else np.ones(rows.shape, dtype=bool)
+    count = present.sum(axis=0)
+    mean = np.where(present, rows, 0.0).sum(axis=0) / np.maximum(count, 1)
+    std = np.sqrt((np.where(present, rows - mean, 0.0) ** 2).sum(axis=0) / np.maximum(count, 1))
+    return mean.tolist(), np.where((std < 1e-4) | (count == 0), np.inf, std).tolist()
 
 
 class ObservationEncoder:
@@ -302,7 +307,9 @@ class ObservationEncoder:
         numeric_paths: set[tuple[str, str]] = set()
         category_values = {path: set(FIXED_VOCABULARIES.get(path, ())) for path in FIXED_CATEGORIES}
         entity_numeric_keys: set[str] = set()
-        entity_category_values = {key: set(ENTITY_FIXED_VOCABULARIES.get(key, ())) for key in ENTITY_CATEGORIES}
+        # Entity labels come only from the data: each one gets a trained embedding row, so a label never seen in
+        # training (say, a "beam" hazard) must stay unknown (ID 0, the zero row) rather than get an untrained one.
+        entity_category_values: dict[str, set[str]] = {key: set() for key in ENTITY_CATEGORIES}
         for obs in observations:
             for section in SCALAR_SECTIONS:
                 for key, value in obs.get(section, {}).items():
@@ -338,16 +345,16 @@ class ObservationEncoder:
         for obs in scale_observations:
             fixed_rows.append(layout.fixed_raw(obs))
             entities = obs.get("entities", [])
-            if entities and keys:
+            if entities and keys:  # NaN marks a field the entity doesn't have
                 entity_rows.append(np.array(
-                    [[float(entity.get(key, 0.0)) if _numeric(entity.get(key, 0.0)) else 0.0 for key in keys]
+                    [[float(entity[key]) if _numeric(entity.get(key)) else np.nan for key in keys]
                      for entity in map(with_angle_parts, entities)], dtype=np.float32))
         if not fixed_rows:
             raise ValueError("no training observations to fit feature scales")
         state["fixed_mean"], state["fixed_std"] = _scales(np.stack(fixed_rows))
         state["entity_mean"], state["entity_std"] = [0.0] * len(keys), [1.0] * len(keys)  # no entities: leave as is
         if entity_rows:
-            state["entity_mean"], state["entity_std"] = _scales(np.concatenate(entity_rows))
+            state["entity_mean"], state["entity_std"] = _scales(np.concatenate(entity_rows), missing_is_nan=True)
         return cls(state)
 
     def to_state(self) -> dict[str, Any]:

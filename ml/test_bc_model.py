@@ -33,6 +33,7 @@ assert has_bad_value({"player": {"vel_x": "NaN"}})
 assert has_bad_value({"entities": [{"rotation": "-Infinity"}]})
 assert has_bad_value({"entities": [{"rel_x": float("inf")}]})
 assert not has_bad_value({"encounter": {"boss_encounter_type": "plantera"}})
+assert not has_bad_value({"entities": [{"raw_ai": ["NaN", 0.0]}], "player": {"abs_x": "Infinity"}})  # not inputs
 # Rotation reaches the network as sine and cosine, not as the raw angle, so 3.1 and -3.1 rad look alike.
 encoder = ObservationEncoder.fit([obs, m])
 assert "rotation" not in encoder.entity_numeric_keys
@@ -41,4 +42,17 @@ turned = lambda angle: {**obs, "entities": [{**obs["entities"][0], "rotation": a
 circle = ObservationEncoder.fit([turned(-math.pi + k * math.pi / 8) for k in range(16)])  # rotations all round
 gap = abs(circle.encode(turned(3.1))["entity_numeric"] - circle.encode(turned(-3.1))["entity_numeric"]).max()
 assert gap < 0.5, f"angles either side of pi must encode almost the same (raw angles would differ by ~3.4), got {gap}"
+# A field only some entities have is scaled over those entities: a typical beam encodes near 0, not clipped.
+boss = {"rel_x": 1.0}
+beams = [{"rel_x": 2.0, "beam_length": 48.0 + i} for i in range(5)]
+sparse = ObservationEncoder.fit([{**obs, "entities": [boss] * 95 + beams}])
+column = sparse.entity_numeric_keys.index("beam_length")
+beam_in = sparse.encode({**obs, "entities": [{"rel_x": 0.0, "beam_length": 50.0}]})["entity_numeric"][0, column]
+assert abs(beam_in) < 0.5, f"a typical beam_length must encode near 0, got {beam_in}"
+
+# A label with no training example is "unknown" (ID 0), never an untrained embedding row.
+labels = ObservationEncoder.fit([obs])
+assert labels.encode({**obs, "entities": [{"attack_state": "p2_spin"}]})["attack_state"][0] == 0
+assert labels.encode(obs)["attack_state"][0] != 0   # "dash" was in training
+assert labels.encode({**obs, "entities": [{"collision_shape": "beam"}]})["collision_shape"][0] == 0
 print("bc_model ok")

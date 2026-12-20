@@ -55,6 +55,7 @@ def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list
             raise SystemExit(f"No fights against {', '.join(bosses)}; recorded bosses: {', '.join(sorted(fights_per_boss))}")
 
     # Zenith wins are short fights with little dodging; copying them teaches the policy to stand still.
+    # "zenith" matches the internal name the recorder saves and the English display name older recordings used.
     if not keep_zenith:
         zenith = [episode for episode in episodes
                   if any("zenith" in str(weapon).lower() for weapon in episode.summary.get("weapons_used", []))]
@@ -277,10 +278,11 @@ def main():
     val_ids = sorted({episode.metadata["episode_id"] for episode, _ in val_rows})
     bosses = sorted({episode.metadata["boss"] for episode in episodes})
 
-    # 3. Encode. The layout comes from train + validation steps, the scales from train steps only (and their
-    # mirrored copies, which centre the left-right fields). Validation stays real fights only.
+    # 3. Encode. Layout and scales come from training steps only (scales also from their mirrored copies, which
+    # centre the left-right fields): a label seen only in validation must map to "unknown" (ID 0), not to an
+    # embedding row that was never trained. Validation stays real fights only.
     train_obs = [step["observation"] for _, step in train_rows]
-    encoder = ObservationEncoder.fit(train_obs + [step["observation"] for _, step in val_rows],
+    encoder = ObservationEncoder.fit(train_obs,
                                      scale_observations=chain(train_obs, map(mirror_observation, train_obs))
                                      if args.mirror else train_obs)
     train_samples = encode_rows(train_rows, encoder, mirror=args.mirror)
