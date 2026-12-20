@@ -23,7 +23,9 @@ namespace TerrabotStateTracker
 		const float TextScale = 0.7f;
 		const int Pad = PanelKit.Pad;
 		const int Cell = 5;                // pixels per terrain tile
-		const int MaxEntities = 8;         // the nearest ones; the rest are counted
+		// The panel shows only the 8 nearest entities and counts the rest, so it fits on screen.
+		// The recording writes ALL of them (notes/DATA_PIPELINE.md, "step").
+		const int MaxEntities = 8;
 		const int EntityLineChars = 46;    // wrap entity fields at about this many characters
 		static readonly DraggablePanel panel = new(new Point(240, 80));
 
