@@ -12,7 +12,6 @@ namespace TerrabotStateTracker
 		public static Fields Read(Player p, NPC target) => new() {
 			{ "attack_damage",           p.GetWeaponDamage(p.HeldItem) },               // damage per hit, all bonuses included
 			{ "projectile_speed",        ProjectileSpeed(p) },                          // tiles/tick, see ProjectileSpeed
-			{ "effective_weapon_range",  null },                                        // tiles; one number per loadout, not set yet
 			{ "attack_cooldown",         Math.Max(p.itemTime, p.itemAnimation) / Tps }, // seconds until the weapon can be used again
 			{ "ready_to_attack",         p.itemTime == 0 },
 			{ "selected_target_rel_x",   TargetOffset(p, target).X },                   // tiles, 0 without a target

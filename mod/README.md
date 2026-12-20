@@ -234,10 +234,6 @@ Each section of the spec has its own file in `State/Features/`. The files are nu
 
 `EncounterTracker` runs every tick, even while the viewer is closed, so the fight's start time and health are right when the viewer opens.
 
-Not shown yet:
-
-- `effective_weapon_range` shows `n/a`. It is meant to be a fixed number per loadout, and the loadouts don't have one yet.
-
 ### Boss phase, attack and timer
 
 Every boss and boss part in the entity list also shows `individual_phase`, `attack_state` and `attack_state_timer`, next to `raw_ai`. `State/Bosses/` makes them:

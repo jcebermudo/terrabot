@@ -158,7 +158,6 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
       "attack_damage": 18,
       "projectile_speed": 0.65,
       "knockback": 2.0,
-      "effective_weapon_range": 45.0,
       "attack_cooldown": 0.12,
       "ready_to_attack": false,
       "selected_target_rel_x": 14.5,

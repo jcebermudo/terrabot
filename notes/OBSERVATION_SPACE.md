@@ -72,7 +72,6 @@ These tell the movement policy where to stand so the combat controller (see `COM
 | --- | --- | --- |
 | `attack_damage` | Damage per hit of the held weapon, including Wrath, Rage, Archery and armor bonuses. | `player.GetWeaponDamage(heldItem)`. |
 | `projectile_speed` | Speed of the player's bullets, arrows and other projectiles. | Tiles/tick: the shot speed from `Player.PickAmmo` (weapon speed plus ammo speed, Archery, Magic Quiver), times `1 + extraUpdates` of the projectile fired, / 16. `0` when the weapon fires nothing. |
-| `effective_weapon_range` | Distance from which the weapon reliably hits. | Tiles. A fixed number set per loadout. |
 | `attack_cooldown` | Time until the next shot or swing. | Seconds: `max(player.itemTime, player.itemAnimation) / 60`. |
 | `ready_to_attack` | Whether the weapon can fire on this tick. | Binary: `player.itemTime == 0`. |
 | `selected_target_rel_x`, `selected_target_rel_y` | Where the controller's chosen target is, relative to the player. | Tiles. `0` when there is no target. |
