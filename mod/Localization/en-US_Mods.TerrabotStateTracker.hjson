@@ -11,15 +11,5 @@ Configs: {
 			Label: Player Id
 			Tooltip: ""
 		}
-
-		Folder: {
-			Label: Folder
-			Tooltip: ""
-		}
-
-		SafePlayerId: {
-			Label: Safe Player Id
-			Tooltip: ""
-		}
 	}
 }

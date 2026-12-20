@@ -2,6 +2,7 @@ using System;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
@@ -27,6 +28,7 @@ namespace TerrabotStateTracker
 		public string PlayerId;
 
 		/// <summary>The recording folder, with "~" expanded to the home folder.</summary>
+		[JsonIgnore] // worked out from the settings above, not a setting itself
 		public string Folder
 		{
 			get {
@@ -38,6 +40,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>PlayerId with only lowercase letters, digits and "-", since "_" separates the parts of a file name.</summary>
+		[JsonIgnore] // worked out from the settings above, not a setting itself
 		public string SafePlayerId
 		{
 			get {
