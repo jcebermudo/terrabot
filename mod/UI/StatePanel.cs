@@ -102,6 +102,7 @@ namespace TerrabotStateTracker
 			AddSection(context, "Combat context", CombatFeatures.Read(p, target));
 			AddSection(context, "Boss and encounter context", EncounterFeatures.Read());
 			AddSection(context, "Environment context", EnvironmentFeatures.Read(p));
+			AddSection(context, "Action (label, not a model input)", ActionTracker.Read());
 
 			var entity = new List<Line> { new($"Entities ({entities.Count})", Section: true) };
 			foreach (Fields e in entities.Take(MaxEntities))
