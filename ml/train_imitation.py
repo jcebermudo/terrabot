@@ -118,10 +118,18 @@ def main():
         print(f"SKIP {path}: {error}")
     if not episodes:
         raise SystemExit(f"No valid completed v1.0 recordings found under {args.recordings}")
+    # Behavioral cloning copies the human only: steps the AI drove would teach the policy its own (lagged) choices.
+    agent_steps = 0
+    for episode in episodes:
+        human = [step for step in episode.steps if step.get("action_source") == "human"]
+        agent_steps += len(episode.steps) - len(human)
+        episode.steps = human
+    if agent_steps:
+        print(f"Dropped {agent_steps} non-human steps (action_source != 'human')")
     if any(len(episode.steps) < 2 for episode in episodes):
         episodes = [episode for episode in episodes if len(episode.steps) >= 2]
     if not episodes:
-        raise SystemExit("No recordings have enough steps for a train/validation split")
+        raise SystemExit("No recordings have enough human steps for a train/validation split")
 
     train_rows, val_rows, single_episode_split = split_episodes(episodes, args.validation_fraction, args.seed)
     if not train_rows or not val_rows:
