@@ -102,11 +102,14 @@ namespace TerrabotStateTracker
 			: TargetPicker.IsBossPart(npc) ? "boss_part"
 			: "minion";
 
-		/// <summary>Parts that share health (worm segments, Wall of Flesh eyes) store it on the owner NPC, found through realLife.</summary>
+		/// <summary>
+		/// Parts that share health (worm segments, Wall of Flesh eyes) store it on the owner NPC, found through realLife.
+		/// A destroyed Moon Lord part reads 0, because the game refills its life.
+		/// </summary>
 		static float HpFraction(NPC npc)
 		{
 			NPC owner = npc.realLife >= 0 ? Main.npc[npc.realLife] : npc;
-			return (float)Math.Max(0, owner.life) / Math.Max(1, owner.lifeMax);
+			return MoonLordState.IsDestroyed(owner) ? 0f : (float)Math.Max(0, owner.life) / Math.Max(1, owner.lifeMax);
 		}
 
 		static bool IsBeam(Projectile proj) => BeamProjectiles.Contains(proj.type);

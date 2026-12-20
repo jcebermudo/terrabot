@@ -34,6 +34,16 @@ namespace TerrabotStateTracker
 			return (phase, attack);
 		}
 
+		/// <summary>
+		/// A hand, head or core that has been "destroyed". The game does not kill it. It refills the part's life to full
+		/// and sets ai[0] (-2 for hands and head, 2 or more for the core), so life says nothing once this is true.
+		/// </summary>
+		public static bool IsDestroyed(NPC npc) => npc.type switch {
+			NPCID.MoonLordHand or NPCID.MoonLordHead => npc.ai[0] == -2f,
+			NPCID.MoonLordCore => npc.ai[0] >= 2f,
+			_ => false,
+		};
+
 		static string Core(int state) => state switch {
 			-1 => "spawn_intro",
 			0 => "shielded",
