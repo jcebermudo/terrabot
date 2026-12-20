@@ -199,6 +199,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
   },
   "action_executed": 5,
   "action_source": "human",
+  "auto_combat": true,
   "terminated": false,
   "truncated": false
 }
@@ -207,6 +208,7 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 - An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
 - There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
+- `auto_combat` is whether auto-combat was on for this step. The meta line's `auto_combat` is the setting when the fight started; training drops steps recorded after it was switched, since they are different data.
 - `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for checking recordings and for later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`
@@ -225,7 +227,7 @@ Written once when the fight ends. The outcomes and how they map to `terminated` 
 }
 ```
 
-`weapons_used` lists every damaging item used in the fight, so a fight won with the loadout's backup Zenith can be filtered out. `timing_errors` counts steps that weren't exactly 3 ticks after the one before. A clean fight has 0.
+`weapons_used` lists every damaging item used in the fight, so a fight won with the loadout's backup Zenith can be filtered out. `train_imitation.py` skips those fights unless given `--keep-zenith`. `timing_errors` counts steps that weren't exactly 3 ticks after the one before. A clean fight has 0.
 
 ## 4. Offline preprocessing (`.jsonl.gz` to `.npz`)
 

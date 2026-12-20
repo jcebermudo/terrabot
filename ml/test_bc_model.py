@@ -1,0 +1,33 @@
+"""Checks for bc_model: left-right mirroring and bad-value detection. Run: .venv/bin/python test_bc_model.py"""
+from bc_model import ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, has_bad_value, mirror_observation
+
+obs = {
+    "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
+    "combat": {"selected_target_rel_x": -9.0, "selected_target_rel_y": 3.0},
+    "entities": [{"rel_x": 5.0, "rel_y": -2.0, "vel_x": -0.1, "rotation": 0.5, "attack_state": "dash"}],
+    "terrain_33x33": ("1" + "2" * (TERRAIN_SIZE - 1)) * TERRAIN_SIZE,  # every row starts with a '1' on the left
+}
+m = mirror_observation(obs)
+
+# Horizontal fields flip, everything else is untouched.
+assert m["player"] == {"vel_x": -0.25, "vel_y": -0.1, "frac_tile_x": 0.8, "hp_fraction": 0.9}
+assert m["combat"] == {"selected_target_rel_x": 9.0, "selected_target_rel_y": 3.0}
+assert m["entities"] == [{"rel_x": -5.0, "rel_y": -2.0, "vel_x": 0.1, "rotation": -0.5, "attack_state": "dash"}]
+assert m["terrain_33x33"] == ("2" * (TERRAIN_SIZE - 1) + "1") * TERRAIN_SIZE  # the '1' is now on the right
+assert obs["player"]["vel_x"] == 0.25, "the original must not change"
+
+# Mirroring twice gives back the original (frac_tile_x up to float rounding).
+twice = mirror_observation(m)
+twice["player"]["frac_tile_x"] = round(twice["player"]["frac_tile_x"], 9)
+assert twice == obs
+
+# Left and Right swap in every action; Idle, Jump and Drop stay.
+for action, mirrored in enumerate(MIRROR_ACTION):
+    assert ACTION_LABELS[mirrored] == ACTION_LABELS[action].replace("Left", "<").replace("Right", "Left").replace("<", "Right")
+# NaN and infinity, as the mod's strings or as floats, anywhere in an observation.
+assert not has_bad_value(obs)
+assert has_bad_value({"player": {"vel_x": "NaN"}})
+assert has_bad_value({"entities": [{"rotation": "-Infinity"}]})
+assert has_bad_value({"entities": [{"rel_x": float("inf")}]})
+assert not has_bad_value({"encounter": {"boss_encounter_type": "plantera"}})
+print("bc_model ok")

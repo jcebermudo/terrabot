@@ -154,6 +154,7 @@ namespace TerrabotStateTracker
 			["observation"] = observation,
 			["action_executed"] = action,
 			["action_source"] = source,
+			["auto_combat"] = AutoCombat.Enabled, // per step: auto-combat can be switched mid-fight
 			["terminated"] = false, // the last step gets its real flags in Finish
 			["truncated"] = false,
 		};
