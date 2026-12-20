@@ -301,6 +301,8 @@ The Enemies button on the panel. It starts at `OFF`. When it reads `OFF`:
 
 Whatever the switch says, town NPC shots (the Guide's arrows and the like) are removed in their first update while a boss is alive (`TownNpcShots`). The Guide still plays his bow animation, but no arrow comes out. Otherwise the Guide damages the boss and kills its minions, which changes the fight's length and the HP the recording sees. Town NPCs that attack by swinging aren't covered; the benchmark world has none.
 
+Also whatever the switch says, bosses drop nothing (`NoBossLoot`): no items, boss bags, coins, healing potions or hearts from the boss or its parts, or from anything killed while a boss is alive. Hearts from minions would otherwise heal you mid-fight, so your HP in a recording would depend on lucky drops. The boss still dies normally, so wins are still detected.
+
 The switch works in singleplayer only. It is not synced to a server.
 
 ### No lunar event
