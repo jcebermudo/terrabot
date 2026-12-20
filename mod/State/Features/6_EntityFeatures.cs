@@ -48,7 +48,12 @@ namespace TerrabotStateTracker
 			// NPCs only
 			f.Add("hp_fraction",        HpFraction(npc));                        // 0 to 1; parts that share HP read it from the owner
 			f.Add("is_damageable",      npc.CanBeChasedBy());
-			// Boss phase and attack (individual_phase, attack_state, attack_state_timer): not decoded yet, see raw_ai
+			// Bosses and boss parts only, decoded in State/Bosses
+			if (BossStateTracker.Get(npc) is { } boss) {
+				f.Add("individual_phase",     boss.Phase);
+				f.Add("attack_state",         boss.Attack);
+				f.Add("attack_state_timer",   boss.Timer);                             // seconds since attack_state last changed
+			}
 			// Debug only, not model inputs
 			f.Add("entity_id",          npc.whoAmI);
 			f.Add("name",               npc.FullName);

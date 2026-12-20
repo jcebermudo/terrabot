@@ -71,6 +71,10 @@ mod/
 ├── State/
 │   ├── Fields.cs               a section's feature names and values, and the unit constants
 │   ├── EncounterTracker.cs     follows the boss fight every tick: which boss, start time, health left
+│   ├── Bosses/                 turns a boss's raw ai[] numbers into phase, attack and attack timer
+│   │   ├── BossDecoder.cs          picks the boss file by NPC type and holds the shared helpers
+│   │   ├── BossStateTracker.cs     decodes every boss NPC each tick and times how long its attack has lasted
+│   │   └── <Boss>State.cs          one file per boss, with its rules from notes/BOSS_AI.md
 │   └── Features/               one file per section of notes/OBSERVATION_SPACE.md
 │       ├── 1_MovementFeatures.cs       player physics and movement (spec A.1)
 │       ├── 2_SurvivabilityFeatures.cs  survivability, buffs and debuffs (A.2)
@@ -233,7 +237,17 @@ Each section of the spec has its own file in `State/Features/`. The files are nu
 Not shown yet:
 
 - `effective_weapon_range` shows `n/a`. It is meant to be a fixed number per loadout, and the loadouts don't have one yet.
-- The decoded boss fields `individual_phase`, `attack_state` and `attack_state_timer` are left out. Each boss needs its `ai[]` slots checked first. `raw_ai` is shown instead.
+
+### Boss phase, attack and timer
+
+Every boss and boss part in the entity list also shows `individual_phase`, `attack_state` and `attack_state_timer`, next to `raw_ai`. `State/Bosses/` makes them:
+
+- Each boss has its own file with a short `switch` from its `ai[]` numbers to names. The rules and line references are in `notes/BOSS_AI.md`, Classic mode only.
+- A part reports its boss's phase. Worm segments, Destroyer segments and clones report the head's or the real boss's attack.
+- A value the notes don't cover (an Expert-only state, for example) shows as `unknown`.
+- `attack_state_timer` is the seconds since `attack_state` last changed. `BossStateTracker` counts it every tick, because many attacks end on a position check and no `ai[]` slot counts their time.
+- Not decoded: the Eater of Worlds' despawn dive, the Wall of Flesh's 30% and 20% leech tiers and Plantera's one-tick tentacle spawn.
+- None of it has been checked in-game yet.
 
 ## Enemy filter
 

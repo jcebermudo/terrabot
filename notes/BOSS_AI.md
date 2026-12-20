@@ -17,10 +17,11 @@ On this Mac, prefix the `ilspycmd` lines with `DOTNET_ROOT=$HOME/.dotnet DOTNET_
 - Each boss uses its four `ai[]` slots in its own way. Most keep the phase in one slot and the attack in another, but the Eater of Worlds, the Destroyer, Plantera and the Wall of Flesh's eyes keep their state in `localAI`. Those `localAI` values only update in singleplayer or on the server, which is how the bot runs.
 - A slot can mean different things in different states. For example, the Eye of Cthulhu's `ai[2]` is a timer while it hovers and a spin speed while it transforms.
 - Several attacks end on a position check, not a timer (Skeletron's and Skeletron Prime's arms, for example). No slot counts their time.
-- Because of the two points above, the proposal (not yet decided) is to compute `attack_state_timer` as seconds since `attack_state` last changed, counted by the mod. `OBSERVATION_SPACE.md` currently says to read it from `ai[]` timer slots.
+- Because of the two points above, `attack_state_timer` is the seconds since `attack_state` last changed, counted by the mod (`BossStateTracker`), not read from a slot.
 - Destroyed Moon Lord hands and the head refill `life` to `lifeMax` and set `ai[0] = -2`; the dying core sets `ai[0] = 2`. Health tracking must count those parts as 0, which `EncounterTracker` and the entity `hp_fraction` do not do yet.
 - Expert-only attacks that never happen in Classic: the Eye of Cthulhu's phase-2 rapid dashes, the Eater of Worlds' Vile Spit and the Lunatic Cultist's Ancient Doom.
 - Projectile damage values are the raw argument each AI passes to `NewProjectile`. In Classic, `GetAttackDamage_ForProjectiles(normal, expert)` returns `normal` (L1957-1965). Not checked: whether damage to the player is scaled elsewhere.
+- `Main.IsItDay()` is `Main.dayTime`, except that it is always false in remix worlds (tModLoader docs). The Eye, the Twins, Skeletron and Skeletron Prime use it for fleeing or enraging.
 - Mechdusa (`IsMechQueenUp`) branches in the Twins, the Destroyer and Skeletron Prime are left out. Mechdusa only spawns when `remixWorld || getGoodWorld` (L14831). Not checked: every other place `mechQueen` could be set (L28310 sets it from an NPC with `ai[3] != 0`, the Mechdusa spawn path at L92274).
 
 ## Eye of Cthulhu (NPC 4)
@@ -85,7 +86,6 @@ Unreachable in Classic, but map them to `unknown` so the decoder does not crash:
 - Normalized timer: `ai[2] / end`, or `ai[1] / 100` in transform.
 
 ### Open questions
-- `Main.IsItDay()` is defined in `Main`, which is not in the decompiled files. Guess: it is `Main.dayTime` (possibly flipped in special seeds). It controls fleeing (L20541).
 - What removes the eye after `EncourageDespawn` (the `timeLeft` countdown) is outside this AI code. Not traced.
 - Phase-1 contact damage and defense are not set in this block; they come from `SetDefaults`. Phase-2 values (defense 0, damage 23 before strength scaling) are from L20899-20915.
 
@@ -228,7 +228,6 @@ Order per hand: 0, 1, 2, 3, 4, 5, then 0 again. Hand B leaves idle after 150 tic
 - Hand states 1, 2, 4, 5: no timer; they end on position checks and `ai[3]` stays 0. Our code must count ticks itself if a timer is wanted.
 
 ### Open questions
-- Same `Main.IsItDay()` guess as Eye of Cthulhu; it controls the enrage (L22360).
 - Hand durations for states 1, 2, 4, 5 are guesses: they end on position checks and the head keeps moving.
 - `swipe` ends only when the hand passes the player in its X direction; if vx were exactly 0 it would never end. Not seen as a real case.
 - Head `ai[1]` = 2 and 3 look permanent: no code sets them back to 0. If the player comes back after the head went to 3, it still despawns.
@@ -659,7 +658,6 @@ PrimeLaser (131):
 - Bomb damage and arc: the damage argument is 0 (L29349). The damage and gravity `BombSkeletronPrime` (102) gives itself were not traced. "Mostly up and outward" is read from the aim vector (away from the rest point below the head).
 - Dead code: saw `ai[2]==5` (L28913) and laser `ai[2]==3` (L29447) are never set by any code found.
 - Vice swipe can stall: state 5 ends only when the vice is left of player.X-100 (L29184). If that never happens, the 99 return (more than 800 px from the rest point) is the only way out.
-- Guess: `Main.IsItDay()` equals `Main.dayTime` in a normal world. Its body is not in this file.
 
 ## Plantera (NPC 262, 263, 264)
 
