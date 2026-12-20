@@ -49,7 +49,7 @@ def main():
     if args.host not in ("127.0.0.1", "localhost", "::1"):
         parser.error("the inference server must bind to loopback only")
     device = torch.device(args.device)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=False)
+    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
         raise SystemExit(f"Unsupported policy checkpoint: {args.checkpoint}")
     encoder = ObservationEncoder(checkpoint["encoder"])
