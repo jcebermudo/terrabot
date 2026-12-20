@@ -66,7 +66,7 @@ namespace TerrabotStateTracker
 				ItemID.VenusMagnum, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
 				SpawnGolem),
 			new("Lunatic Cultist", NPCID.CultistBoss, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
-				ItemID.Xenopopper, ItemID.MusketBall, ItemID.GreaterHealingPotion, 500, LateAccessories,
+				ItemID.Xenopopper, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.CultistBoss)),
 			new("Moon Lord", NPCID.MoonLordHead, ItemID.ShroomiteMask, ItemID.ShroomiteBreastplate, ItemID.ShroomiteLeggings,
 				ItemID.VortexBeater, ItemID.ChlorophyteBullet, ItemID.GreaterHealingPotion, 500, LateAccessories,

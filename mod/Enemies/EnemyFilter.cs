@@ -36,7 +36,16 @@ namespace TerrabotStateTracker
 
 		static bool ShouldRemove(NPC npc) =>
 			Disabled && !npc.townNPC && !npc.friendly && npc.catchItem == 0
-			&& npc.type != NPCID.TargetDummy && !BossAlive();
+			&& npc.type != NPCID.TargetDummy && !IsCultistDragonPart(npc) && !BossAlive();
+
+		/// <summary>Keep every segment's AI running so the Phantasm Dragon chain stays linked and moves together.</summary>
+		static bool IsCultistDragonPart(NPC npc) =>
+			npc.type == NPCID.CultistDragonHead
+			|| npc.type == NPCID.CultistDragonBody1
+			|| npc.type == NPCID.CultistDragonBody2
+			|| npc.type == NPCID.CultistDragonBody3
+			|| npc.type == NPCID.CultistDragonBody4
+			|| npc.type == NPCID.CultistDragonTail;
 
 		/// <summary>No natural spawns while disabled.</summary>
 		public override void EditSpawnPool(IDictionary<int, float> pool, NPCSpawnInfo spawnInfo)

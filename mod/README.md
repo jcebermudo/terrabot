@@ -13,6 +13,9 @@ A tModLoader mod for the Terrabot project. It adds four things to Terraria:
 
 One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
+The Lunatic Cultist spawner does not start the Lunar Apocalypse when the Cultist dies. The Cultist can still be defeated normally.
+
+
 ## Setup
 
 1. Install tModLoader (Steam) and launch it once.
