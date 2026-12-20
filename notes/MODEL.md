@@ -26,7 +26,7 @@ Decisions happen every 3rd tick. For decision tick $t$:
 3. **Choose the action.**
    - Actor: encodes entities and terrain, concatenates them with the fixed features, runs the Actor MLP and samples $a_t \in \{0..8\}$.
    - Critic (PPO only): runs its own encoders and MLP to get $V(s_t)$ for GAE.
-4. **Act (in `SetControls` on ticks $t$, $t+1$ and $t+2$).** The movement action is held for 3 ticks. The combat controller runs on every tick: it moves the cursor onto the target, presses Use, and heals when HP is low. Terraria advances to $s_{t+1}$ and the mod logs the raw reward events.
+4. **Act (in `SetControls` on ticks $t$, $t+1$ and $t+2$).** The movement action is held for 3 ticks. The combat controller runs on every tick: it moves the cursor onto the target, presses Use, and heals when HP is low. Terraria advances to $s_{t+1}$. During PPO the mod also reports the raw combat events the reward is computed from.
 
 ## 3. Network internals
 
@@ -97,7 +97,7 @@ The MLP sees all $F + 128$ inputs at once, and gradients flow back through the c
 | 3. PPO fine-tuning | Actor and Critic | Clipped PPO policy loss, value loss and entropy bonus, with GAE | Online rollouts, with rewards computed in Python from raw C# events |
 | Deployment and evaluation | Actor and combat controller | None | Critic is not loaded |
 
-The reward function is designed in Phase 3. Until then the mod logs only raw, unweighted combat events.
+The reward function is designed in Phase 3. Recordings carry no reward events; Phase 3 adds the combat events it needs to its own online rollouts.
 
 ### Moving from cloning to PPO
 

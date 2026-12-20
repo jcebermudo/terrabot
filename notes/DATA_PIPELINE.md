@@ -1,6 +1,6 @@
 # Dataset and data pipeline
 
-How fights are recorded, stored and batched for Phase 1 (behavioral cloning) and Phase 2 (corrective takeover). The raw logs also keep what Phase 3 (PPO) needs.
+How fights are recorded, stored and batched for Phase 1 (behavioral cloning) and Phase 2 (corrective takeover). Phase 3 (PPO) collects its own fights online and does not train on these recordings.
 
 Feature names, order and units are in `OBSERVATION_SPACE.md`. Episode start and end are in `COMBAT_CONTROLLER.md`.
 
@@ -108,7 +108,7 @@ Written once when the episode starts. `mod_version` is the mod's version plus it
 
 ### Lines 2 to $T+1$: `step`
 
-One line per decision: the observation $s_t$ in raw units, the executed action $a_t \in \{0..8\}$, who chose it (`"human"` or `"agent"`), and the raw reward events.
+One line per decision: the observation $s_t$ in raw units, the executed action $a_t \in \{0..8\}$, and who chose it (`"human"` or `"agent"`).
 
 ```json
 {
@@ -201,12 +201,6 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
   },
   "action_executed": 5,
   "action_source": "human",
-  "reward_events": {
-    "boss_damage_dealt": 36,
-    "player_damage_taken": 0,
-    "potion_used": false,
-    "delta_time_sec": 0.05
-  },
   "terminated": false,
   "truncated": false
 }
@@ -214,11 +208,12 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 
 - An entity only has the keys that apply to it (see the "Applies to" column in `OBSERVATION_SPACE.md`). A projectile has no `hp_fraction` or `is_damageable`.
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
+- There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
 - `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for replay checks and later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`
 
-Written once when the fight ends. The outcomes and how they map to `terminated` and `truncated` are in `COMBAT_CONTROLLER.md`.
+Written once when the fight ends. The outcomes and how they map to `terminated` and `truncated` are in `COMBAT_CONTROLLER.md`. `player_died` is true when the player died, including a `victory` where the player died on the same tick the boss did.
 
 ```json
 {
@@ -226,8 +221,7 @@ Written once when the fight ends. The outcomes and how they map to `terminated` 
   "outcome": "victory",
   "total_steps": 2418,
   "duration_sec": 120.9,
-  "total_damage_taken": 64,
-  "potions_used": 1
+  "player_died": false
 }
 ```
 
@@ -243,7 +237,7 @@ Written once when the fight ends. The outcomes and how they map to `terminated` 
    - Joins all entities from the fight into flat arrays of shape `(E, D)`, with no padding on disk.
    - Builds a CSR-style `entity_offsets` array of shape `(T + 1,)`. Step $t$'s entities are rows `offsets[t]` to `offsets[t + 1]`.
 4. **Labels.** Stores `actions` (`int64`, `0` to `8`) and `is_human` (`bool`, true when `action_source == "human"`).
-5. **Episode flags and events.** Keeps `terminated`, `truncated` and the raw reward events.
+5. **Episode flags.** Keeps `terminated` and `truncated`.
 
 ### `.npz` schema
 
