@@ -1,14 +1,21 @@
-"""Terrabot's behavioral-cloning policy: read fight recordings, turn observations into arrays, run the network.
+"""Terrabot's movement policy: everything training and AI play share.
 
-Top to bottom:
-  read_episode, read_recordings     load the mod's .jsonl.gz fight files and reject broken ones
-  ObservationEncoder                turn one observation into player/fight numbers, an entity table and a terrain grid
-  mirror_observation                the same moment flipped left to right
-  TerrabotPolicy                    one branch per array, merged, then the actor scores the 9 moves
-  batch_samples, predict_action     stack encoded steps into tensors and ask the network for a move
+The idea
+    The network looks at one moment of a boss fight (an observation) and scores the 9 moves the player can make.
+    An observation is nested JSON of varying size: a few sections of numbers, any number of entities (the boss,
+    its parts, projectiles) and a 33 x 33 grid of tiles around the player. A network needs fixed-size arrays of
+    numbers, so most of this file is about turning one into the other.
 
-The policy only moves the player. Aiming, shooting and healing stay in the mod's own controller.
-The critic (value head) is there for later PPO fine-tuning; behavioral cloning trains only the actor.
+What is here, in the order a step goes through it
+    1. read_recordings, read_episode   load the mod's .jsonl.gz fight files and reject broken ones
+    2. ObservationEncoder              turn one observation into player/fight numbers, an entity table and a terrain grid
+       mirror_observation              the same moment flipped left to right, to double the training data
+    3. TerrabotPolicy                  one branch per array, merged, then the actor scores the 9 moves
+    4. batch_samples, predict_action   stack encoded steps into tensors and ask the network for a move
+
+What the policy controls
+    Only movement. Aiming, shooting and healing stay in the mod's own controller. The network also has a critic
+    (value head) for later PPO fine-tuning; behavioral cloning trains only the actor.
 """
 from __future__ import annotations
 
@@ -98,18 +105,50 @@ class Episode:
     bad_value_steps: int = 0      # steps dropped for NaN or infinite values
 
 
+def read_recordings(root: Path) -> tuple[list[Episode], list[tuple[Path, str]]]:
+    """Load every .jsonl.gz under root. Returns (good fights, [(path, reason) for each rejected file])."""
+    episodes, errors = [], []
+    for path in sorted(root.rglob("*.jsonl.gz")) if root.exists() else []:
+        try:
+            episodes.append(read_episode(path))
+        except Exception as error:
+            errors.append((path, str(error)))
+    return episodes, errors
+
+
 def read_episode(path: Path) -> Episode:
     """Read one fight file and check it is complete and consistent. Raises ValueError otherwise,
     because a partial or broken file must never become training data."""
     with gzip.open(path, "rt", encoding="utf-8") as stream:
         rows = [json.loads(line) for line in stream if line.strip()]
+    meta, steps, summary = split_rows(rows)
+    check_metadata(meta, steps, summary)
 
+    # How many bad steps a fight may have before it is rejected.
+    limit = max(MAX_TIMING_SLIPS, len(steps) * MAX_TIMING_SLIP_SHARE)
+    check_steps(steps, meta.get("decision_cadence_ticks"), limit)
+    check_ending(steps[-1], summary)
+
+    # The encoder would quietly read NaN and infinity as 0 or "field missing", so drop those steps;
+    # reject a fight full of them.
+    clean = [step for step in steps if not has_bad_value(step["observation"])]
+    bad = len(steps) - len(clean)
+    if bad > limit or len(clean) < 2:
+        raise ValueError(f"{bad} steps have NaN or infinite values")
+    return Episode(path, meta, clean, summary, bad)
+
+
+def split_rows(rows: list[dict[str, Any]]) -> tuple[dict, list[dict], dict]:
+    """A fight file's lines -> (metadata, steps, summary), checking each line is where it should be."""
     if len(rows) < 3 or rows[0].get("record_type") != "episode_meta" or rows[-1].get("record_type") != "episode_summary":
         raise ValueError("expected episode_meta, one or more steps, and episode_summary")
     if any(row.get("record_type") != "step" for row in rows[1:-1]):
         raise ValueError("unexpected record type between metadata and summary")
-    meta, steps, summary = rows[0], rows[1:-1], rows[-1]
+    return rows[0], rows[1:-1], rows[-1]
 
+
+def check_metadata(meta: dict[str, Any], steps: list[dict[str, Any]], summary: dict[str, Any]) -> None:
+    """The file format is the one this code reads, and the fight says which boss it was and how long it ran."""
     if meta.get("schema_version") != "v1.0":
         raise ValueError(f"unsupported schema_version: {meta.get('schema_version')!r}")
     if not isinstance(meta.get("boss"), str) or not isinstance(meta.get("episode_id"), str):
@@ -117,10 +156,12 @@ def read_episode(path: Path) -> Episode:
     if summary.get("total_steps") != len(steps):
         raise ValueError("summary total_steps does not match the number of step rows")
 
-    # A few gaps off the decision cadence are fine (the recorder keeps going after a lag spike): each step is
-    # still a real (state, action) pair. Only a fight with many slips is rejected, since its timing can't be trusted.
-    cadence = meta.get("decision_cadence_ticks")
-    limit = max(MAX_TIMING_SLIPS, len(steps) * MAX_TIMING_SLIP_SHARE)
+
+def check_steps(steps: list[dict[str, Any]], cadence: Any, limit: float) -> None:
+    """Every step has a valid action, an observation and a tick later than the step before, and only the last step
+    ends the fight. A few gaps off the decision cadence are fine (the recorder keeps going after a lag spike): each
+    step is still a real (state, action) pair. Only a fight with more than `limit` slips is rejected, since its
+    timing can't be trusted."""
     previous_tick, slips = None, 0
     for index, step in enumerate(steps, 1):
         action = step.get("action_executed")
@@ -140,19 +181,12 @@ def read_episode(path: Path) -> Episode:
     if slips > limit:
         raise ValueError(f"{slips} steps don't follow decision_cadence_ticks={cadence}; timing is unreliable")
 
-    # A win or a death terminates, anything else truncates.
-    should_terminate = summary.get("outcome") in ("victory", "player_death")
-    final = steps[-1]
-    if bool(final.get("terminated")) != should_terminate or bool(final.get("truncated")) == should_terminate:
-        raise ValueError("final step termination flags do not match the episode outcome")
 
-    # The encoder would quietly read NaN and infinity as 0 or "field missing", so drop those steps;
-    # reject a fight full of them.
-    clean = [step for step in steps if not has_bad_value(step["observation"])]
-    bad = len(steps) - len(clean)
-    if bad > limit or len(clean) < 2:
-        raise ValueError(f"{bad} steps have NaN or infinite values")
-    return Episode(path, meta, clean, summary, bad)
+def check_ending(final_step: dict[str, Any], summary: dict[str, Any]) -> None:
+    """A win or a death terminates the fight; anything else (a timeout, leaving the arena) truncates it."""
+    should_terminate = summary.get("outcome") in ("victory", "player_death")
+    if bool(final_step.get("terminated")) != should_terminate or bool(final_step.get("truncated")) == should_terminate:
+        raise ValueError("final step termination flags do not match the episode outcome")
 
 
 def has_bad_value(value: Any) -> bool:
@@ -165,49 +199,6 @@ def has_bad_value(value: Any) -> bool:
     if isinstance(value, float):
         return not np.isfinite(value)
     return isinstance(value, str) and value in BAD_NUMBERS
-
-
-def read_recordings(root: Path) -> tuple[list[Episode], list[tuple[Path, str]]]:
-    """Load every .jsonl.gz under root. Returns (good fights, [(path, reason) for each rejected file])."""
-    episodes, errors = [], []
-    for path in sorted(root.rglob("*.jsonl.gz")) if root.exists() else []:
-        try:
-            episodes.append(read_episode(path))
-        except Exception as error:
-            errors.append((path, str(error)))
-    return episodes, errors
-
-
-def _numeric(value: Any) -> bool:
-    """True for JSON numbers and booleans (booleans become 0.0 / 1.0)."""
-    return isinstance(value, (int, float))
-
-
-def with_angle_parts(entity: dict[str, Any]) -> dict[str, Any]:
-    """Adds rotation_sin and rotation_cos (notes/OBSERVATION_SPACE.md). A raw angle wraps: 3.1 and -3.1 rad face
-    almost the same way, and a spinning entity's angle grows without bound, so the network reads sine and cosine
-    instead. The raw rotation stays in the dict for checkpoints made before this change."""
-    angle = entity.get("rotation")
-    if type(angle) not in (int, float) or not math.isfinite(angle):
-        return entity
-    return {**entity, "rotation_sin": math.sin(angle), "rotation_cos": math.cos(angle)}
-
-
-def _scales(rows: np.ndarray, missing_is_nan: bool = False) -> tuple[list[float], list[float]]:
-    """Mean and std of each column, summed in float64 so a constant column's mean is exact.
-
-    A column that never varied in training gets std = infinity, so it always encodes as 0. The network never
-    learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to ±CLIP.
-
-    missing_is_nan: NaN marks a missing value (an entity without that field), left out of that column's mean and
-    std, as encode() leaves it out with the present mask. Counting it as 0 would skew sparse fields: a beam_length
-    present on 1% of entities would get a mean near 0 and every real beam would clip to +CLIP."""
-    rows = rows.astype(np.float64)
-    present = ~np.isnan(rows) if missing_is_nan else np.ones(rows.shape, dtype=bool)
-    count = present.sum(axis=0)
-    mean = np.where(present, rows, 0.0).sum(axis=0) / np.maximum(count, 1)
-    std = np.sqrt((np.where(present, rows - mean, 0.0) ** 2).sum(axis=0) / np.maximum(count, 1))
-    return mean.tolist(), np.where((std < 1e-4) | (count == 0), np.inf, std).tolist()
 
 
 class ObservationEncoder:
@@ -225,23 +216,26 @@ class ObservationEncoder:
         "terrain"         uint8   [1089]    tile classes 0..5, row by row
     Numbers are scaled to "how many standard deviations from the training average", clipped to ±CLIP.
 
-    ObservationEncoder.fit(observations) learns the layout and scales, to_state() saves them as a plain dict for
-    the checkpoint, and ObservationEncoder(state) rebuilds the same encoder for play.
+    How an encoder is made
+        ObservationEncoder.fit(observations)   learn the layout and the scales from training data
+        encoder.to_state()                     save them as a plain dict in the checkpoint
+        ObservationEncoder(state)              rebuild the same encoder for play
     """
 
     def __init__(self, state: dict[str, Any]):
+        # The layout: which fields and labels exist.
         self.numeric_paths = [tuple(path) for path in state["numeric_paths"]]  # [("player", "hp_fraction"), ...]
         self.category_values = state["category_values"]                        # {"encounter.boss_...": [labels]}
         self.entity_numeric_keys = state["entity_numeric_keys"]                # ["hp_fraction", "rel_x", ...]
         self.entity_category_values = state["entity_category_values"]          # {"attack_state": [labels], ...}
-        # The training mean and std of every number. Only missing while fit() is measuring them.
+        # The scales: the training mean and std of every number. Only missing while fit() is measuring them.
         self.fixed_mean = np.asarray(state.get("fixed_mean", []), dtype=np.float32)
         self.fixed_std = np.asarray(state.get("fixed_std", []), dtype=np.float32)
         self.entity_mean = np.asarray(state.get("entity_mean", []), dtype=np.float32)
         self.entity_std = np.asarray(state.get("entity_std", []), dtype=np.float32)
         # Label -> ID for each entity text field. Sorted labels get IDs 1, 2, 3, ...; 0 means unknown.
-        self.entity_cat_maps = {key: {label: i + 1 for i, label in enumerate(labels)}
-                                for key, labels in self.entity_category_values.items()}
+        self.entity_label_ids = {key: {label: i + 1 for i, label in enumerate(labels)}
+                                 for key, labels in self.entity_category_values.items()}
         # A readable name for every slot of the fixed vector, in order.
         self.fixed_names = [".".join(path) for path in self.numeric_paths]
         for path, labels in self.category_values.items():
@@ -257,58 +251,9 @@ class ObservationEncoder:
         observations = list(observations)
         if not observations:
             raise ValueError("no observations to fit the feature schema")
-
-        # Layout: every numeric field and every text label that appears. Entity labels come only from the data:
-        # a label never seen in training must stay unknown (ID 0, the zero row) rather than get an untrained row.
-        numeric_paths = set()
-        category_values = {path: set(FIXED_VOCABULARIES[path]) for path in FIXED_CATEGORIES}
-        entity_numeric_keys = set()
-        entity_category_values = {key: set() for key in ENTITY_CATEGORIES}
-        for obs in observations:
-            for section in SCALAR_SECTIONS:
-                for key, value in obs.get(section, {}).items():
-                    path = f"{section}.{key}"
-                    if key in SKIPPED_FIELDS:
-                        continue
-                    if path in FIXED_CATEGORIES and isinstance(value, (str, list)):
-                        category_values[path].update(map(str, value if isinstance(value, list) else [value]))
-                    elif _numeric(value):
-                        numeric_paths.add((section, key))
-            for entity in obs.get("entities", []):
-                for key, value in with_angle_parts(entity).items():
-                    if key in SKIPPED_FIELDS or key == "rotation":  # the network reads rotation_sin/cos instead
-                        continue
-                    if key in ENTITY_CATEGORIES and isinstance(value, str):
-                        entity_category_values[key].add(value)
-                    elif _numeric(value):
-                        entity_numeric_keys.add(key)
-
-        state = {
-            "numeric_paths": [list(path) for path in sorted(numeric_paths)],
-            "category_values": {path: sorted(labels) for path, labels in category_values.items()},
-            "entity_numeric_keys": sorted(entity_numeric_keys),
-            "entity_category_values": {key: sorted(labels) for key, labels in entity_category_values.items()},
-        }
-        layout = cls(state)
-
-        # Scales: build the unscaled inputs of every step and measure each column. NaN marks an entity field
-        # the entity doesn't have.
-        keys = layout.entity_numeric_keys
-        fixed_rows, entity_rows = [], []
-        for obs in observations if scale_observations is None else scale_observations:
-            fixed_rows.append(layout.fixed_raw(obs))
-            entities = obs.get("entities", [])
-            if entities and keys:
-                entity_rows.append(np.array(
-                    [[float(entity[key]) if _numeric(entity.get(key)) else np.nan for key in keys]
-                     for entity in map(with_angle_parts, entities)], dtype=np.float32))
-        if not fixed_rows:
-            raise ValueError("no training observations to fit feature scales")
-        state["fixed_mean"], state["fixed_std"] = _scales(np.stack(fixed_rows))
-        state["entity_mean"], state["entity_std"] = (
-            _scales(np.concatenate(entity_rows), missing_is_nan=True) if entity_rows
-            else ([0.0] * len(keys), [1.0] * len(keys)))
-        return cls(state)
+        layout = cls(find_layout(observations))
+        scales = measure_scales(layout, observations if scale_observations is None else scale_observations)
+        return cls({**layout.to_state(), **scales})
 
     def to_state(self) -> dict[str, Any]:
         """Everything needed to rebuild this encoder, as plain lists and dicts for the checkpoint."""
@@ -326,8 +271,8 @@ class ObservationEncoder:
         fixed = np.clip((self.fixed_raw(observation) - self.fixed_mean) / self.fixed_std, -CLIP, CLIP)
         return {
             "fixed": fixed,
-            **self._encode_entities(observation.get("entities", [])),
-            "terrain": _encode_terrain(observation.get("terrain_33x33", "")),
+            **self.encode_entities(observation.get("entities", [])),
+            "terrain": encode_terrain(observation.get("terrain_33x33", "")),
         }
 
     def fixed_raw(self, observation: dict[str, Any]) -> np.ndarray:
@@ -336,7 +281,7 @@ class ObservationEncoder:
         values = []
         for section, key in self.numeric_paths:
             value = observation.get(section, {}).get(key, 0.0)
-            values.append(float(value) if _numeric(value) else 0.0)
+            values.append(float(value) if is_number(value) else 0.0)
         for path, labels in self.category_values.items():
             section, key = path.split(".", 1)
             value = observation.get(section, {}).get(key)
@@ -348,26 +293,114 @@ class ObservationEncoder:
                 values.append(float(value not in labels))  # the "<unknown>" flag
         return np.asarray(values, dtype=np.float32)
 
-    def _encode_entities(self, entities: list[dict[str, Any]]) -> dict[str, np.ndarray]:
+    def entity_rows_raw(self, entities: list[dict[str, Any]]) -> np.ndarray:
+        """[E, K] numeric entity fields before scaling, with NaN where an entity doesn't have the field
+        (a projectile has no hp_fraction)."""
+        return np.array([[float(entity[key]) if is_number(entity.get(key)) else np.nan
+                          for key in self.entity_numeric_keys]
+                         for entity in map(with_angle_parts, entities)], dtype=np.float32)
+
+    def encode_entities(self, entities: list[dict[str, Any]]) -> dict[str, np.ndarray]:
         """Entities -> "entity_numeric" [E, 2K] and one label-ID array [E] per entity text field."""
-        width = len(self.entity_numeric_keys)
-        nums = np.zeros((len(entities), width), dtype=np.float32)
-        present = np.zeros_like(nums)
-        cat_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in self.entity_cat_maps}
-        for i, entity in enumerate(map(with_angle_parts, entities)):
-            # An entity only has the fields that apply to it (a projectile has no hp_fraction).
-            for j, key in enumerate(self.entity_numeric_keys):
-                if _numeric(entity.get(key)):
-                    nums[i, j] = float(entity[key])
-                    present[i, j] = 1.0
-            for key, label_to_id in self.entity_cat_maps.items():
-                cat_ids[key][i] = label_to_id.get(str(entity.get(key, "")), 0)
-        if len(entities) and width:
-            nums = np.clip((nums - self.entity_mean) / self.entity_std, -CLIP, CLIP) * present
-        return {"entity_numeric": np.concatenate([nums, present], axis=-1), **cat_ids}
+        numbers = np.zeros((len(entities), len(self.entity_numeric_keys)), dtype=np.float32)
+        present = np.zeros_like(numbers)
+        if len(entities) and len(self.entity_numeric_keys):
+            raw = self.entity_rows_raw(entities)
+            present = (~np.isnan(raw)).astype(np.float32)
+            numbers = np.clip((np.nan_to_num(raw) - self.entity_mean) / self.entity_std, -CLIP, CLIP) * present
+
+        label_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in self.entity_label_ids}
+        for i, entity in enumerate(entities):
+            for key, ids in self.entity_label_ids.items():
+                label_ids[key][i] = ids.get(str(entity.get(key, "")), 0)
+        return {"entity_numeric": np.concatenate([numbers, present], axis=-1), **label_ids}
 
 
-def _encode_terrain(terrain: str) -> np.ndarray:
+def find_layout(observations: list[dict[str, Any]]) -> dict[str, Any]:
+    """Every numeric field and every text label that appears in the observations, sorted, as encoder state.
+    Entity labels come only from the data: a label never seen in training must stay unknown (ID 0, the zero row)
+    rather than get an untrained row."""
+    numeric_paths = set()
+    category_values = {path: set(FIXED_VOCABULARIES[path]) for path in FIXED_CATEGORIES}
+    entity_numeric_keys = set()
+    entity_category_values = {key: set() for key in ENTITY_CATEGORIES}
+    for obs in observations:
+        for section in SCALAR_SECTIONS:
+            for key, value in obs.get(section, {}).items():
+                path = f"{section}.{key}"
+                if key in SKIPPED_FIELDS:
+                    continue
+                if path in FIXED_CATEGORIES and isinstance(value, (str, list)):
+                    category_values[path].update(map(str, value if isinstance(value, list) else [value]))
+                elif is_number(value):
+                    numeric_paths.add((section, key))
+        for entity in obs.get("entities", []):
+            for key, value in with_angle_parts(entity).items():
+                if key in SKIPPED_FIELDS or key == "rotation":  # the network reads rotation_sin/cos instead
+                    continue
+                if key in ENTITY_CATEGORIES and isinstance(value, str):
+                    entity_category_values[key].add(value)
+                elif is_number(value):
+                    entity_numeric_keys.add(key)
+    return {
+        "numeric_paths": [list(path) for path in sorted(numeric_paths)],
+        "category_values": {path: sorted(labels) for path, labels in category_values.items()},
+        "entity_numeric_keys": sorted(entity_numeric_keys),
+        "entity_category_values": {key: sorted(labels) for key, labels in entity_category_values.items()},
+    }
+
+
+def measure_scales(layout: ObservationEncoder, observations: Iterable[dict[str, Any]]) -> dict[str, list[float]]:
+    """The mean and std of every fixed number and every entity number, measured on the unscaled inputs."""
+    fixed_rows, entity_rows = [], []
+    for obs in observations:
+        fixed_rows.append(layout.fixed_raw(obs))
+        if obs.get("entities") and layout.entity_numeric_keys:
+            entity_rows.append(layout.entity_rows_raw(obs["entities"]))
+    if not fixed_rows:
+        raise ValueError("no training observations to fit feature scales")
+
+    fixed_mean, fixed_std = column_scales(np.stack(fixed_rows))
+    if entity_rows:
+        entity_mean, entity_std = column_scales(np.concatenate(entity_rows), missing_is_nan=True)
+    else:
+        entity_mean, entity_std = [0.0] * len(layout.entity_numeric_keys), [1.0] * len(layout.entity_numeric_keys)
+    return {"fixed_mean": fixed_mean, "fixed_std": fixed_std, "entity_mean": entity_mean, "entity_std": entity_std}
+
+
+def column_scales(rows: np.ndarray, missing_is_nan: bool = False) -> tuple[list[float], list[float]]:
+    """Mean and std of each column, summed in float64 so a constant column's mean is exact.
+
+    A column that never varied in training gets std = infinity, so it always encodes as 0. The network never
+    learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to ±CLIP.
+
+    missing_is_nan: NaN marks a missing value (an entity without that field), left out of that column's mean and
+    std, as encode() leaves it out with the present flags. Counting it as 0 would skew sparse fields: a beam_length
+    present on 1% of entities would get a mean near 0 and every real beam would clip to +CLIP."""
+    rows = rows.astype(np.float64)
+    present = ~np.isnan(rows) if missing_is_nan else np.ones(rows.shape, dtype=bool)
+    count = present.sum(axis=0)
+    mean = np.where(present, rows, 0.0).sum(axis=0) / np.maximum(count, 1)
+    std = np.sqrt((np.where(present, rows - mean, 0.0) ** 2).sum(axis=0) / np.maximum(count, 1))
+    return mean.tolist(), np.where((std < 1e-4) | (count == 0), np.inf, std).tolist()
+
+
+def is_number(value: Any) -> bool:
+    """True for JSON numbers and booleans (booleans become 0.0 / 1.0)."""
+    return isinstance(value, (int, float))
+
+
+def with_angle_parts(entity: dict[str, Any]) -> dict[str, Any]:
+    """Adds rotation_sin and rotation_cos (notes/OBSERVATION_SPACE.md). A raw angle wraps: 3.1 and -3.1 rad face
+    almost the same way, and a spinning entity's angle grows without bound, so the network reads sine and cosine
+    instead. The raw rotation stays in the dict for checkpoints made before this change."""
+    angle = entity.get("rotation")
+    if type(angle) not in (int, float) or not math.isfinite(angle):
+        return entity
+    return {**entity, "rotation_sin": math.sin(angle), "rotation_cos": math.cos(angle)}
+
+
+def encode_terrain(terrain: str) -> np.ndarray:
     """The recorder's 1,089-character string of tile classes '1'..'6' -> uint8 array of 0..5.
     uint8 because every training step keeps its terrain in memory; TerrainEncoder widens it later."""
     if len(terrain) != TERRAIN_SIZE * TERRAIN_SIZE or set(terrain) - set("123456"):
@@ -393,7 +426,7 @@ def mirror_observation(observation: dict[str, Any]) -> dict[str, Any]:
     for entity in observation.get("entities", []):
         entity = {**entity}
         for key in ("rel_x", "vel_x", "rotation"):
-            if _numeric(entity.get(key)):
+            if is_number(entity.get(key)):
                 # rotation: -r is exact for sprites drawn pointing up or down (most bosses and projectiles: Plantera,
                 # Eye of Cthulhu, velocity.ToRotation() + pi/2). ponytail: sprites drawn pointing right need
                 # pi - r instead; that needs a per-type table if it turns out to matter.
@@ -405,54 +438,6 @@ def mirror_observation(observation: dict[str, Any]) -> dict[str, Any]:
         flipped["terrain_33x33"] = "".join(terrain[i:i + TERRAIN_SIZE][::-1]
                                            for i in range(0, len(terrain), TERRAIN_SIZE))
     return flipped
-
-
-class TerrainEncoder(nn.Module):
-    """A small convolutional network over the 33x33 tile grid around the player.
-    3x3 filters pick up local shapes such as a wall beside the player or a platform above."""
-
-    def __init__(self, output_dim: int = 96):
-        super().__init__()
-        self.conv = nn.Sequential(
-            nn.Conv2d(TERRAIN_CLASSES, 32, 3, padding=1), nn.SiLU(), nn.MaxPool2d(2),  # [B, 32, 16, 16]
-            nn.Conv2d(32, 64, 3, padding=1), nn.SiLU(), nn.MaxPool2d(2),               # [B, 64, 8, 8]
-            nn.Conv2d(64, 64, 3, padding=1), nn.SiLU(), nn.AdaptiveAvgPool2d((4, 4)),  # [B, 64, 4, 4]
-            nn.Flatten(), nn.Linear(64 * 4 * 4, output_dim), nn.LayerNorm(output_dim), nn.SiLU(),  # [B, 96]
-        )
-
-    def forward(self, terrain: torch.Tensor) -> torch.Tensor:
-        # [B, 1089] tile classes -> [B, 33, 33] grid -> [B, 6, 33, 33], one 0/1 channel per tile class.
-        grid = terrain.long().view(-1, TERRAIN_SIZE, TERRAIN_SIZE)
-        return self.conv(F.one_hot(grid, num_classes=TERRAIN_CLASSES).permute(0, 3, 1, 2).float())
-
-
-class DeepSetEncoder(nn.Module):
-    """Reads any number of entities, in any order.
-
-    The same small network reads each entity on its own, then the results are added up. Adding makes the output
-    size fixed (128) whether there is 1 entity or 40, and makes the order of the list irrelevant."""
-
-    def __init__(self, numeric_dim: int, category_sizes: dict[str, int], output_dim: int = 128):
-        super().__init__()
-        # One embedding table per entity text field: row i = the learned numbers for label ID i.
-        # Row 0 (unknown) is padding: it stays all zeros and is never trained.
-        self.embeddings = nn.ModuleDict({key: nn.Embedding(category_sizes[key], row_size, padding_idx=0)
-                                         for key, row_size in ENTITY_CATEGORIES.items()})
-        input_dim = numeric_dim + sum(ENTITY_CATEGORIES.values())
-        self.entity_mlp = nn.Sequential(
-            nn.Linear(input_dim, output_dim), nn.LayerNorm(output_dim), nn.SiLU(),
-            nn.Linear(output_dim, output_dim), nn.SiLU(),
-        )
-        self.pool_norm = nn.LayerNorm(output_dim)
-
-    def forward(self, numeric: torch.Tensor, mask: torch.Tensor,
-                categories: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
-        # numeric [B, E, 2K]; mask [B, E] (1 = real entity, 0 = padding); categories[key] [B, E] label IDs.
-        pieces = [numeric] + [table(categories[key]) for key, table in self.embeddings.items()]
-        per_entity = self.entity_mlp(torch.cat(pieces, dim=-1)) * mask.unsqueeze(-1)  # [B, E, 128], padding zeroed
-        pooled = self.pool_norm(per_entity.sum(dim=1))                                # [B, 128]
-        count = torch.log1p(mask.sum(dim=1, keepdim=True))  # [B, 1]: how many entities, which the sum hides
-        return pooled, count
 
 
 class TerrabotPolicy(nn.Module):
@@ -485,6 +470,54 @@ class TerrabotPolicy(nn.Module):
         entity_summary, entity_count = self.entities(entity_numeric, entity_mask, categories)
         hidden = self.fusion(torch.cat([self.fixed(fixed), entity_summary, entity_count, self.terrain(terrain)], dim=-1))
         return self.actor(hidden), self.critic(hidden).squeeze(-1)
+
+
+class DeepSetEncoder(nn.Module):
+    """Reads any number of entities, in any order.
+
+    The same small network reads each entity on its own, then the results are added up. Adding makes the output
+    size fixed (128) whether there is 1 entity or 40, and makes the order of the list irrelevant."""
+
+    def __init__(self, numeric_dim: int, category_sizes: dict[str, int], output_dim: int = 128):
+        super().__init__()
+        # One embedding table per entity text field: row i = the learned numbers for label ID i.
+        # Row 0 (unknown) is padding: it stays all zeros and is never trained.
+        self.embeddings = nn.ModuleDict({key: nn.Embedding(category_sizes[key], row_size, padding_idx=0)
+                                         for key, row_size in ENTITY_CATEGORIES.items()})
+        input_dim = numeric_dim + sum(ENTITY_CATEGORIES.values())
+        self.entity_mlp = nn.Sequential(
+            nn.Linear(input_dim, output_dim), nn.LayerNorm(output_dim), nn.SiLU(),
+            nn.Linear(output_dim, output_dim), nn.SiLU(),
+        )
+        self.pool_norm = nn.LayerNorm(output_dim)
+
+    def forward(self, numeric: torch.Tensor, mask: torch.Tensor,
+                categories: dict[str, torch.Tensor]) -> tuple[torch.Tensor, torch.Tensor]:
+        # numeric [B, E, 2K]; mask [B, E] (1 = real entity, 0 = padding); categories[key] [B, E] label IDs.
+        pieces = [numeric] + [table(categories[key]) for key, table in self.embeddings.items()]
+        per_entity = self.entity_mlp(torch.cat(pieces, dim=-1)) * mask.unsqueeze(-1)  # [B, E, 128], padding zeroed
+        pooled = self.pool_norm(per_entity.sum(dim=1))                                # [B, 128]
+        count = torch.log1p(mask.sum(dim=1, keepdim=True))  # [B, 1]: how many entities, which the sum hides
+        return pooled, count
+
+
+class TerrainEncoder(nn.Module):
+    """A small convolutional network over the 33x33 tile grid around the player.
+    3x3 filters pick up local shapes such as a wall beside the player or a platform above."""
+
+    def __init__(self, output_dim: int = 96):
+        super().__init__()
+        self.conv = nn.Sequential(
+            nn.Conv2d(TERRAIN_CLASSES, 32, 3, padding=1), nn.SiLU(), nn.MaxPool2d(2),  # [B, 32, 16, 16]
+            nn.Conv2d(32, 64, 3, padding=1), nn.SiLU(), nn.MaxPool2d(2),               # [B, 64, 8, 8]
+            nn.Conv2d(64, 64, 3, padding=1), nn.SiLU(), nn.AdaptiveAvgPool2d((4, 4)),  # [B, 64, 4, 4]
+            nn.Flatten(), nn.Linear(64 * 4 * 4, output_dim), nn.LayerNorm(output_dim), nn.SiLU(),  # [B, 96]
+        )
+
+    def forward(self, terrain: torch.Tensor) -> torch.Tensor:
+        # [B, 1089] tile classes -> [B, 33, 33] grid -> [B, 6, 33, 33], one 0/1 channel per tile class.
+        grid = terrain.long().view(-1, TERRAIN_SIZE, TERRAIN_SIZE)
+        return self.conv(F.one_hot(grid, num_classes=TERRAIN_CLASSES).permute(0, 3, 1, 2).float())
 
 
 def batch_samples(samples: list[dict[str, Any]], device: torch.device) -> tuple[dict[str, torch.Tensor], torch.Tensor]:
