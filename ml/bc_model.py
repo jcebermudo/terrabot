@@ -277,7 +277,8 @@ class ObservationEncoder:
         terrain_string = observation.get("terrain_33x33", "")
         if len(terrain_string) != 1089 or set(terrain_string) - set("123456"):
             raise ValueError("observation has invalid terrain_33x33")
-        terrain = np.fromiter((int(char) - 1 for char in terrain_string), dtype=np.int64, count=1089)
+        # uint8, not int64: every training step keeps its terrain in RAM. TerrainEncoder widens it to long.
+        terrain = np.frombuffer(terrain_string.encode("ascii"), dtype=np.uint8) - ord("1")
         return {"fixed": fixed, "entity_numeric": entity_numeric, "terrain": terrain, **cat_ids}
 
 
