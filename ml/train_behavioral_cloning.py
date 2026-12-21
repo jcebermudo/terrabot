@@ -189,16 +189,15 @@ def keep_most_common_setup(fights: list[Episode]) -> list[Episode]:
 
 
 def split_fights(fights: list[Episode], val_fraction: float) -> tuple[list[Episode], list[Episode]]:
-    """Return (train fights, validation fights). Each fight goes to train (80%), validation (10%) or test (10%),
-    picked by a hash of its ID, so a fight stays in the same split as more are recorded (notes/DATA_PIPELINE.md §5).
+    """Return (train fights, validation fights). Each fight goes to train (80%) or validation (20%), picked by a
+    hash of its ID, so a fight stays in the same split as more are recorded (notes/DATA_PIPELINE.md §5).
     Whole fights are split, never single steps: steps are 1/20 s apart, so validating on steps from a training
-    fight would measure memory, not skill. Test fights are kept for a final check and not used here."""
-    splits = {"train": [], "val": [], "test": []}
+    fight would measure memory, not skill."""
+    train, val = [], []
     for fight in fights:
         h = int(hashlib.sha256(fight.metadata["episode_id"].encode()).hexdigest(), 16) % 10
-        splits["train" if h < 8 else "val" if h == 8 else "test"].append(fight)
-    train, val = splits["train"], splits["val"]
-    print(f"fights: {len(train)} train, {len(val)} validation, {len(splits['test'])} test (held out)")
+        (train if h < 8 else val).append(fight)
+    print(f"fights: {len(train)} train, {len(val)} validation")
     if not train:
         raise SystemExit(f"None of the {len(fights)} fights falls in the train split; record more fights")
     if val:

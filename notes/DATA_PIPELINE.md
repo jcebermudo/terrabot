@@ -269,8 +269,9 @@ The model learns by copying the recorded moves. A score measured on the same fig
 | Split | Share | Used for |
 | --- | --- | --- |
 | `train` | 80% | The only fights the model learns from. |
-| `val` | 10% | Measured during training to see whether the model is improving on unseen fights or only memorizing, to pick settings, and to decide when to stop. |
-| `test` | 10% | Measured once at the end for the final score. Never used for any decision during training, so the score is not tuned to these fights. |
+| `val` | 20% | Measured during training to see whether the model is improving on unseen fights or only memorizing, to pick settings, and to decide when to stop. |
+
+There is no separate test split. With a few dozen fights, a 10% test split held 0 to 3 fights and nothing read it, so those fights now go to `val`. Bring one back once there are enough fights for a final score that is not tuned to the validation fights.
 
 Split whole fights, never single frames. Frames are only 1/20 of a second apart, so neighboring frames are nearly identical. If one fight had frames in both `train` and `val`, the model would be measured on near-copies of frames it trained on, and its score would look better than it is.
 
@@ -278,7 +279,7 @@ Each fight's split is decided by its `episode_id`, so there is no list file to k
 
 ```python
 h = int(hashlib.sha256(episode_id.encode()).hexdigest(), 16) % 10
-split = "train" if h < 8 else "val" if h == 8 else "test"
+split = "train" if h < 8 else "val"
 ```
 
 - The same fight always lands in the same split, for everyone and on every machine. Scores from different runs and different people are measured on the same fights.
