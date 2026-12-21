@@ -30,5 +30,10 @@ Configs: {
 			Label: Policy Checkpoint Path
 			Tooltip: Blank uses ml/checkpoints/behavioral_cloning.pt in the project.
 		}
+
+		Temperature: {
+			Label: Move Randomness
+			Tooltip: 0 always picks the model's most likely move, which drops rarer moves such as stopping and turning back. 1 picks at random in proportion to the model's odds, mixing moves like the human did. Between 0 and 1 favours the top move. Applies when AI play is turned on.
+		}
 	}
 }

@@ -6,6 +6,7 @@ import numpy as np
 
 from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, Episode, ObservationEncoder, has_bad_value,
                     mirror_observation)
+from ai_server import hold_or_pick, pick_move
 from train_behavioral_cloning import encode, find_hits, hit_soon, soft_targets
 
 obs = {
@@ -78,4 +79,13 @@ assert [s["hit_soon"] for s in samples] == [True, True, False, False, False, Fal
 original, flipped = samples[2], samples[3]  # step 1 (Left, 30% Right), then its mirror
 assert original["action"] == 1 and flipped["action"] == 2
 assert np.isclose(flipped["target"][2], 0.7) and np.isclose(flipped["target"][1], 0.3)
+
+# Move picking in play (ai_server.py).
+rng = np.random.default_rng(0)
+p = np.array([0.1, 0.6, 0.3, 0, 0, 0, 0, 0, 0])
+draws = np.bincount([pick_move(p, 1.0, rng) for _ in range(20000)], minlength=9) / 20000
+assert np.abs(draws - p).max() < 0.02, "temperature 1 must follow the model's odds"
+assert pick_move(p, 1e-3, rng) == 1, "a tiny temperature picks the top move"
+assert hold_or_pick(p, 2, 1.0, 0.0, 0.4, rng) == 2, "keeps a move at least 0.4x as likely as the top one"
+assert hold_or_pick(p, 0, 1e-3, 0.0, 0.4, rng) == 1, "drops a move that became unlikely"
 print("policy ok")

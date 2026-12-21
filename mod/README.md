@@ -121,6 +121,9 @@ Train the movement policy using `ml/train_behavioral_cloning.py`. The AI play pa
 
 The `AI model` button below it shows which `.pt` file AI play loads (by default `ml/checkpoints/behavioral_cloning.pt`). Click it to choose another one in the system file picker (Finder on a Mac). The choice is saved to `AI Play Config`. If AI play is running, turn it off and on to load the new model.
 
+`Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`ml/ai_server.py`, `hold_or_pick`).
+
+
 ### Automatic healing
 
 Each tick, auto-combat compares current health with maximum health and checks the player's main inventory. When health is missing by at least the listed amount, it tries the matching potion in this priority order:
