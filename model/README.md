@@ -7,7 +7,7 @@ This trains the movement policy from completed tModLoader recorder files (`.json
 Use Python 3.11 or newer and install the package dependencies:
 
 ```powershell
-cd ml
+cd model
 python -m pip install -e .
 ```
 

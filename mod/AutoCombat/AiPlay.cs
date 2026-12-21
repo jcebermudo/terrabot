@@ -29,7 +29,7 @@ namespace TerrabotStateTracker
 	}
 
 	/// <summary>
-	/// Runs the trained movement policy in a Python process (ml/ai_server.py). Every decision, the observation goes
+	/// Runs the trained movement policy in a Python process (model/ai_server.py). Every decision, the observation goes
 	/// to the process's standard input as one JSON line, and the move comes back as one line on its standard output.
 	/// One request is in flight at a time, so the pipe never holds more than one observation.
 	/// </summary>
@@ -68,13 +68,13 @@ namespace TerrabotStateTracker
 		public static int CurrentAction => Current.Action;
 		public static string Status => Volatile.Read(ref status);
 
-		/// <summary>The model AI play loads: the configured path, or ml/checkpoints/behavioral_cloning.pt when blank.</summary>
+		/// <summary>The model AI play loads: the configured path, or model/checkpoints/behavioral_cloning.pt when blank.</summary>
 		public static string CheckpointPath
 		{
 			get {
 				string configured = AiPlayConfig.Instance.CheckpointPath;
 				return ExpandPath(string.IsNullOrWhiteSpace(configured)
-					? Path.Combine(FindRepositoryRoot(), "ml", "checkpoints", "behavioral_cloning.pt") : configured);
+					? Path.Combine(FindRepositoryRoot(), "model", "checkpoints", "behavioral_cloning.pt") : configured);
 			}
 		}
 
@@ -103,7 +103,7 @@ namespace TerrabotStateTracker
 
 			AiPlayConfig config = AiPlayConfig.Instance;
 			string script = ExpandPath(string.IsNullOrWhiteSpace(config.ServerScriptPath)
-				? Path.Combine(FindRepositoryRoot(), "ml", "ai_server.py") : config.ServerScriptPath);
+				? Path.Combine(FindRepositoryRoot(), "model", "ai_server.py") : config.ServerScriptPath);
 			string checkpoint = CheckpointPath;
 			if (!File.Exists(script)) {
 				Volatile.Write(ref status, "server script missing");
@@ -336,7 +336,7 @@ namespace TerrabotStateTracker
 
 		static string FindPythonExecutable()
 		{
-			string venv = Path.Combine(FindRepositoryRoot(), "ml", ".venv");
+			string venv = Path.Combine(FindRepositoryRoot(), "model", ".venv");
 			foreach (string local in new[] {
 				Path.Combine(venv, "Scripts", "python.exe"), // Windows
 				Path.Combine(venv, "bin", "python3"),        // macOS and Linux
@@ -368,7 +368,7 @@ namespace TerrabotStateTracker
 			candidates.Add(Environment.CurrentDirectory);
 			foreach (string candidate in candidates) {
 				for (DirectoryInfo directory = new(candidate); directory != null; directory = directory.Parent) {
-					if (File.Exists(Path.Combine(directory.FullName, "ml", "ai_server.py")))
+					if (File.Exists(Path.Combine(directory.FullName, "model", "ai_server.py")))
 						return directory.FullName;
 				}
 			}

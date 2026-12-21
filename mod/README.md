@@ -117,11 +117,11 @@ Turn it on with the Auto-combat button on the panel. It starts off. While it is 
 
 ### AI play
 
-Train the movement policy using `ml/train_behavioral_cloning.py`. The AI play panel button starts `ml/ai_server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
+Train the movement policy using `model/train_behavioral_cloning.py`. The AI play panel button starts `model/ai_server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
 
-The `AI model` button below it shows which `.pt` file AI play loads (by default `ml/checkpoints/behavioral_cloning.pt`). Click it to choose another one in the system file picker (Finder on a Mac). The choice is saved to `AI Play Config`. If AI play is running, turn it off and on to load the new model.
+The `AI model` button below it shows which `.pt` file AI play loads (by default `model/checkpoints/behavioral_cloning.pt`). Click it to choose another one in the system file picker (Finder on a Mac). The choice is saved to `AI Play Config`. If AI play is running, turn it off and on to load the new model.
 
-`Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`ml/ai_server.py`, `hold_or_pick`).
+`Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`model/ai_server.py`, `hold_or_pick`).
 
 Takeover (Phase 2): while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play: ON (you're in control)" while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
 
