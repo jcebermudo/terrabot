@@ -10,6 +10,7 @@ using System.Threading.Tasks;
 using Terraria;
 using Terraria.ModLoader;
 using Terraria.ModLoader.Config;
+using Terraria.Utilities.FileBrowser;
 
 namespace TerrabotStateTracker
 {
@@ -58,6 +59,31 @@ namespace TerrabotStateTracker
 		public static int CurrentAction => Current.Action;
 		public static string Status => Volatile.Read(ref status);
 
+		/// <summary>The model AI play loads: the configured path, or ml/checkpoints/behavioral_cloning.pt when blank.</summary>
+		public static string CheckpointPath
+		{
+			get {
+				string configured = AiPlayConfig.Instance.CheckpointPath;
+				return ExpandPath(string.IsNullOrWhiteSpace(configured)
+					? Path.Combine(FindRepositoryRoot(), "ml", "checkpoints", "behavioral_cloning.pt") : configured);
+			}
+		}
+
+		/// <summary>
+		/// Opens the system file picker (Finder on a Mac) to choose a .pt model, and saves the choice to Mod Configuration.
+		/// A running AI play keeps its model until it is turned off and on again.
+		/// </summary>
+		public static void PickCheckpoint()
+		{
+			string picked = FileBrowser.OpenFilePanel("Choose a trained model", new[] { new ExtensionFilter("Trained model", "pt") });
+			if (string.IsNullOrEmpty(picked))
+				return;
+			AiPlayConfig config = AiPlayConfig.Instance;
+			config.CheckpointPath = picked;
+			config.SaveChanges();
+			Main.NewText($"AI play model: {Path.GetFileName(picked)}" + (Enabled ? " (turn AI play off and on to load it)" : ""));
+		}
+
 		public static void Toggle()
 		{
 			if (Enabled) {
@@ -69,8 +95,7 @@ namespace TerrabotStateTracker
 			AiPlayConfig config = AiPlayConfig.Instance;
 			string script = ExpandPath(string.IsNullOrWhiteSpace(config.ServerScriptPath)
 				? Path.Combine(FindRepositoryRoot(), "ml", "ai_server.py") : config.ServerScriptPath);
-			string checkpoint = ExpandPath(string.IsNullOrWhiteSpace(config.CheckpointPath)
-				? Path.Combine(FindRepositoryRoot(), "ml", "checkpoints", "behavioral_cloning.pt") : config.CheckpointPath);
+			string checkpoint = CheckpointPath;
 			if (!File.Exists(script)) {
 				Volatile.Write(ref status, "server script missing");
 				Main.NewText($"AI play: inference script not found: {script}");

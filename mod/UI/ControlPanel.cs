@@ -37,6 +37,7 @@ namespace TerrabotStateTracker
 				new(AiPlay.Enabled ? "AI play: ON (" + AiPlay.Status + ")"
 					: AiPlay.Status == "off" ? "AI play: OFF" : "AI play: OFF (" + AiPlay.Status + ")",
 					AiPlay.Enabled ? Active : Idle, AiPlay.Toggle),
+				new("AI model: " + System.IO.Path.GetFileName(AiPlay.CheckpointPath), Idle, AiPlay.PickCheckpoint),
 				new(AiPlay.Enabled ? "Auto-combat: ON (AI)" : AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF",
 					(AiPlay.Enabled || AutoCombat.Enabled) ? Active : Idle,
 					AiPlay.Enabled ? null : () => AutoCombat.Enabled = !AutoCombat.Enabled),
