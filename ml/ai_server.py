@@ -19,13 +19,35 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from policy import ObservationEncoder, TerrabotPolicy, has_bad_value, predict_action
+from encoder import ObservationEncoder, has_bad_value
+from policy import TerrabotPolicy, predict_action
 
 
 HERE = Path(__file__).resolve().parent
 
 
 def main():
+    args = parse_args()
+    device = torch.device(args.device)
+    model, encoder = load_policy(args.checkpoint, device)
+    print(f"Terrabot AI ready; checkpoint={args.checkpoint} temperature={args.temperature}", file=sys.stderr, flush=True)
+
+    rng = np.random.default_rng()
+    current = None  # the move being held, with temperature above 0
+    for line in sys.stdin.buffer:  # bytes, so the UTF-8 the mod sends decodes the same on every OS
+        if not line.strip():
+            continue
+        try:
+            action, confidence = answer(json.loads(line), model, encoder, device, args, current, rng)
+            current = action
+            reply = {"action": action, "confidence": confidence}
+        except Exception as error:
+            reply = {"error": str(error)}
+        print(json.dumps(reply, separators=(",", ":")), flush=True)
+    # stdin closed: the mod stopped AI play or exited.
+
+
+def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Answer Terrabot observations on stdin with moves on stdout.")
     parser.add_argument("--checkpoint", type=Path, default=HERE / "checkpoints" / "behavioral_cloning.pt")
     parser.add_argument("--device", default="cpu", help="cpu or a PyTorch device such as cuda")
@@ -40,36 +62,31 @@ def main():
     args = parser.parse_args()
     if args.temperature < 0 or not 0 < args.redraw <= 1 or not 0 <= args.keep_ratio <= 1:
         parser.error("temperature must be 0 or more, redraw above 0 and at most 1, keep-ratio 0 to 1")
-    rng = np.random.default_rng()
+    return args
 
-    # Rebuild the encoder and network exactly as train_behavioral_cloning.py saved them.
-    device = torch.device(args.device)
-    checkpoint = torch.load(args.checkpoint, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
+
+def load_policy(path: Path, device: torch.device) -> tuple[TerrabotPolicy, ObservationEncoder]:
+    """Rebuild the network and encoder exactly as train_behavioral_cloning.py saved them."""
+    checkpoint = torch.load(path, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
-        raise SystemExit(f"Unsupported policy checkpoint: {args.checkpoint}")
+        raise SystemExit(f"Unsupported policy checkpoint: {path}")
     encoder = ObservationEncoder(checkpoint["encoder"])
     model = TerrabotPolicy(**checkpoint["model_config"]).to(device)
     model.load_state_dict(checkpoint["model_state"])
     model.eval()
-    print(f"Terrabot AI ready; checkpoint={args.checkpoint} temperature={args.temperature}", file=sys.stderr, flush=True)
+    return model, encoder
 
-    current = None  # the move being held, with temperature above 0
-    for line in sys.stdin.buffer:  # bytes, so the UTF-8 the mod sends decodes the same on every OS
-        if not line.strip():
-            continue
-        try:
-            observation = json.loads(line)
-            if has_bad_value(observation):  # training never saw these; the encoder would read them as 0
-                raise ValueError("observation has NaN or infinite values")
-            action, probabilities = predict_action(model, encoder, observation, device)
-            if args.temperature > 0:
-                action = current = hold_or_pick(probabilities, current, args.temperature, args.redraw,
-                                                args.keep_ratio, rng)
-            reply = {"action": action, "confidence": float(probabilities[action])}
-        except Exception as error:
-            reply = {"error": str(error)}
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
-    # stdin closed: the mod stopped AI play or exited.
+
+def answer(observation: dict, model, encoder, device, args, current: int | None,
+           rng: np.random.Generator) -> tuple[int, float]:
+    """One observation -> (move, the model's probability of that move). The most likely move, or with temperature
+    above 0, the held or freshly drawn move from hold_or_pick."""
+    if has_bad_value(observation):  # training never saw these; the encoder would read them as 0
+        raise ValueError("observation has NaN or infinite values")
+    action, probabilities = predict_action(model, encoder, observation, device)
+    if args.temperature > 0:
+        action = hold_or_pick(probabilities, current, args.temperature, args.redraw, args.keep_ratio, rng)
+    return action, float(probabilities[action])
 
 
 def hold_or_pick(probabilities: np.ndarray, current: int | None, temperature: float, redraw: float,

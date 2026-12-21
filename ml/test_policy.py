@@ -4,8 +4,8 @@ import math
 
 import numpy as np
 
-from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, Episode, ObservationEncoder, has_bad_value,
-                    mirror_observation)
+from encoder import TERRAIN_SIZE, ObservationEncoder, has_bad_value, mirror_observation
+from recordings import ACTION_LABELS, MIRROR_ACTION, Episode
 from ai_server import hold_or_pick, pick_move
 from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, soft_targets
 

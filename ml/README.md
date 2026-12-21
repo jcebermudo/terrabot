@@ -38,14 +38,14 @@ The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + J
 
 ```python
 import torch
-from policy import ObservationEncoder, TerrabotPolicy, predict_action
+from ai_server import load_policy
+from policy import predict_action
 
-checkpoint = torch.load("checkpoints/behavioral_cloning.pt", map_location="cpu", weights_only=True)
-encoder = ObservationEncoder(checkpoint["encoder"])
-model = TerrabotPolicy(**checkpoint["model_config"])
-model.load_state_dict(checkpoint["model_state"])
+model, encoder = load_policy("checkpoints/behavioral_cloning.pt", torch.device("cpu"))
 action_id, probabilities = predict_action(model, encoder, observation)
 ```
+
+The shared code is in three files: `recordings.py` reads and checks fight files, `encoder.py` turns an observation into arrays, and `policy.py` is the network. `train_behavioral_cloning.py` uses all three; `ai_server.py` uses the encoder and the network.
 
 `observation` is one raw `step["observation"]` dictionary from a decoded recorder episode. The output action ID can be applied through the same 3-tick action mapping used by `ActionTracker`.
 

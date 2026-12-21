@@ -13,7 +13,7 @@ The idea
 What main() does, in order
     1. Load the fights and keep the steps worth copying.
     2. Split whole fights into train and validation.
-    3. Turn every observation into arrays of numbers (policy.ObservationEncoder).
+    3. Turn every observation into arrays of numbers (encoder.ObservationEncoder).
     4. Train the network (policy.TerrabotPolicy) and save the epoch that does best on validation.
 
 Output
@@ -40,7 +40,8 @@ Training choices
       makes the shared layers track threats, which dodging needs too.
     Validation always uses the plain labels and no hit weights, so its numbers stay comparable between runs.
 
-policy.py holds everything shared with AI play: reading recordings, the encoder and the network.
+Shared with AI play: recordings.py reads the fights, encoder.py turns observations into arrays, policy.py is
+the network.
 """
 from __future__ import annotations
 
@@ -55,8 +56,9 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from policy import (ACTION_LABELS, MIRROR_ACTION, SELF_MOTION_FIELDS, Episode, ObservationEncoder, TerrabotPolicy,
-                    batch_samples, mirror_observation, read_recordings)
+from encoder import SELF_MOTION_FIELDS, ObservationEncoder, mirror_observation
+from policy import TerrabotPolicy, batch_samples
+from recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_recordings
 
 # A run only mixes fights recorded with the same file format, mod version, world and auto-combat setting
 # (notes/DATA_PIPELINE.md §5).
@@ -81,67 +83,17 @@ def main():
     encoder = fit_encoder(train_fights, args.mirror)
     train_samples = encode(train_fights, encoder, args.hit_window, mirror=args.mirror, softness=args.change_softness)
     val_samples = encode(val_fights, encoder, args.hit_window)
+    trained_on = run_record(args, fights, train_fights, val_fights, train_samples)
     for fight in fights + train_fights + val_fights:
         fight.steps = []  # the raw recordings are large; only the encoded arrays are needed from here on
 
     # 4. Train.
-    model_config = {  # sized to the encoder's output; saved so AI play can rebuild the same network
-        "fixed_dim": len(encoder.fixed_mean),
-        "entity_numeric_dim": 2 * len(encoder.entity_numeric_keys),  # each number plus a "was present" flag
-        "category_sizes": {key: len(labels) + 1 for key, labels in encoder.entity_category_values.items()},  # +1: ID 0 = unknown
-        "actions": len(ACTION_LABELS),
-    }
-    model = TerrabotPolicy(**model_config).to(device)
-    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-4)
-    own_motion_columns = [encoder.fixed_names.index(name) for name in SELF_MOTION_FIELDS if name in encoder.fixed_names]
-
-    action_counts = Counter(sample["action"] for sample in train_samples)
-    trained_on = {  # stored in the checkpoint as a record of this run
-        "train_action_counts": {str(k): int(v) for k, v in action_counts.items()},
-        "train_episode_ids": sorted({fight.metadata["episode_id"] for fight in train_fights}),
-        "validation_episode_ids": sorted({fight.metadata["episode_id"] for fight in val_fights}),
-        "takeover_episode_ids": sorted({fight.metadata["episode_id"] for fight in fights if fight.metadata.get("ai_play")}),
-        "bosses": sorted({fight.metadata["boss"] for fight in fights}),
-        "mirrored": args.mirror,
-        "change_weight": args.change_weight,
-        "motion_dropout": args.motion_dropout,
-        "change_softness": args.change_softness,
-        "hit_window": args.hit_window,
-        "hit_weight": args.hit_weight,
-        "hit_loss": args.hit_loss,
-        # The critic is not a PPO value yet: with hit_loss > 0 it outputs the logit of "hit within hit_window steps".
-        "critic_target": "hit_soon" if args.hit_loss > 0 else None,
-    }
-    print(f"train_steps={len(train_samples)} (mirrored copies included: {args.mirror}) "
-          f"validation_steps={len(val_samples)} device={device}")
-    print("train_action_counts=" + str({f"{i}:{label}": action_counts[i] for i, label in enumerate(ACTION_LABELS)}))
-    if missing := [label for i, label in enumerate(ACTION_LABELS) if not action_counts[i]]:
-        print("WARNING: no training examples for " + ", ".join(missing))
-    print(f"changed_steps={sum(s['action_changed'] for s in train_samples)} weighted x{args.change_weight}; hiding "
-          f"{[encoder.fixed_names[i] for i in own_motion_columns]} on {args.motion_dropout:.0%} of training steps")
-    print(f"hit_soon_steps={sum(s['hit_soon'] for s in train_samples)} (within {args.hit_window} steps before a hit) "
-          f"weighted x{args.hit_weight}; change_softness={args.change_softness} hit_loss={args.hit_loss}")
-
-    best_loss, best_epoch = float("inf"), 0
-    for epoch in range(1, args.epochs + 1):
-        train = run_epoch(model, train_samples, args, device, own_motion_columns, optimizer)
-        val = run_epoch(model, val_samples, args, device, own_motion_columns)
-        print(f"epoch={epoch:03d} " + " ".join(f"train_{k}={v:.4f}" for k, v in train.items()) + " "
-              + " ".join(f"val_{k}={v:.4f}" for k, v in val.items()))
-        val_loss = val["loss"]
-        if val_loss < best_loss:
-            best_loss, best_epoch = val_loss, epoch
-            save_checkpoint(args.output, model, encoder, model_config, epoch, val_loss, trained_on)
-
-    last_path = args.output.with_name(f"{args.output.stem}_last{args.output.suffix or '.pt'}")
-    save_checkpoint(last_path, model, encoder, model_config, args.epochs, val_loss, trained_on)
-    print(f"best_checkpoint={args.output} best_epoch={best_epoch} best_validation_loss={best_loss:.4f}")
-    print(f"last_checkpoint={last_path}")
+    train(args, encoder, train_samples, val_samples, trained_on, device)
 
 
 def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list[Episode]:
     """Read every recording under root and keep the fights and steps worth copying.
-    policy.read_recordings has already rejected broken files and dropped steps with NaN values."""
+    recordings.read_recordings has already rejected broken files and dropped steps with NaN values."""
     fights, errors = read_recordings(root)
     for path, error in errors:
         print(f"SKIP {path}: {error}")
@@ -319,6 +271,73 @@ def hit_soon(steps: list[dict], window: int) -> np.ndarray:
     return soon
 
 
+def run_record(args, fights, train_fights, val_fights, train_samples) -> dict:
+    """What this run trained on and with which settings. Stored in the checkpoint."""
+    action_counts = Counter(sample["action"] for sample in train_samples)
+    ids = lambda some_fights: sorted({fight.metadata["episode_id"] for fight in some_fights})
+    return {
+        "train_action_counts": {str(k): int(v) for k, v in action_counts.items()},
+        "train_episode_ids": ids(train_fights),
+        "validation_episode_ids": ids(val_fights),
+        "takeover_episode_ids": ids(fight for fight in fights if fight.metadata.get("ai_play")),
+        "bosses": sorted({fight.metadata["boss"] for fight in fights}),
+        "mirrored": args.mirror,
+        "change_weight": args.change_weight,
+        "motion_dropout": args.motion_dropout,
+        "change_softness": args.change_softness,
+        "hit_window": args.hit_window,
+        "hit_weight": args.hit_weight,
+        "hit_loss": args.hit_loss,
+        # The critic is not a PPO value yet: with hit_loss > 0 it outputs the logit of "hit within hit_window steps".
+        "critic_target": "hit_soon" if args.hit_loss > 0 else None,
+    }
+
+
+def train(args, encoder, train_samples, val_samples, trained_on, device) -> None:
+    """Build the network and train it for args.epochs. Saves the epoch with the lowest validation loss to
+    args.output, and the final epoch next to it as <name>_last.pt."""
+    model_config = {  # sized to the encoder's output; saved so AI play can rebuild the same network
+        "fixed_dim": len(encoder.fixed_mean),
+        "entity_numeric_dim": 2 * len(encoder.entity_numeric_keys),  # each number plus a "was present" flag
+        "category_sizes": {key: len(labels) + 1 for key, labels in encoder.entity_category_values.items()},  # +1: ID 0 = unknown
+        "actions": len(ACTION_LABELS),
+    }
+    model = TerrabotPolicy(**model_config).to(device)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate, weight_decay=1e-4)
+    own_motion_columns = [encoder.fixed_names.index(name) for name in SELF_MOTION_FIELDS if name in encoder.fixed_names]
+    print_run_summary(args, encoder, train_samples, val_samples, own_motion_columns, device)
+
+    best_loss, best_epoch = float("inf"), 0
+    for epoch in range(1, args.epochs + 1):
+        train_metrics = run_epoch(model, train_samples, args, device, own_motion_columns, optimizer)
+        val_metrics = run_epoch(model, val_samples, args, device, own_motion_columns)
+        print(f"epoch={epoch:03d} " + " ".join(f"train_{k}={v:.4f}" for k, v in train_metrics.items()) + " "
+              + " ".join(f"val_{k}={v:.4f}" for k, v in val_metrics.items()))
+        val_loss = val_metrics["loss"]
+        if val_loss < best_loss:
+            best_loss, best_epoch = val_loss, epoch
+            save_checkpoint(args.output, model, encoder, model_config, epoch, val_loss, trained_on)
+
+    last_path = args.output.with_name(f"{args.output.stem}_last{args.output.suffix or '.pt'}")
+    save_checkpoint(last_path, model, encoder, model_config, args.epochs, val_loss, trained_on)
+    print(f"best_checkpoint={args.output} best_epoch={best_epoch} best_validation_loss={best_loss:.4f}")
+    print(f"last_checkpoint={last_path}")
+
+
+def print_run_summary(args, encoder, train_samples, val_samples, own_motion_columns, device) -> None:
+    """How much data there is, and how many steps each training setting acts on."""
+    action_counts = Counter(sample["action"] for sample in train_samples)
+    print(f"train_steps={len(train_samples)} (mirrored copies included: {args.mirror}) "
+          f"validation_steps={len(val_samples)} device={device}")
+    print("train_action_counts=" + str({f"{i}:{label}": action_counts[i] for i, label in enumerate(ACTION_LABELS)}))
+    if missing := [label for i, label in enumerate(ACTION_LABELS) if not action_counts[i]]:
+        print("WARNING: no training examples for " + ", ".join(missing))
+    print(f"changed_steps={sum(s['action_changed'] for s in train_samples)} weighted x{args.change_weight}; hiding "
+          f"{[encoder.fixed_names[i] for i in own_motion_columns]} on {args.motion_dropout:.0%} of training steps")
+    print(f"hit_soon_steps={sum(s['hit_soon'] for s in train_samples)} (within {args.hit_window} steps before a hit) "
+          f"weighted x{args.hit_weight}; change_softness={args.change_softness} hit_loss={args.hit_loss}")
+
+
 def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) -> dict[str, float]:
     """One pass over samples, learning from them when given an optimizer and only measuring otherwise.
     Returns, by name:
@@ -331,22 +350,14 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
     model.train(training)
     order = np.random.permutation(len(samples)) if training else np.arange(len(samples))
 
-    loss_sum = weight_sum = hit_loss_sum = correct = change_correct = change_count = 0
-    predictions = []
+    totals, predictions = Counter(), []
     for start in range(0, len(order), args.batch_size):
         batch = [samples[i] for i in order[start:start + args.batch_size]]
         inputs, actions = batch_samples(batch, device)
-        targets = torch.as_tensor(np.stack([sample["target"] for sample in batch]), device=device)
-        changed = torch.as_tensor([sample["action_changed"] for sample in batch], device=device)
-        soon = torch.as_tensor([sample["hit_soon"] for sample in batch], device=device)
-        weights = 1.0 + (args.change_weight - 1.0) * changed.float()  # 1 for most steps, change_weight for changes
+        targets, changed, soon = batch_labels(batch, device)
+        weights = loss_weights(changed, soon, args, training)
         if training:
-            weights = weights * torch.where(soon, args.hit_weight, 1.0)
-        if training and own_motion_columns and args.motion_dropout > 0:
-            # Set the player's velocity and jump state to 0 (the training average) on some steps.
-            hide = torch.rand(len(batch), 1, device=device) < args.motion_dropout
-            fixed = inputs["fixed"]
-            fixed[:, own_motion_columns] = fixed[:, own_motion_columns].masked_fill(hide, 0.0)
+            hide_own_motion(inputs["fixed"], own_motion_columns, args.motion_dropout)
 
         with torch.set_grad_enabled(training):
             scores, hit_logits = model(**inputs)  # a score per move, and the critic output
@@ -361,20 +372,45 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
 
         guesses = scores.argmax(-1)
         right = guesses == actions
-        loss_sum += float((losses.detach() * weights).sum())
-        weight_sum += float(weights.sum())
-        hit_loss_sum += float(hit_losses.detach().sum())
-        correct += int(right.sum())
-        change_correct += int(right[changed].sum())
-        change_count += int(changed.sum())
+        totals["loss"] += float((losses.detach() * weights).sum())
+        totals["weight"] += float(weights.sum())
+        totals["hit_loss"] += float(hit_losses.detach().sum())
+        totals["correct"] += int(right.sum())
+        totals["change_correct"] += int(right[changed].sum())
+        totals["changes"] += int(changed.sum())
         if not training:
             predictions += guesses.tolist()
 
-    metrics = {"loss": loss_sum / max(weight_sum, 1e-9), "acc": correct / max(len(samples), 1),
-               "change_acc": change_correct / max(change_count, 1), "hit_loss": hit_loss_sum / max(len(samples), 1)}
+    steps = max(len(samples), 1)
+    metrics = {"loss": totals["loss"] / max(totals["weight"], 1e-9), "acc": totals["correct"] / steps,
+               "change_acc": totals["change_correct"] / max(totals["changes"], 1), "hit_loss": totals["hit_loss"] / steps}
     if not training:
         metrics["near_change_acc"] = near_change_accuracy(samples, predictions)
     return metrics
+
+
+def batch_labels(batch: list[dict], device) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """The batch's training targets [B, 9], "move changed" flags [B] and "hit soon" flags [B] as tensors."""
+    targets = torch.as_tensor(np.stack([sample["target"] for sample in batch]), device=device)
+    changed = torch.as_tensor([sample["action_changed"] for sample in batch], device=device)
+    soon = torch.as_tensor([sample["hit_soon"] for sample in batch], device=device)
+    return targets, changed, soon
+
+
+def loss_weights(changed: torch.Tensor, soon: torch.Tensor, args, training: bool) -> torch.Tensor:
+    """How much each step counts in the move loss: change_weight for a change of move, 1 otherwise, times
+    hit_weight in the second before a hit (training only, so validation numbers stay comparable)."""
+    weights = 1.0 + (args.change_weight - 1.0) * changed.float()
+    if training:
+        weights = weights * torch.where(soon, args.hit_weight, 1.0)
+    return weights
+
+
+def hide_own_motion(fixed: torch.Tensor, columns: list[int], share: float) -> None:
+    """Set the player's velocity and jump state to 0 (the training average) on `share` of the steps, in place."""
+    if columns and share > 0:
+        hide = torch.rand(len(fixed), 1, device=fixed.device) < share
+        fixed[:, columns] = fixed[:, columns].masked_fill(hide, 0.0)
 
 
 def near_change_accuracy(samples: list[dict], predictions: list[int]) -> float:
