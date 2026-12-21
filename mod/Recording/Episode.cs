@@ -67,7 +67,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Pairs the waiting s_t with a_t into one step. Skipped unless s_t was captured for this exact tick.</summary>
-		public void AddStep(int action, string source, long fromTick = -1)
+		public void AddStep(int action, string source, long fromTick = -1, int agentAction = -1)
 		{
 			if (observation == null || observationTick != Main.GameUpdateCount)
 				return;
@@ -77,6 +77,8 @@ namespace TerrabotStateTracker
 			heldStep = Step(observationTick, observation, action, source);
 			if (source == "agent")
 				heldStep["action_from_tick"] = fromTick; // the observation the policy answered; -1: idle fallback
+			if (agentAction >= 0)
+				heldStep["agent_action"] = agentAction; // takeover: the move the policy wanted instead
 			lastStepTick = observationTick;
 			observation = null;
 
@@ -134,24 +136,32 @@ namespace TerrabotStateTracker
 		static string NewId(string boss, string playerId) =>
 			$"{boss}_{playerId}_{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}_{Random.Shared.Next(0x10000):x4}";
 
-		Dictionary<string, object> Meta(RecorderConfig config, ArenaRecord arena) => new() {
-			["record_type"] = "episode_meta",
-			["schema_version"] = "v1.0",
-			["episode_id"] = Id,
-			["boss"] = Boss,
-			["player_id"] = config.SafePlayerId,
-			["mod_version"] = ModContent.GetInstance<TerrabotStateTracker>().Version.ToString(),
-			["world_id"] = Main.ActiveWorldFileData.UniqueId.ToString(),
-			["world_seed"] = Main.ActiveWorldFileData.SeedText,
-			["screen_width"] = Main.screenWidth,
-			["screen_height"] = Main.screenHeight,
-			["zoom"] = Main.GameZoomTarget,
-			["difficulty"] = Difficulty(),
-			["arena_id"] = arena.Id,
-			["auto_combat"] = AutoCombat.Enabled,
-			["decision_cadence_ticks"] = DecisionTicks,
-			["loadout_id"] = Boss, // one loadout per boss in BossLoadouts
-		};
+		Dictionary<string, object> Meta(RecorderConfig config, ArenaRecord arena)
+		{
+			var meta = new Dictionary<string, object> {
+				["record_type"] = "episode_meta",
+				["schema_version"] = "v1.0",
+				["episode_id"] = Id,
+				["boss"] = Boss,
+				["player_id"] = config.SafePlayerId,
+				["mod_version"] = ModContent.GetInstance<TerrabotStateTracker>().Version.ToString(),
+				["world_id"] = Main.ActiveWorldFileData.UniqueId.ToString(),
+				["world_seed"] = Main.ActiveWorldFileData.SeedText,
+				["screen_width"] = Main.screenWidth,
+				["screen_height"] = Main.screenHeight,
+				["zoom"] = Main.GameZoomTarget,
+				["difficulty"] = Difficulty(),
+				["arena_id"] = arena.Id,
+				["auto_combat"] = AutoCombat.Enabled,
+				["decision_cadence_ticks"] = DecisionTicks,
+				["loadout_id"] = Boss, // one loadout per boss in BossLoadouts
+				["ai_play"] = AiPlay.Enabled,
+			};
+			if (AiPlay.Enabled) // which model was playing, so each takeover correction can be traced to it
+				foreach (var (key, value) in AiPlay.PolicyInfo)
+					meta[key] = value;
+			return meta;
+		}
 
 		static Dictionary<string, object> Step(uint tick, Dictionary<string, object> observation, int action, string source) => new() {
 			["record_type"] = "step",

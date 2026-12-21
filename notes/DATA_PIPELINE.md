@@ -81,7 +81,7 @@ Each line is one compact JSON object. The `"record_type"` field says which kind.
 
 ### Line 1: `episode_meta`
 
-Written once when the episode starts. `mod_version` is the mod's version from `build.txt`. Bump it whenever the combat controller or the recorded features change, since it is the only record of which code played. `world_id` is the world's unique ID (`Main.ActiveWorldFileData.UniqueId`), which stays the same across saves, unlike a hash of the `.wld` file. `arena_id` is the saved arena the player stood in when the fight started, or `null` if none. `auto_combat` says whether auto-combat was on, because a fight where the human aimed is different data. Screen size and zoom are logged for checking, since the combat controller is meant to ignore them (see `COMBAT_CONTROLLER.md`).
+Written once when the episode starts. `mod_version` is the mod's version from `build.txt`. Bump it whenever the combat controller or the recorded features change, since it is the only record of which code played. `world_id` is the world's unique ID (`Main.ActiveWorldFileData.UniqueId`), which stays the same across saves, unlike a hash of the `.wld` file. `arena_id` is the saved arena the player stood in when the fight started, or `null` if none. `auto_combat` says whether auto-combat was on, because a fight where the human aimed is different data. Screen size and zoom are logged for checking, since the combat controller is meant to ignore them (see `COMBAT_CONTROLLER.md`). `ai_play` says whether AI play was on when the fight started. When it was, `policy_checkpoint` (the model file's name), `policy_sha256` (the first 16 hex digits of the file's SHA-256, since a retrain overwrites the same name) and `policy_temperature` (Move Randomness) say which model played (`TAKEOVER_NOTES.md`). Recordings from before these fields stay valid.
 
 ```json
 {
@@ -209,7 +209,8 @@ One line per decision: the observation $s_t$ in raw units, the executed action $
 - `terrain_33x33` is a flat ASCII string of 1,089 characters (33 × 33, row-major). Each character is a tile class ID from `1` to `6`, chosen by the priority rules in `OBSERVATION_SPACE.md`.
 - There are no reward events. Imitation learning doesn't use them. Damage dealt and taken can be rebuilt from the change in `encounter_hp_fraction` and `hp_fraction` between steps, and a potion use from Potion Sickness appearing in `raw_buff_ids`.
 - `action_from_tick` appears only on `agent` steps (AI play): the tick of the observation the policy's move answered. The reply arrives after the step starts, so it is usually an earlier step's `tick`; the move itself is locked in for the step's 3 ticks like a human's. `-1` means the idle fallback (no reply yet, or Python stopped). Phase 2 uses it to pair each agent move with the state it was chosen from.
-- `auto_combat` is whether auto-combat was on for this step. The meta line's `auto_combat` is the setting when the fight started; training drops steps recorded after it was switched, since they are different data.
+- `agent_action` appears only on `human` steps taken over from AI play (Phase 2): the move the policy wanted on that step, `0` to `8`. It is left out when the policy had no answer yet. Training doesn't use it.
+- `auto_combat` is whether auto-combat was on for this step. The meta line's `auto_combat` is the setting when the fight started; training doesn't learn from steps recorded after it was switched, since they are different data.
 - `abs_x`, `abs_y`, `raw_buff_ids`, `raw_buff_times` and `raw_ai` are debug fields for checking recordings and for later feature experiments. They are not model inputs.
 
 ### Final line: `episode_summary`

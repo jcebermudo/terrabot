@@ -1,7 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -50,6 +52,11 @@ namespace TerrabotStateTracker
 
 		public static bool Enabled { get; private set; }
 
+		/// <summary>
+		/// The running policy, for episode_meta (notes/TAKEOVER_NOTES.md): the model file's name, the first 16 hex digits
+		/// of its SHA-256 (a retrain overwrites the same file name), and Move Randomness. Set when AI play starts.
+		/// </summary>
+		public static Dictionary<string, object> PolicyInfo { get; private set; } = new();
 		/// <summary>A move from the policy and the tick of the observation it answers (-1 for the idle fallback).</summary>
 		public sealed record Reply(int Action, long FromTick)
 		{
@@ -118,6 +125,11 @@ namespace TerrabotStateTracker
 				Main.NewText($"AI play couldn't start Python: {error.Message}");
 				return;
 			}
+			PolicyInfo = new() {
+				["policy_checkpoint"] = Path.GetFileName(checkpoint),
+				["policy_sha256"] = Sha256Prefix(checkpoint),
+				["policy_temperature"] = config.Temperature,
+			};
 			previousAutoCombat = AutoCombat.Enabled;
 			AutoCombat.Enabled = true;
 			Volatile.Write(ref current, Reply.Idle);
@@ -309,6 +321,17 @@ namespace TerrabotStateTracker
 			StopPython();
 			Volatile.Write(ref current, Reply.Idle);
 			Volatile.Write(ref status, "off");
+		}
+
+		static string Sha256Prefix(string path)
+		{
+			try {
+				using FileStream stream = File.OpenRead(path);
+				return Convert.ToHexString(SHA256.HashData(stream))[..16].ToLowerInvariant();
+			}
+			catch (Exception) {
+				return "unknown"; // Python already loaded it; a failed hash only loses the fingerprint
+			}
 		}
 
 		static string FindPythonExecutable()

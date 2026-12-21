@@ -100,6 +100,7 @@ def main():
         "train_action_counts": {str(k): int(v) for k, v in action_counts.items()},
         "train_episode_ids": sorted({fight.metadata["episode_id"] for fight in train_fights}),
         "validation_episode_ids": sorted({fight.metadata["episode_id"] for fight in val_fights}),
+        "takeover_episode_ids": sorted({fight.metadata["episode_id"] for fight in fights if fight.metadata.get("ai_play")}),
         "bosses": sorted({fight.metadata["boss"] for fight in fights}),
         "mirrored": args.mirror,
         "change_weight": args.change_weight,
@@ -156,7 +157,7 @@ def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list
     if not keep_zenith:
         fights = drop_zenith_wins(fights)
     keep_human_steps(fights)
-    fights = [fight for fight in fights if len(fight.steps) >= 2]
+    fights = [fight for fight in fights if sum(step["train"] for step in fight.steps) >= 2]
     if not fights:
         raise SystemExit("No recordings have enough human steps for a train/validation split")
     return keep_most_common_setup(fights)
@@ -176,21 +177,30 @@ def drop_zenith_wins(fights: list[Episode]) -> list[Episode]:
 
 
 def keep_human_steps(fights: list[Episode]) -> None:
-    """Keep only steps where a human was moving. Steps the AI drove (during takeover) would teach the policy its
-    own mistakes. Also drop steps after auto-combat (the mod's automatic aiming and attacking) was switched mid-fight,
-    because the rest of that fight no longer matches the setting it was recorded with."""
-    ai_steps = switched_steps = 0
+    """Mark the steps worth copying with step["train"]: a human was moving, with the auto-combat setting the fight
+    was recorded with. Steps the AI drove would teach the policy its own mistakes, and steps after auto-combat (the
+    mod's automatic aiming and attacking) was switched mid-fight no longer match the fight's setting.
+    The other steps stay in the fight, unmarked, so labels that look at neighbouring steps (move changes, hits) see
+    the fight as it happened. In a takeover fight (Phase 2, AI play with the human stepping in) the human steps are
+    the corrections, and the AI steps around them are where the hits and move changes they respond to happen."""
+    ai_steps = switched_steps = takeover_fights = corrections = 0
     for fight in fights:
-        human = [step for step in fight.steps if step.get("action_source") == "human"]
         setting = fight.metadata.get("auto_combat")
-        kept = [step for step in human if step.get("auto_combat", setting) == setting]
-        ai_steps += len(fight.steps) - len(human)
-        switched_steps += len(human) - len(kept)
-        fight.steps = kept
+        for step in fight.steps:
+            human = step.get("action_source") == "human"
+            step["train"] = human and step.get("auto_combat", setting) == setting
+            ai_steps += not human
+            switched_steps += human and not step["train"]
+        if any(step.get("action_source") == "agent" for step in fight.steps):
+            fight_corrections = sum(step["train"] for step in fight.steps)
+            takeover_fights += fight_corrections > 0
+            corrections += fight_corrections
     if ai_steps:
-        print(f"Dropped {ai_steps} non-human steps (action_source != 'human')")
+        print(f"Skipped {ai_steps} AI steps (action_source != 'human'); they stay only as context for labels")
+    if takeover_fights:
+        print(f"Takeover fights: {takeover_fights}, with {corrections} human correction steps")
     if switched_steps:
-        print(f"Dropped {switched_steps} steps recorded after auto-combat was switched mid-fight")
+        print(f"Skipped {switched_steps} steps recorded after auto-combat was switched mid-fight")
     if bad_steps := sum(fight.bad_value_steps for fight in fights):
         print(f"Dropped {bad_steps} steps with NaN or infinite values")
 
@@ -234,7 +244,7 @@ def fit_encoder(train_fights: list[Episode], mirror: bool) -> ObservationEncoder
     spread. Only training fights are used, so a label seen only in validation maps to "unknown" rather than to an
     untrained embedding. With mirroring the averages include the flipped copies, so left-right fields such as
     velocity average to about 0."""
-    observations = [step["observation"] for fight in train_fights for step in fight.steps]
+    observations = [step["observation"] for fight in train_fights for step in fight.steps if step.get("train", True)]
     flipped = map(mirror_observation, observations) if mirror else []
     return ObservationEncoder.fit(observations, chain(observations, flipped))
 
@@ -247,17 +257,23 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
         "action_changed"  the move differs from the step before. Changes (starting, stopping, turning, jumping)
                           are about 1 step in 25 but are the decisions worth learning.
         "hit_soon"        the player is hit within the next hit_window steps (hit_soon)
-        "fight"           which fight the step is from, so near_change_acc never looks across two fights
+        "fight", "step"   where the step is, so near_change_acc only compares steps that are next to each other
+    Only steps marked "train" become samples (keep_human_steps), but the labels are worked out over the whole fight.
+    So the first step of a takeover counts as a change when the human's move differs from the AI's before it, and a
+    hit during AI steps still marks the human steps before it as "hit soon".
     With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels."""
     swap = list(MIRROR_ACTION)
     samples = []
     for fight_index, fight in enumerate(fights):
         actions = [step["action_executed"] for step in fight.steps]
-        targets = soft_targets(actions, softness)
+        train = [step.get("train", True) for step in fight.steps]
+        targets = soft_targets(actions, softness, train)
         soon = hit_soon(fight.steps, hit_window)
         for i, step in enumerate(fight.steps):
+            if not train[i]:
+                continue
             labels = {"action_changed": i > 0 and actions[i] != actions[i - 1], "hit_soon": bool(soon[i]),
-                      "fight": fight_index}
+                      "fight": fight_index, "step": i}
             samples.append({**encoder.encode(step["observation"]), **labels,
                             "action": actions[i], "target": targets[i]})
             if mirror:
@@ -266,15 +282,18 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
     return samples
 
 
-def soft_targets(actions: list[int], softness: float) -> np.ndarray:
+def soft_targets(actions: list[int], softness: float, use: list[bool] | None = None) -> np.ndarray:
     """[N, 9] training targets. Each step is 100% its own move, except next to a change of move, where `softness`
     of it goes to the neighbouring step's move. A switch from Left to Right at step t with softness 0.3 gives
     step t-1 70% Left / 30% Right and step t 70% Right / 30% Left, so a guess one step early or late is partly
     right. A step that differs from both neighbours (a one-step jump tap) splits softness between them, so its
-    own move keeps 1 - softness."""
+    own move keeps 1 - softness. Only neighbours marked in `use` (default: all) count: in a takeover fight the
+    first human step must not borrow from the AI's move, which is the move being corrected."""
+    use = use or [True] * len(actions)
     targets = np.eye(len(ACTION_LABELS), dtype=np.float32)[actions]
     for i, action in enumerate(actions):
-        neighbours = [actions[j] for j in (i - 1, i + 1) if 0 <= j < len(actions) and actions[j] != action]
+        neighbours = [actions[j] for j in (i - 1, i + 1)
+                      if 0 <= j < len(actions) and use[j] and actions[j] != action]
         for neighbour in neighbours:
             targets[i, action] -= softness / len(neighbours)
             targets[i, neighbour] += softness / len(neighbours)
@@ -360,12 +379,14 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
 
 def near_change_accuracy(samples: list[dict], predictions: list[int]) -> float:
     """Share of the human's move changes where the network guessed the new move on that step, the step before or
-    the step after (within the same fight). samples must be in recorded order, as when measuring."""
+    the step after (only steps recorded next to each other in the same fight). samples must be in recorded order,
+    as when measuring."""
     near = changes = 0
     for t, sample in enumerate(samples):
         if sample["action_changed"]:
             changes += 1
             near += any(0 <= u < len(samples) and samples[u]["fight"] == sample["fight"]
+                        and abs(samples[u]["step"] - sample["step"]) <= 1
                         and predictions[u] == sample["action"] for u in (t - 1, t, t + 1))
     return near / max(changes, 1)
 

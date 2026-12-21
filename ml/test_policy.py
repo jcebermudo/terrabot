@@ -7,7 +7,7 @@ import numpy as np
 from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, Episode, ObservationEncoder, has_bad_value,
                     mirror_observation)
 from ai_server import hold_or_pick, pick_move
-from train_behavioral_cloning import encode, find_hits, hit_soon, soft_targets
+from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, soft_targets
 
 obs = {
     "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
@@ -79,6 +79,19 @@ assert [s["hit_soon"] for s in samples] == [True, True, False, False, False, Fal
 original, flipped = samples[2], samples[3]  # step 1 (Left, 30% Right), then its mirror
 assert original["action"] == 1 and flipped["action"] == 2
 assert np.isclose(flipped["target"][2], 0.7) and np.isclose(flipped["target"][1], 0.3)
+
+# A takeover fight: the AI runs Left, the human takes over with Right for 2 steps, the AI is hit right after.
+moves = [("agent", 1, 0), ("agent", 1, 0), ("human", 2, 0), ("human", 2, 0), ("agent", 1, 0.63)]
+takeover = Episode(None, {"auto_combat": True}, [
+    {"observation": {**obs, "player": {**obs["player"], "immunity_time_remaining": imm}},
+     "action_executed": a, "action_source": src, "auto_combat": True} for src, a, imm in moves], {})
+keep_human_steps([takeover])
+assert [s["train"] for s in takeover.steps] == [False, False, True, True, False]
+samples = encode([takeover], labels, hit_window=2, softness=0.3)
+assert [s["step"] for s in samples] == [2, 3], "only the human steps become samples"
+assert samples[0]["action_changed"], "taking over from the AI's Left with Right is a change"
+assert samples[0]["target"][2] == 1, "the correction doesn't borrow from the AI's move it corrects"
+assert [s["hit_soon"] for s in samples] == [True, True], "a hit during AI steps still counts"
 
 # Move picking in play (ai_server.py).
 rng = np.random.default_rng(0)

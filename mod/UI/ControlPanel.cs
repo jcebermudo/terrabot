@@ -34,7 +34,7 @@ namespace TerrabotStateTracker
 		static List<Row> BuildRows()
 		{
 			var rows = new List<Row> {
-				new(AiPlay.Enabled ? "AI play: ON (" + AiPlay.Status + ")"
+				new(AiPlay.Enabled ? "AI play: ON (" + (ActionTracker.HumanInControl ? "you're in control" : AiPlay.Status) + ")"
 					: AiPlay.Status == "off" ? "AI play: OFF" : "AI play: OFF (" + AiPlay.Status + ")",
 					AiPlay.Enabled ? Active : Idle, AiPlay.Toggle),
 				new("AI model: " + System.IO.Path.GetFileName(AiPlay.CheckpointPath), Idle, AiPlay.PickCheckpoint),
