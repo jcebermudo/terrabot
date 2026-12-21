@@ -12,7 +12,7 @@ The idea
 
 What main() does, in order
     1. Load the fights and keep the steps worth copying.
-    2. Split whole fights into train, validation and test.
+    2. Split whole fights into train and validation.
     3. Turn every observation into arrays of numbers (policy.ObservationEncoder).
     4. Train the network (policy.TerrabotPolicy) and save the epoch that does best on validation.
 
@@ -20,16 +20,25 @@ Output
     checkpoints/behavioral_cloning.pt        the best epoch; AI play in the mod loads this file
     checkpoints/behavioral_cloning_last.pt   the final epoch
 
-Three training choices
+Training choices
     A human's move at one step is almost always their move at the step before, so a network can score well by
     repeating the last move, and in game it then never starts moving from a standstill. Two settings work
     against that:
     - Steps where the human changed move count 5 times as much in the loss (--change-weight). Accuracy on those
-      steps is printed as change_acc, and it is the number to watch.
+      steps is printed as change_acc, and it is the number to watch. near_change_acc (validation only) also
+      counts the new move guessed one step early or late.
     - The player's own velocity and jump state are hidden on half the training steps (--motion-dropout), so the
       network has to read the boss, projectiles and terrain.
     Every training step is also added flipped left to right (--no-mirror turns it off). Terraria plays the same
     both ways, so this doubles the data.
+    Three more settings use the fact that the recordings show when the player was hit (find_hits):
+    - The steps in the second before a hit count less (--hit-weight), so the network copies dodges more than
+      moves that ran into an attack.
+    - Next to a change of move, part of the label goes to the neighbouring step's move (--change-softness), so a
+      guess one step early or late is partly right. Human timing varies by more than one step.
+    - The critic output learns "will the player be hit within --hit-window steps?" (--hit-loss). Answering that
+      makes the shared layers track threats, which dodging needs too.
+    Validation always uses the plain labels and no hit weights, so its numbers stay comparable between runs.
 
 policy.py holds everything shared with AI play: reading recordings, the encoder and the network.
 """
@@ -70,8 +79,8 @@ def main():
 
     # 3. Encode.
     encoder = fit_encoder(train_fights, args.mirror)
-    train_samples = encode(train_fights, encoder, mirror=args.mirror)
-    val_samples = encode(val_fights, encoder)
+    train_samples = encode(train_fights, encoder, args.hit_window, mirror=args.mirror, softness=args.change_softness)
+    val_samples = encode(val_fights, encoder, args.hit_window)
     for fight in fights + train_fights + val_fights:
         fight.steps = []  # the raw recordings are large; only the encoded arrays are needed from here on
 
@@ -95,6 +104,12 @@ def main():
         "mirrored": args.mirror,
         "change_weight": args.change_weight,
         "motion_dropout": args.motion_dropout,
+        "change_softness": args.change_softness,
+        "hit_window": args.hit_window,
+        "hit_weight": args.hit_weight,
+        "hit_loss": args.hit_loss,
+        # The critic is not a PPO value yet: with hit_loss > 0 it outputs the logit of "hit within hit_window steps".
+        "critic_target": "hit_soon" if args.hit_loss > 0 else None,
     }
     print(f"train_steps={len(train_samples)} (mirrored copies included: {args.mirror}) "
           f"validation_steps={len(val_samples)} device={device}")
@@ -103,13 +118,16 @@ def main():
         print("WARNING: no training examples for " + ", ".join(missing))
     print(f"changed_steps={sum(s['action_changed'] for s in train_samples)} weighted x{args.change_weight}; hiding "
           f"{[encoder.fixed_names[i] for i in own_motion_columns]} on {args.motion_dropout:.0%} of training steps")
+    print(f"hit_soon_steps={sum(s['hit_soon'] for s in train_samples)} (within {args.hit_window} steps before a hit) "
+          f"weighted x{args.hit_weight}; change_softness={args.change_softness} hit_loss={args.hit_loss}")
 
     best_loss, best_epoch = float("inf"), 0
     for epoch in range(1, args.epochs + 1):
-        train_loss, train_acc, train_change_acc = run_epoch(model, train_samples, args, device, own_motion_columns, optimizer)
-        val_loss, val_acc, val_change_acc = run_epoch(model, val_samples, args, device, own_motion_columns)
-        print(f"epoch={epoch:03d} train_loss={train_loss:.4f} train_acc={train_acc:.3f} train_change_acc={train_change_acc:.3f} "
-              f"val_loss={val_loss:.4f} val_acc={val_acc:.3f} val_change_acc={val_change_acc:.3f}")
+        train = run_epoch(model, train_samples, args, device, own_motion_columns, optimizer)
+        val = run_epoch(model, val_samples, args, device, own_motion_columns)
+        print(f"epoch={epoch:03d} " + " ".join(f"train_{k}={v:.4f}" for k, v in train.items()) + " "
+              + " ".join(f"val_{k}={v:.4f}" for k, v in val.items()))
+        val_loss = val["loss"]
         if val_loss < best_loss:
             best_loss, best_epoch = val_loss, epoch
             save_checkpoint(args.output, model, encoder, model_config, epoch, val_loss, trained_on)
@@ -221,39 +239,90 @@ def fit_encoder(train_fights: list[Episode], mirror: bool) -> ObservationEncoder
     return ObservationEncoder.fit(observations, chain(observations, flipped))
 
 
-def encode(fights: list[Episode], encoder: ObservationEncoder, mirror: bool = False) -> list[dict]:
-    """One sample per step: the encoded observation, the human's move as "action" (the label to predict), and
-    "action_changed" when that move differs from the step before. Changes (starting, stopping, turning, jumping)
-    are about 1 step in 25 but are the decisions worth learning.
-    With mirror, each step is followed by its flipped copy, with Left and Right swapped in the label."""
+def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, mirror: bool = False,
+           softness: float = 0.0) -> list[dict]:
+    """One sample per step: the encoded observation and
+        "action"          the human's move (the label accuracy is measured against)
+        "target"          the 9 move probabilities the loss trains toward (soft_targets; one-hot when softness is 0)
+        "action_changed"  the move differs from the step before. Changes (starting, stopping, turning, jumping)
+                          are about 1 step in 25 but are the decisions worth learning.
+        "hit_soon"        the player is hit within the next hit_window steps (hit_soon)
+        "fight"           which fight the step is from, so near_change_acc never looks across two fights
+    With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels."""
+    swap = list(MIRROR_ACTION)
     samples = []
-    for fight in fights:
-        previous = None
-        for step in fight.steps:
-            observation, action = step["observation"], step["action_executed"]
-            changed = previous is not None and action != previous
-            previous = action
-            samples.append({**encoder.encode(observation), "action": action, "action_changed": changed})
+    for fight_index, fight in enumerate(fights):
+        actions = [step["action_executed"] for step in fight.steps]
+        targets = soft_targets(actions, softness)
+        soon = hit_soon(fight.steps, hit_window)
+        for i, step in enumerate(fight.steps):
+            labels = {"action_changed": i > 0 and actions[i] != actions[i - 1], "hit_soon": bool(soon[i]),
+                      "fight": fight_index}
+            samples.append({**encoder.encode(step["observation"]), **labels,
+                            "action": actions[i], "target": targets[i]})
             if mirror:
-                samples.append({**encoder.encode(mirror_observation(observation)),
-                                "action": MIRROR_ACTION[action], "action_changed": changed})
+                samples.append({**encoder.encode(mirror_observation(step["observation"])), **labels,
+                                "action": MIRROR_ACTION[actions[i]], "target": targets[i][swap]})
     return samples
 
 
-def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) -> tuple[float, float, float]:
+def soft_targets(actions: list[int], softness: float) -> np.ndarray:
+    """[N, 9] training targets. Each step is 100% its own move, except next to a change of move, where `softness`
+    of it goes to the neighbouring step's move. A switch from Left to Right at step t with softness 0.3 gives
+    step t-1 70% Left / 30% Right and step t 70% Right / 30% Left, so a guess one step early or late is partly
+    right. A step that differs from both neighbours (a one-step jump tap) splits softness between them, so its
+    own move keeps 1 - softness."""
+    targets = np.eye(len(ACTION_LABELS), dtype=np.float32)[actions]
+    for i, action in enumerate(actions):
+        neighbours = [actions[j] for j in (i - 1, i + 1) if 0 <= j < len(actions) and actions[j] != action]
+        for neighbour in neighbours:
+            targets[i, action] -= softness / len(neighbours)
+            targets[i, neighbour] += softness / len(neighbours)
+    return targets
+
+
+def find_hits(steps: list[dict]) -> list[int]:
+    """Indexes of the steps where the player was hit: immunity_time_remaining (post-hit invulnerability) jumps up.
+    Checked on 51 fights (2026-12-21): of 477 jumps, 426 came with a health drop in the same step, 40 were the
+    Hallowed armor dodging a hit (no damage, about 1.3 s of immunity), 10 were a hit and a healing potion in the
+    same step, 1 is unexplained. Health drops alone would miss the potion cases and count every burn or poison
+    tick as a hit. A dodged hit counts: the move still let an attack connect."""
+    immunity = [float(step["observation"].get("player", {}).get("immunity_time_remaining", 0.0)) for step in steps]
+    return [i for i in range(1, len(steps)) if immunity[i] > immunity[i - 1] + 0.05]
+
+
+def hit_soon(steps: list[dict], window: int) -> np.ndarray:
+    """True for each step followed by a hit within `window` steps. The hit step itself is excluded: its
+    observation already shows the hit, and its move can't have caused it."""
+    soon = np.zeros(len(steps), dtype=bool)
+    for hit in find_hits(steps):
+        soon[max(0, hit - window):hit] = True
+    return soon
+
+
+def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) -> dict[str, float]:
     """One pass over samples, learning from them when given an optimizer and only measuring otherwise.
-    Returns (loss, accuracy, change accuracy). Accuracy is the share of steps where the network's top move was
-    the human's; change accuracy is the same over only the steps where the human changed move."""
+    Returns, by name:
+        loss             the move loss (with change weights; with hit weights only when training)
+        acc              share of steps where the network's top move was the human's
+        change_acc       the same over only the steps where the human changed move
+        hit_loss         how well the critic output predicts a hit within hit_window steps (binary cross-entropy)
+        near_change_acc  (measuring only) change_acc, also counting the new move guessed one step early or late"""
     training = optimizer is not None
     model.train(training)
     order = np.random.permutation(len(samples)) if training else np.arange(len(samples))
 
-    loss_sum = weight_sum = correct = change_correct = change_count = 0
+    loss_sum = weight_sum = hit_loss_sum = correct = change_correct = change_count = 0
+    predictions = []
     for start in range(0, len(order), args.batch_size):
         batch = [samples[i] for i in order[start:start + args.batch_size]]
         inputs, actions = batch_samples(batch, device)
+        targets = torch.as_tensor(np.stack([sample["target"] for sample in batch]), device=device)
         changed = torch.as_tensor([sample["action_changed"] for sample in batch], device=device)
+        soon = torch.as_tensor([sample["hit_soon"] for sample in batch], device=device)
         weights = 1.0 + (args.change_weight - 1.0) * changed.float()  # 1 for most steps, change_weight for changes
+        if training:
+            weights = weights * torch.where(soon, args.hit_weight, 1.0)
         if training and own_motion_columns and args.motion_dropout > 0:
             # Set the player's velocity and jump state to 0 (the training average) on some steps.
             hide = torch.rand(len(batch), 1, device=device) < args.motion_dropout
@@ -261,22 +330,44 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
             fixed[:, own_motion_columns] = fixed[:, own_motion_columns].masked_fill(hide, 0.0)
 
         with torch.set_grad_enabled(training):
-            scores, _ = model(**inputs)  # a score per move; the second output (the critic) is for later PPO training
-            losses = F.cross_entropy(scores, actions, reduction="none")  # low when the human's move scored highest
+            scores, hit_logits = model(**inputs)  # a score per move, and the critic output
+            losses = F.cross_entropy(scores, targets, reduction="none")  # low when the target moves scored highest
+            hit_losses = F.binary_cross_entropy_with_logits(hit_logits, soon.float(), reduction="none")
             loss = (losses * weights).sum() / weights.sum()
             if training:
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()
+                (loss + args.hit_loss * hit_losses.mean()).backward()
                 torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
                 optimizer.step()
 
-        hits = scores.argmax(-1) == actions
+        guesses = scores.argmax(-1)
+        right = guesses == actions
         loss_sum += float((losses.detach() * weights).sum())
         weight_sum += float(weights.sum())
-        correct += int(hits.sum())
-        change_correct += int(hits[changed].sum())
+        hit_loss_sum += float(hit_losses.detach().sum())
+        correct += int(right.sum())
+        change_correct += int(right[changed].sum())
         change_count += int(changed.sum())
-    return loss_sum / max(weight_sum, 1e-9), correct / max(len(samples), 1), change_correct / max(change_count, 1)
+        if not training:
+            predictions += guesses.tolist()
+
+    metrics = {"loss": loss_sum / max(weight_sum, 1e-9), "acc": correct / max(len(samples), 1),
+               "change_acc": change_correct / max(change_count, 1), "hit_loss": hit_loss_sum / max(len(samples), 1)}
+    if not training:
+        metrics["near_change_acc"] = near_change_accuracy(samples, predictions)
+    return metrics
+
+
+def near_change_accuracy(samples: list[dict], predictions: list[int]) -> float:
+    """Share of the human's move changes where the network guessed the new move on that step, the step before or
+    the step after (within the same fight). samples must be in recorded order, as when measuring."""
+    near = changes = 0
+    for t, sample in enumerate(samples):
+        if sample["action_changed"]:
+            changes += 1
+            near += any(0 <= u < len(samples) and samples[u]["fight"] == sample["fight"]
+                        and predictions[u] == sample["action"] for u in (t - 1, t, t + 1))
+    return near / max(changes, 1)
 
 
 def save_checkpoint(path: Path, model, encoder, model_config, epoch, val_loss, trained_on: dict) -> None:
@@ -317,6 +408,14 @@ def parse_args() -> argparse.Namespace:
                         help="loss weight of steps where the human changed move (1 = no extra weight)")
     parser.add_argument("--motion-dropout", type=float, default=0.5,
                         help="share of training steps whose player velocity and jump state are hidden")
+    parser.add_argument("--change-softness", type=float, default=0.3,
+                        help="share of the label moved to the neighbouring move next to a change, 0 to 0.5 (0 = off)")
+    parser.add_argument("--hit-window", type=int, default=20,
+                        help="steps before a hit that count as 'hit soon' (20 steps = 1 s)")
+    parser.add_argument("--hit-weight", type=float, default=0.3,
+                        help="loss weight of the steps within --hit-window before a hit, 0 to 1 (1 = off)")
+    parser.add_argument("--hit-loss", type=float, default=0.25,
+                        help="weight of the critic's 'hit soon' prediction in the training loss (0 = off)")
     parser.add_argument("--seed", type=int, default=42)
     parser.add_argument("--device", default="auto", help="auto, cpu, or a PyTorch device such as cuda")
     parser.add_argument("--cpu-threads", type=int, default=4, help="PyTorch CPU threads; keeps convolution training responsive on desktops")
@@ -325,6 +424,8 @@ def parse_args() -> argparse.Namespace:
         parser.error("epochs/batch-size must be positive and validation-fraction must be between 0 and 1")
     if args.change_weight < 1.0 or not 0.0 <= args.motion_dropout <= 1.0:
         parser.error("change-weight must be at least 1 and motion-dropout between 0 and 1")
+    if not 0.0 <= args.change_softness <= 0.5 or not 0.0 <= args.hit_weight <= 1.0 or args.hit_loss < 0 or args.hit_window < 1:
+        parser.error("change-softness must be 0 to 0.5, hit-weight 0 to 1, hit-loss at least 0, hit-window at least 1")
     if args.output is None:
         args.output = Path("checkpoints") / (f"{'+'.join(args.boss)}.pt" if args.boss else "behavioral_cloning.pt")
     return args

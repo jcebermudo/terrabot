@@ -1,8 +1,12 @@
-"""Checks for policy: left-right mirroring and bad-value detection. Run: .venv/bin/python test_policy.py"""
+"""Checks for policy and the training labels: mirroring, bad values, encoding, soft targets and hits.
+Run: .venv/bin/python test_policy.py"""
 import math
 
-from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, ObservationEncoder, has_bad_value,
-                      mirror_observation)
+import numpy as np
+
+from policy import (ACTION_LABELS, MIRROR_ACTION, TERRAIN_SIZE, Episode, ObservationEncoder, has_bad_value,
+                    mirror_observation)
+from train_behavioral_cloning import encode, find_hits, hit_soon, soft_targets
 
 obs = {
     "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
@@ -55,4 +59,23 @@ labels = ObservationEncoder.fit([obs])
 assert labels.encode({**obs, "entities": [{"attack_state": "p2_spin"}]})["attack_state"][0] == 0
 assert labels.encode(obs)["attack_state"][0] != 0   # "dash" was in training
 assert labels.encode({**obs, "entities": [{"collision_shape": "beam"}]})["collision_shape"][0] == 0
+
+# Training labels (train_behavioral_cloning.py). Left -> Right at step 2: steps 1 and 2 share 30% with each other.
+t = soft_targets([1, 1, 2, 2], 0.3)
+assert np.allclose(t.sum(1), 1) and t[0, 1] == 1 and t[3, 2] == 1
+assert np.isclose(t[1, 1], 0.7) and np.isclose(t[1, 2], 0.3) and np.isclose(t[2, 2], 0.7) and np.isclose(t[2, 1], 0.3)
+tap = soft_targets([0, 3, 0], 0.3)[1]  # a one-step jump tap keeps 70% Jump
+assert np.isclose(tap[3], 0.7) and np.isclose(tap[0], 0.3)
+# A hit is a jump in immunity; "hit soon" is the window before it, not the hit step itself.
+steps = [{"observation": {"player": {"immunity_time_remaining": v}}} for v in (0, 0.63, 0.6, 0.58, 0, 1.3)]
+assert find_hits(steps) == [1, 5]
+assert hit_soon(steps, 2).tolist() == [True, False, False, True, True, False]
+# Mirrored samples swap Left and Right in the soft target too.
+fight = Episode(None, {}, [{"observation": {**obs, "player": {**obs["player"], "immunity_time_remaining": v}},
+                             "action_executed": a} for v, a in zip((0, 0.63, 0.6), (1, 1, 2))], {})
+samples = encode([fight], labels, hit_window=2, mirror=True, softness=0.3)  # step, mirror, step, mirror, ...
+assert [s["hit_soon"] for s in samples] == [True, True, False, False, False, False]
+original, flipped = samples[2], samples[3]  # step 1 (Left, 30% Right), then its mirror
+assert original["action"] == 1 and flipped["action"] == 2
+assert np.isclose(flipped["target"][2], 0.7) and np.isclose(flipped["target"][1], 0.3)
 print("policy ok")

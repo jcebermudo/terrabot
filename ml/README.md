@@ -30,7 +30,7 @@ With the five current recordings, the trainer holds one complete fight out for v
 - Fixed player, combat, encounter, and environment features are flattened, categorical fields are one-hot encoded, and numeric fields are standardized from training steps.
 - The ragged entity list uses a shared entity MLP and permutation-invariant DeepSets sum pooling. Numeric values include presence indicators; entity category, subtype, and collision shape use embeddings.
 - The 33 × 33 six-class terrain map is one-hot encoded and processed by a convolutional encoder.
-- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy; the critic is included for future PPO work and is not trained by this script.
+- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy. It also trains the critic output to predict whether the player is hit within the next second (`--hit-loss`), which makes the shared layers track threats. That output is not a PPO value yet.
 
 The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + Jump, Right + Jump, Drop, Left + Drop, Right + Drop. Missing action classes in the recordings are reported before training.
 

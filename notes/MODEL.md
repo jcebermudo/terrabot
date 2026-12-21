@@ -92,7 +92,7 @@ The MLP sees all $F + 128$ inputs at once, and gradients flow back through the c
 
 | Phase | Active networks | Loss | Data |
 | --- | --- | --- | --- |
-| 1. Behavioral cloning | Actor | `CrossEntropyLoss` on the 9 logits | Human demonstrations $(s_t, a_t)$ |
+| 1. Behavioral cloning | Actor, and the critic output as a "hit within 1 s" predictor | `CrossEntropyLoss` on the 9 logits (soft labels next to move changes, steps before a hit weighted down), plus binary cross-entropy on the hit prediction | Human demonstrations $(s_t, a_t)$ |
 | 2. Corrective takeover | Actor | `CrossEntropyLoss` on the 9 logits | Phase 1 demos plus the new correction frames (`action_source == "human"` only) |
 | 3. PPO fine-tuning | Actor and Critic | Clipped PPO policy loss, value loss and entropy bonus, with GAE | Online rollouts, with rewards computed in Python from raw C# events |
 | Deployment and evaluation | Actor and combat controller | None | Critic is not loaded |
