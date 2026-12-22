@@ -26,7 +26,6 @@ namespace TerrabotStateTracker
 		static readonly Color Idle = new(60, 70, 110);
 		static readonly Color Active = new(40, 150, 60);
 		static readonly Color Boss = new(80, 55, 115);
-		static readonly Color StopRed = new(190, 40, 40);
 
 		/// <summary>The Terrabot wordmark in the title bar (UI/Logo.png, 105 x 17, shrunk from the 1418 x 229 original by
 		/// averaging). The asset system caches it after the first request.</summary>
@@ -44,7 +43,7 @@ namespace TerrabotStateTracker
 
 		/// <summary>One entry in the panel. A null OnClick makes it a plain text label. IconNpc, if set, draws that boss's
 		/// map icon; IconItem, if set, draws that item's sprite. InGrid entries sit two to a line, in equal columns.
-		/// Inline entries share a line with the entry before them, each as wide as its own content.
+		/// An Inline entry sits at the right end of the line of the entry before it, as wide as its own content.
 		/// Checked draws a checkmark before the label: the toggle is on.</summary>
 		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1, bool InGrid = false,
 			bool Checked = false, bool Inline = false)
@@ -89,7 +88,6 @@ namespace TerrabotStateTracker
 			}
 			rows.Add(new("Spawn boss", Color.Transparent, null));
 			rows.Add(Toggle("Loop", BossLoop.Enabled, BossLoop.Toggle) with { Inline = true });
-			rows.Add(new("Stop loop", StopRed * (BossLoop.Enabled ? 1f : 0.4f), BossLoop.Stop, Inline: true)); // faded while there is no loop to stop
 			foreach (BossLoadouts.Preset preset in BossLoadouts.Presets) {
 				BossLoadouts.Preset p = preset;
 				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc, InGrid: true));
@@ -147,6 +145,8 @@ namespace TerrabotStateTracker
 				int x = box.X + Pad;
 				foreach (Row r in line) {
 					int cellW = r.InGrid ? (innerW - Pad) / 2 : line.Count > 1 ? r.Width : innerW;
+					if (r.Inline) // at the right edge of the panel
+						x = box.X + Pad + innerW - cellW;
 					DrawRow(sb, new Rectangle(x, y, cellW, h), r, mouse, panel.Clicked);
 					x += cellW + Pad;
 				}

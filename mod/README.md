@@ -282,7 +282,7 @@ A boss button first takes you to the spawn point of the arena that boss is fough
 
 If you die in a boss fight, the "You were slain" screen is skipped: on the next tick you are back at the spawn point of the last arena you teleported to or fought in, and the boss is gone (`BossRespawn`). With no teleport since the world loaded, it is the closest arena. The chat still says how you died, and still announces a defeated boss. No tombstone drops, because one in the arena would fail the recorder's arena check. This also covers the 5 seconds after a fight, when a leftover shot can still kill you. Other deaths are unchanged.
 
-To repeat a boss (`BossLoop`), press Loop beside "Spawn boss", then a boss button. When the fight ends, by a win, a death or the boss leaving, you go back to the arena's spawn point. After a 2 second pause, in which you can move, the same boss starts again. Pressing Loop during a fight repeats that fight. Stop loop lets the current fight finish and starts no more.
+To repeat a boss (`BossLoop`), press Loop beside "Spawn boss", then a boss button. When the fight ends, by a win, a death or the boss leaving, you go back to the arena's spawn point. After a 2 second pause, in which you can move, the same boss starts again. The button is green with a checkmark while the loop is on. Turning it on during a fight repeats that fight. Turning it off lets the current fight finish and starts no more.
 
 With Record during fight on, each fight is its own file, because the loop starts fights the same way the boss button does. If the recorder refuses a fight or the boss doesn't appear, the loop stops and the chat says why.
 

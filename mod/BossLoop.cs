@@ -6,7 +6,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// The panel's Loop button: when a boss fight ends (win, death or despawn), put the player back at the arena's spawn
-	/// point, wait 2 seconds and start the same boss again, until Stop loop is pressed. Each new fight goes through
+	/// point, wait 2 seconds and start the same boss again, until Loop is turned off. Each new fight goes through
 	/// <see cref="BossLoadouts.Apply"/>, the same path as a boss button, so with recording on every fight gets its own file.
 	/// </summary>
 	public class BossLoop : ModSystem
@@ -34,19 +34,11 @@ namespace TerrabotStateTracker
 
 		public static void Toggle()
 		{
+			Enabled = !Enabled;
 			if (Enabled) {
-				Stop();
+				RecorderChat.Ok(Running ? "Boss loop: ON. This fight will repeat when it ends." : "Boss loop: ON. Press a boss button to start.");
 				return;
 			}
-			Enabled = true;
-			RecorderChat.Ok(Running ? "Boss loop: ON. This fight will repeat when it ends." : "Boss loop: ON. Press a boss button to start.");
-		}
-
-		public static void Stop()
-		{
-			if (!Enabled)
-				return;
-			Enabled = false;
 			bool fighting = Running && pause == 0;
 			if (!fighting) {
 				preset = null;
