@@ -13,7 +13,7 @@ A tModLoader mod for the Terrabot project. It adds these things to Terraria:
 | State viewer | Shows the game's current state live in its own panel, using the observation feature names | `State/`, `UI/StatePanel.cs` |
 | Recorder | Records a boss fight to a file, one step (state and movement action) every 3 ticks, for imitation learning | `Recording/` |
 
-One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click the title bar to collapse or expand it. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
+One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click it to collapse or expand it. The eye at its right end is open while the panel is expanded and crossed out while collapsed. The state viewer panel works the same way. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
 
 The Lunatic Cultist spawner does not start the Lunar Apocalypse when the Cultist dies. The Cultist can still be defeated normally.
 
@@ -104,7 +104,8 @@ mod/
 └── UI/
     ├── PanelKit.cs             shared drawing (rounded fills, icons, mouse) and the draggable title bar
     ├── ControlPanel.cs         the main panel
-    └── StatePanel.cs           the state viewer (drawing only)
+    ├── StatePanel.cs           the state viewer (drawing only)
+    └── Logo.png                the Terrabot wordmark in the main panel's title bar
 ```
 
 ## Auto-combat
@@ -317,7 +318,7 @@ In vanilla, killing the Lunatic Cultist starts the lunar event: four Celestial P
 
 ## Arenas
 
-An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list. It saves the list with the world (`SaveWorldData` and `LoadWorldData`) and empties it when a world unloads (`ClearWorld`), so one world's arenas never leak into another. Every arena becomes a teleport button on the panel, and teleporting also sets your respawn point.
+An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list. It saves the list with the world (`SaveWorldData` and `LoadWorldData`) and empties it when a world unloads (`ClearWorld`), so one world's arenas never leak into another. Every arena becomes a teleport button on the panel, and teleporting also sets your respawn point. The five built arenas (Surface, Corruption, Underworld, Jungle, Temple) get their own button color and an item icon (`ArenaLooks` in `UI/ControlPanel.cs`); an arena saved under any other name keeps the plain button.
 
 Chat commands (`ArenaCommand`):
 

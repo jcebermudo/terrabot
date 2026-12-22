@@ -12,7 +12,7 @@ using Terraria.UI;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>Drawing helpers shared by the mod's panels: rounded fills, boss icons, the real mouse, and the UI layer.</summary>
+	/// <summary>Drawing helpers shared by the mod's panels: rounded fills, boss and item icons, the real mouse, and the UI layer.</summary>
 	public class PanelKit : ModSystem
 	{
 		public const int Pad = 6;
@@ -90,9 +90,22 @@ namespace TerrabotStateTracker
 			if (index < 0 || index >= TextureAssets.NpcHeadBoss.Length)
 				return;
 			Texture2D icon = TextureAssets.NpcHeadBoss[index].Value;
-			float scale = Math.Min(1f, Math.Min((float)area.Width / icon.Width, (float)area.Height / icon.Height));
-			Vector2 size = new Vector2(icon.Width, icon.Height) * scale;
-			sb.Draw(icon, area.Center.ToVector2() - size / 2f, null, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
+			DrawFitted(sb, icon, icon.Bounds, area);
+		}
+
+		/// <summary>Draws the item's inventory sprite (its first frame, if animated), shrunk to fit <paramref name="area"/> and centered in it.</summary>
+		public static void DrawItemIcon(SpriteBatch sb, int itemType, Rectangle area)
+		{
+			Main.instance.LoadItem(itemType); // item textures load on first use
+			Texture2D texture = TextureAssets.Item[itemType].Value;
+			DrawFitted(sb, texture, Main.itemAnimations[itemType]?.GetFrame(texture) ?? texture.Bounds, area);
+		}
+
+		static void DrawFitted(SpriteBatch sb, Texture2D texture, Rectangle source, Rectangle area)
+		{
+			float scale = Math.Min(1f, Math.Min((float)area.Width / source.Width, (float)area.Height / source.Height));
+			Vector2 size = new Vector2(source.Width, source.Height) * scale;
+			sb.Draw(texture, area.Center.ToVector2() - size / 2f, source, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
 		}
 
 		public static void Text(SpriteBatch sb, string text, Vector2 pos, Color color, float scale) =>
@@ -111,7 +124,9 @@ namespace TerrabotStateTracker
 
 	/// <summary>
 	/// A panel's position and title bar. Press on the title bar to pick the panel up, move the mouse to drag it, release
-	/// to drop it. A press and release that barely moves is a click and collapses or expands the panel instead.
+	/// to drop it. A press and release that barely moves is a click and collapses or expands the panel instead. The eye at
+	/// the right end of the title bar shows which: open while expanded, crossed out while collapsed (the game's accessory
+	/// visibility icons).
 	/// </summary>
 	public sealed class DraggablePanel
 	{
@@ -159,19 +174,36 @@ namespace TerrabotStateTracker
 				Math.Clamp(mouse.Y - grabOffset.Y, 0, Math.Max(0, screenH - headerH)));
 		}
 
+		static Texture2D EyeTexture(bool open) => (open ? TextureAssets.InventoryTickOn : TextureAssets.InventoryTickOff).Value;
+
+		/// <summary>Where the eye sits: at its own size, at the right end of the title bar, centered vertically.</summary>
+		Rectangle EyeRect(Rectangle header)
+		{
+			Texture2D eye = EyeTexture(!Collapsed);
+			return new Rectangle(header.Right - PanelKit.Pad - eye.Width, header.Center.Y - eye.Height / 2, eye.Width, eye.Height);
+		}
+
 		/// <summary>
 		/// Draws the background and title bar of a panel of this size, and keeps clicks on it from firing the held item.
+		/// The title bar shows <paramref name="logo"/> if given, else <paramref name="title"/> as text, then the eye.
 		/// </summary>
-		public void DrawFrame(SpriteBatch sb, Rectangle box, int headerH, int radius, string title, float textScale, Point mouse)
+		public void DrawFrame(SpriteBatch sb, Rectangle box, int headerH, int radius, string title, float textScale, Point mouse,
+			Texture2D logo = null)
 		{
 			PanelKit.Fill(sb, box, Color.Black * 0.6f, radius);
 			if (Dragging || box.Contains(mouse))
 				Main.LocalPlayer.mouseInterface = true;
 
 			var header = new Rectangle(box.X, box.Y, box.Width, headerH);
-			if (Dragging || header.Contains(mouse))
+			bool hover = Dragging || header.Contains(mouse);
+			if (hover)
 				PanelKit.Fill(sb, header, Color.White * (Dragging ? 0.25f : 0.15f), radius);
-			PanelKit.Text(sb, (Collapsed ? "[+] " : "[-] ") + title, new Vector2(box.X + PanelKit.Pad, box.Y + PanelKit.Pad), Color.Cyan, textScale);
+			if (logo != null)
+				sb.Draw(logo, new Vector2(box.X + PanelKit.Pad, header.Center.Y - logo.Height / 2), Color.White);
+			else
+				PanelKit.Text(sb, title, new Vector2(box.X + PanelKit.Pad, box.Y + PanelKit.Pad), Color.Cyan, textScale);
+
+			sb.Draw(EyeTexture(!Collapsed), EyeRect(header), hover ? Color.White : Color.White * 0.7f);
 		}
 	}
 }
