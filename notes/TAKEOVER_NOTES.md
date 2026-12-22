@@ -11,7 +11,7 @@ With AI play on, the mod reads the movement keys (Left, Right, Jump, Down) on ev
 
 Control goes back to the policy on the first decision with no movement key. There is no grace period, so every `"human"` step is a move the human pressed, never a pause while letting go. A consequence is that the human can't stand still on purpose during a takeover.
 
-The policy keeps getting observations and choosing moves while the human is in control, so its move is current when control comes back. The control panel shows "AI play: ON (you're in control)" while the last decision was the human's.
+The policy keeps getting observations and choosing moves while the human is in control, so its move is current when control comes back. The control panel shows "AI play (you're in control)", green and checked, while the last decision was the human's.
 
 To record takeover fights, turn AI play on, then press the boss button.
 

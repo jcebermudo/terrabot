@@ -21,6 +21,7 @@ namespace TerrabotStateTracker
 		const float TextScale = 0.8f;
 		const int Pad = PanelKit.Pad;
 		const int IconSize = 26;
+		const int CheckSize = 10; // the checkmark on a toggle that is on
 		static readonly DraggablePanel panel = new(new Point(10, 80));
 		static readonly Color Idle = new(60, 70, 110);
 		static readonly Color Active = new(40, 150, 60);
@@ -41,8 +42,10 @@ namespace TerrabotStateTracker
 		};
 
 		/// <summary>One entry in the panel. A null OnClick makes it a plain text label. IconNpc, if set, draws that boss's
-		/// map icon; IconItem, if set, draws that item's sprite. InGrid entries sit two to a line, in equal columns.</summary>
-		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1, bool InGrid = false)
+		/// map icon; IconItem, if set, draws that item's sprite. InGrid entries sit two to a line, in equal columns.
+		/// Checked draws a checkmark before the label: the toggle is on.</summary>
+		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1, bool InGrid = false,
+			bool Checked = false)
 		{
 			public bool HasIcon => IconNpc >= 0 || IconItem >= 0;
 		}
@@ -55,19 +58,18 @@ namespace TerrabotStateTracker
 		static List<Row> BuildRows()
 		{
 			var rows = new List<Row> {
-				new(AiPlay.Enabled ? "AI play: ON (" + (ActionTracker.HumanInControl ? "you're in control" : AiPlay.Status) + ")"
-					: AiPlay.Status == "off" ? "AI play: OFF" : "AI play: OFF (" + AiPlay.Status + ")",
-					AiPlay.Enabled ? Active : Idle, AiPlay.Toggle),
+				Toggle(AiPlay.Enabled ? "AI play (" + (ActionTracker.HumanInControl ? "you're in control" : AiPlay.Status) + ")"
+					: AiPlay.Status == "off" ? "AI play" : "AI play (" + AiPlay.Status + ")",
+					AiPlay.Enabled, AiPlay.Toggle),
 				new("AI model: " + System.IO.Path.GetFileName(AiPlay.CheckpointPath), Idle, AiPlay.PickCheckpoint),
-				new(AiPlay.Enabled ? "Auto-combat: ON (AI)" : AutoCombat.Enabled ? "Auto-combat: ON" : "Auto-combat: OFF",
-					(AiPlay.Enabled || AutoCombat.Enabled) ? Active : Idle,
-					AiPlay.Enabled ? null : () => AutoCombat.Enabled = !AutoCombat.Enabled),
+				// AI play needs auto-combat, so while it runs this shows on and can't be clicked.
+				AiPlay.Enabled ? new("Auto-combat (AI)", Active, null, Checked: true)
+					: Toggle("Auto-combat", AutoCombat.Enabled, () => AutoCombat.Enabled = !AutoCombat.Enabled),
 				// Shows what auto-combat is looking at, so a missing attack can be told apart from a missing target.
 				AutoCombat.Enabled
 					? new("Target: " + AutoCombat.Status, Color.Transparent, null)
 					: null,
-				new(EnemyFilter.Disabled ? "Enemies: OFF" : "Enemies: ON", EnemyFilter.Disabled ? Active : Idle,
-					() => EnemyFilter.Disabled = !EnemyFilter.Disabled),
+				Toggle("Enemies", EnemyFilter.EnemiesOn, () => EnemyFilter.EnemiesOn = !EnemyFilter.EnemiesOn),
 			};
 
 			rows.RemoveAll(r => r == null);
@@ -85,14 +87,15 @@ namespace TerrabotStateTracker
 				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc, InGrid: true));
 			}
 			rows.Add(new("Recording", Color.Transparent, null));
-			rows.Add(new(Recorder.Enabled ? "Record during fight: ON" : "Record during fight: OFF", Recorder.Enabled ? Active : Idle,
-				Recorder.Toggle));
+			rows.Add(Toggle("Record during fight", Recorder.Enabled, Recorder.Toggle));
 			rows.Add(new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder));
 			rows.Add(new("State viewer", Color.Transparent, null));
-			rows.Add(new(StatePanel.Visible ? "Hide state" : "Show state", StatePanel.Visible ? Active : Idle,
-				() => StatePanel.Visible = !StatePanel.Visible));
+			rows.Add(Toggle("Show state", StatePanel.Visible, () => StatePanel.Visible = !StatePanel.Visible));
 			return rows;
 		}
+
+		/// <summary>An on/off button: green with a checkmark while on, plain while off.</summary>
+		static Row Toggle(string label, bool on, Action onClick) => new(label, on ? Active : Idle, onClick, Checked: on);
 
 		/// <summary>The last two folders of a path, so the button stays narrow. Set the full path in Mod Configuration.</summary>
 		static string ShortPath(string path)
@@ -111,12 +114,13 @@ namespace TerrabotStateTracker
 			// Layout: a header, then (when expanded) one line per entry, or two grid entries side by side. The panel is
 			// as wide as its widest line: a lone entry needs its content plus a Pad on each side, a grid line two equal
 			// columns of the widest grid entry with a Pad between them.
-			float inner = PanelKit.Font.MeasureString("Auto-combat: OFF").X * TextScale + Pad * 2;
+			float inner = PanelKit.Font.MeasureString("Auto-combat (AI)").X * TextScale + CheckSize + Pad * 3;
 			int headerH = Math.Max((int)lineH, Logo.Height) + Pad * 2;
 			int height = headerH;
 			foreach (List<Row> line in lines) {
 				foreach (Row r in line) {
-					float content = PanelKit.Font.MeasureString(r.Label).X * TextScale + (r.HasIcon ? IconSize + Pad : 0) + Pad * 2;
+					float content = PanelKit.Font.MeasureString(r.Label).X * TextScale + (r.HasIcon ? IconSize + Pad : 0)
+						+ (r.Checked ? CheckSize + Pad : 0) + Pad * 2;
 					inner = Math.Max(inner, r.InGrid ? content * 2 + Pad : content);
 				}
 				if (!panel.Collapsed)
@@ -180,6 +184,10 @@ namespace TerrabotStateTracker
 				else
 					PanelKit.DrawItemIcon(sb, row.IconItem, iconArea);
 				pos = new Vector2(rect.X + Pad * 2 + IconSize, rect.Center.Y - size.Y / 2f);
+			}
+			if (row.Checked) { // the checkmark and the label are centered together, the checkmark first
+				pos.X += (CheckSize + Pad) / 2f;
+				PanelKit.DrawCheck(sb, new Rectangle((int)pos.X - Pad - CheckSize, rect.Center.Y - CheckSize / 2, CheckSize, CheckSize), Color.White);
 			}
 			PanelKit.Text(sb, row.Label, pos, isButton ? Color.White : Color.Gray, TextScale);
 

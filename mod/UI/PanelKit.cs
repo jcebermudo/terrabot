@@ -108,6 +108,24 @@ namespace TerrabotStateTracker
 			sb.Draw(texture, area.Center.ToVector2() - size / 2f, source, Color.White, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
 		}
 
+		/// <summary>A checkmark filling <paramref name="area"/>: a short stroke down to the bottom, a long one up to the
+		/// top-right corner. Drawn from lines rather than a texture, so it is sharp at any size.</summary>
+		public static void DrawCheck(SpriteBatch sb, Rectangle area, Color color)
+		{
+			var left = new Vector2(area.Left, area.Top + area.Height * 0.55f);
+			var bottom = new Vector2(area.Left + area.Width * 0.38f, area.Bottom);
+			var right = new Vector2(area.Right, area.Top);
+			Line(sb, left, bottom, color, Stroke);
+			Line(sb, bottom, right, color, Stroke);
+		}
+
+		static void Line(SpriteBatch sb, Vector2 from, Vector2 to, Color color, float thickness)
+		{
+			Vector2 d = to - from;
+			sb.Draw(TextureAssets.MagicPixel.Value, from, new Rectangle(0, 0, 1, 1), color, (float)Math.Atan2(d.Y, d.X),
+				new Vector2(0f, 0.5f), new Vector2(d.Length(), thickness), SpriteEffects.None, 0f);
+		}
+
 		public static void Text(SpriteBatch sb, string text, Vector2 pos, Color color, float scale) =>
 			sb.DrawString(Font, text, pos, color, 0f, Vector2.Zero, scale, SpriteEffects.None, 0f);
 

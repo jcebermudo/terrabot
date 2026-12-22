@@ -124,7 +124,7 @@ The `AI model` button below it shows which `.pt` file AI play loads (by default 
 
 `Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`model/ai_server.py`, `hold_or_pick`).
 
-Takeover (Phase 2): while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play: ON (you're in control)" while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
+Takeover (Phase 2): while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play (you're in control)", green and checked, while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
 
 ### Automatic healing
 
@@ -299,7 +299,7 @@ Not built yet: clearing the arena, resetting buffs and world flags, a time limit
 
 ## Enemy filter
 
-The Enemies button on the panel. It starts at `OFF`. When it reads `OFF`:
+The Enemies button on the panel (`EnemyFilter.EnemiesOn`). It starts unchecked, which means no enemies. While it is unchecked:
 
 - `EditSpawnPool` empties the spawn pool, so nothing spawns on its own.
 - `PreAI` removes hostile NPCs that already exist.

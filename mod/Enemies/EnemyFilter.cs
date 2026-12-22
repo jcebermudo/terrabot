@@ -6,7 +6,7 @@ using Terraria.ModLoader;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// Optional "no enemies" switch. While <see cref="Disabled"/> is true, hostile NPCs cannot spawn and existing
+	/// Optional "no enemies" switch. While <see cref="EnemiesOn"/> is false, hostile NPCs cannot spawn and existing
 	/// ones are removed, except during a boss fight: while any boss is alive nothing is removed, so the boss, all
 	/// its parts and its minions stay. Town NPCs and critters are never touched.
 	///
@@ -15,8 +15,8 @@ namespace TerrabotStateTracker
 	/// </summary>
 	public class EnemyFilter : GlobalNPC
 	{
-		/// <summary>Flipped by the panel button. On by default (no enemies). Singleplayer only: it is not synced to a server.</summary>
-		public static bool Disabled = true;
+		/// <summary>Flipped by the panel's Enemies button. Off by default (no enemies). Singleplayer only: it is not synced to a server.</summary>
+		public static bool EnemiesOn = false;
 
 		static int checkedTick = -1;
 		static bool bossAlive;
@@ -38,7 +38,7 @@ namespace TerrabotStateTracker
 		}
 
 		static bool ShouldRemove(NPC npc) =>
-			Disabled && !npc.townNPC && !npc.friendly && npc.catchItem == 0
+			!EnemiesOn && !npc.townNPC && !npc.friendly && npc.catchItem == 0
 			&& npc.type != NPCID.TargetDummy && !IsCultistDragonPart(npc) && !BossAlive();
 
 		/// <summary>Keep every segment's AI running so the Phantasm Dragon chain stays linked and moves together.</summary>
@@ -53,7 +53,7 @@ namespace TerrabotStateTracker
 		/// <summary>No natural spawns while disabled.</summary>
 		public override void EditSpawnPool(IDictionary<int, float> pool, NPCSpawnInfo spawnInfo)
 		{
-			if (Disabled)
+			if (!EnemiesOn)
 				pool.Clear();
 		}
 
