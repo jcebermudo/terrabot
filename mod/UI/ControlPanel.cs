@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
 using ReLogic.Content;
@@ -39,9 +40,9 @@ namespace TerrabotStateTracker
 			["Temple"] = (new(150, 95, 35), ItemID.LihzahrdPowerCell),    // lihzahrd brick orange
 		};
 
-		/// <summary>One line in the panel. A null OnClick makes it a plain text label. IconNpc, if set, draws that boss's
-		/// map icon; IconItem, if set, draws that item's sprite.</summary>
-		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1)
+		/// <summary>One entry in the panel. A null OnClick makes it a plain text label. IconNpc, if set, draws that boss's
+		/// map icon; IconItem, if set, draws that item's sprite. InGrid entries sit two to a line, in equal columns.</summary>
+		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1, bool InGrid = false)
 		{
 			public bool HasIcon => IconNpc >= 0 || IconItem >= 0;
 		}
@@ -75,13 +76,13 @@ namespace TerrabotStateTracker
 				foreach (Arena arena in ArenaSystem.Arenas.ToArray()) {
 					Arena a = arena;
 					var (fill, item) = ArenaLooks.GetValueOrDefault(a.Name, (Idle, -1));
-					rows.Add(new(a.Name, fill, () => ArenaSystem.TeleportTo(Main.LocalPlayer, a), IconItem: item));
+					rows.Add(new(a.Name, fill, () => ArenaSystem.TeleportTo(Main.LocalPlayer, a), IconItem: item, InGrid: true));
 				}
 			}
 			rows.Add(new("Spawn boss", Color.Transparent, null));
 			foreach (BossLoadouts.Preset preset in BossLoadouts.Presets) {
 				BossLoadouts.Preset p = preset;
-				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc));
+				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc, InGrid: true));
 			}
 			rows.Add(new("Recording", Color.Transparent, null));
 			rows.Add(new(Recorder.Enabled ? "Record during fight: ON" : "Record during fight: OFF", Recorder.Enabled ? Active : Idle,
@@ -105,18 +106,23 @@ namespace TerrabotStateTracker
 		static void Draw(SpriteBatch sb)
 		{
 			float lineH = PanelKit.Font.LineSpacing * TextScale;
-			List<Row> rows = BuildRows();
+			List<List<Row>> lines = Lines(BuildRows());
 
-			// Layout: a header row, then (when expanded) one row per entry, as wide as the longest label.
-			float textWidth = PanelKit.Font.MeasureString("Auto-combat: OFF").X * TextScale;
+			// Layout: a header, then (when expanded) one line per entry, or two grid entries side by side. The panel is
+			// as wide as its widest line: a lone entry needs its content plus a Pad on each side, a grid line two equal
+			// columns of the widest grid entry with a Pad between them.
+			float inner = PanelKit.Font.MeasureString("Auto-combat: OFF").X * TextScale + Pad * 2;
 			int headerH = Math.Max((int)lineH, Logo.Height) + Pad * 2;
 			int height = headerH;
-			foreach (Row r in rows) {
-				textWidth = Math.Max(textWidth, PanelKit.Font.MeasureString(r.Label).X * TextScale + (r.HasIcon ? IconSize + Pad : 0));
+			foreach (List<Row> line in lines) {
+				foreach (Row r in line) {
+					float content = PanelKit.Font.MeasureString(r.Label).X * TextScale + (r.HasIcon ? IconSize + Pad : 0) + Pad * 2;
+					inner = Math.Max(inner, r.InGrid ? content * 2 + Pad : content);
+				}
 				if (!panel.Collapsed)
-					height += RowHeight(r, lineH) + Pad;
+					height += LineHeight(line, lineH) + Pad;
 			}
-			int width = (int)textWidth + Pad * 4;
+			int width = (int)inner + Pad * 2;
 
 			Point mouse = PanelKit.UiMouse();
 			panel.UpdateDrag(mouse, width, headerH);
@@ -127,14 +133,32 @@ namespace TerrabotStateTracker
 				return;
 
 			int y = box.Y + headerH;
-			foreach (Row row in rows) {
-				var rect = new Rectangle(box.X + Pad, y, box.Width - Pad * 2, RowHeight(row, lineH));
-				DrawRow(sb, rect, row, mouse, panel.Clicked);
-				y += rect.Height + Pad;
+			foreach (List<Row> line in lines) {
+				int innerW = box.Width - Pad * 2;
+				int cellW = line[0].InGrid ? (innerW - Pad) / 2 : innerW;
+				int h = LineHeight(line, lineH);
+				for (int i = 0; i < line.Count; i++)
+					DrawRow(sb, new Rectangle(box.X + Pad + i * (cellW + Pad), y, cellW, h), line[i], mouse, panel.Clicked);
+				y += h + Pad;
 			}
 		}
 
-		static int RowHeight(Row row, float lineH) => row.HasIcon ? Math.Max((int)lineH, IconSize) : (int)lineH;
+		/// <summary>Rows grouped into lines: grid rows two to a line (an odd one out sits alone in the left column),
+		/// every other row on a line of its own.</summary>
+		static List<List<Row>> Lines(List<Row> rows)
+		{
+			var lines = new List<List<Row>>();
+			foreach (Row r in rows) {
+				if (r.InGrid && lines.Count > 0 && lines[^1].Count == 1 && lines[^1][0].InGrid)
+					lines[^1].Add(r);
+				else
+					lines.Add(new List<Row> { r });
+			}
+			return lines;
+		}
+
+		static int LineHeight(List<Row> line, float lineH) =>
+			line.Max(row => row.HasIcon ? Math.Max((int)lineH, IconSize) : (int)lineH);
 
 		/// <summary>A button (filled, outlined, clickable) or a text label (no fill, no click).</summary>
 		static void DrawRow(SpriteBatch sb, Rectangle rect, Row row, Point mouse, bool clicked)
