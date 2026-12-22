@@ -1,6 +1,7 @@
 using System;
 using Terraria;
 using Terraria.ID;
+using Terraria.ModLoader;
 
 namespace TerrabotStateTracker
 {
@@ -77,17 +78,26 @@ namespace TerrabotStateTracker
 				p => NPC.SpawnOnPlayer(p.whoAmI, NPCID.MoonLordCore)),
 		};
 
-		internal static void Apply(Preset preset)
+		/// <summary>Gives the loadout and spawns the boss. False if the fight didn't start; the reason is in chat.</summary>
+		internal static bool Apply(Preset preset)
 		{
 			if (Main.netMode != NetmodeID.SinglePlayer) {
 				Main.NewText("Boss loadouts currently work in single-player only.", Microsoft.Xna.Framework.Color.Orange);
-				return;
+				return false;
 			}
 
 			Player player = Main.LocalPlayer;
 			// With recording on, the recorder checks the arena first and opens the file. If it refuses, nothing spawns.
-			if (Recorder.Enabled && !Recorder.TryStart(preset, player))
-				return;
+			if (Recorder.Enabled && !Recorder.TryStart(preset))
+				return false;
+
+			ArenaSystem.GoToArenaOf(preset.Name, player);
+			// Every fight starts clean, whether a button or the loop starts it. The trackers would otherwise carry on the
+			// timers of a boss of the same type that was still alive.
+			BossLoop.ClearFight();
+			BossLoop.ResetPlayer(player);
+			ModContent.GetInstance<EncounterTracker>().ClearWorld();
+			ModContent.GetInstance<BossStateTracker>().ClearWorld();
 
 			Clear(player);
 			Equip(player, 0, preset.Head);
@@ -105,7 +115,9 @@ namespace TerrabotStateTracker
 			player.statLife = preset.MaxHealth;
 
 			preset.Spawn(player);
+			BossLoop.Started(preset);
 			Main.NewText($"Equipped {preset.Name} loadout and started the encounter.", Microsoft.Xna.Framework.Color.LightGreen);
+			return true;
 		}
 
 		static void SpawnTwinsAtNight(Player player)

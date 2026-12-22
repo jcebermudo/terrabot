@@ -68,12 +68,12 @@ namespace TerrabotStateTracker
 		// ---- Start ------------------------------------------------------------------------------------------------
 
 		/// <summary>
-		/// Called by the boss button before it gives the loadout and spawns the boss. Returns false, after saying why
+		/// Called by the boss button before it moves the player, gives the loadout and spawns the boss. Returns false, after saying why
 		/// in chat, when the fight must not start.
 		/// </summary>
-		internal static bool TryStart(BossLoadouts.Preset preset, Player player)
+		internal static bool TryStart(BossLoadouts.Preset preset)
 		{
-			List<string> problems = StartChecks.Problems(preset, player, out ArenaRecord arena);
+			List<string> problems = StartChecks.Problems(preset, out ArenaRecord arena);
 			if (problems.Count > 0) {
 				problems.ForEach(Error);
 				return false;

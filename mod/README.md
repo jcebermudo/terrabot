@@ -53,6 +53,8 @@ The mod uses four standard tModLoader building blocks:
 ```
 mod/
 ├── TerrabotStateTracker.cs     empty Mod class (tModLoader requires one)
+├── BossLoop.cs                 the Loop button: starts the same boss again when a fight ends
+├── BossRespawn.cs              respawn at the arena right after dying to a boss
 ├── AutoCombat/
 │   ├── AutoCombatPlayer.cs     the hook: calls AutoCombat.Tick every tick
 │   ├── AutoCombat.cs           the loop: look, aim lock, attack decision
@@ -274,6 +276,18 @@ Every boss and boss part in the entity list also shows `individual_phase`, `atta
 - Not decoded: the Eater of Worlds' despawn dive, the Wall of Flesh's 30% and 20% leech tiers and Plantera's one-tick tentacle spawn.
 - None of it has been checked in-game yet.
 
+## Boss loop and respawn
+
+A boss button first takes you to the spawn point of the arena that boss is fought in (`ArenaSystem.GoToArenaOf`). If you are already inside that arena, you stay where you are. In a world without the benchmark arenas, the boss spawns where you stand, and you come back to that spot after the fight. Then everything an earlier fight left behind is cleared: any boss still alive, minions, hostile NPCs, shots, buffs, Potion Sickness and respawn immunity. So only one boss fight runs at a time.
+
+If you die in a boss fight, the "You were slain" screen is skipped: on the next tick you are back at the spawn point of the last arena you teleported to or fought in, and the boss is gone (`BossRespawn`). With no teleport since the world loaded, it is the closest arena. The chat still says how you died, and still announces a defeated boss. No tombstone drops, because one in the arena would fail the recorder's arena check. This also covers the 5 seconds after a fight, when a leftover shot can still kill you. Other deaths are unchanged.
+
+To repeat a boss (`BossLoop`), press Loop beside "Spawn boss", then a boss button. When the fight ends, by a win, a death or the boss leaving, you go back to the arena's spawn point. After a 2 second pause, in which you can move, the same boss starts again. Pressing Loop during a fight repeats that fight. Stop loop lets the current fight finish and starts no more.
+
+With Record during fight on, each fight is its own file, because the loop starts fights the same way the boss button does. If the recorder refuses a fight or the boss doesn't appear, the loop stops and the chat says why.
+
+The Wall of Flesh isn't suited to looping: killing it turns the world to Hardmode and leaves a box of bricks in the arena.
+
 ## Recorder
 
 Records boss fights for imitation learning. The format is in `notes/DATA_PIPELINE.md` and the start and end rules are in `notes/COMBAT_CONTROLLER.md`.
@@ -281,8 +295,8 @@ Records boss fights for imitation learning. The format is in `notes/DATA_PIPELIN
 To record a fight:
 
 1. Set the recording path and your `player_id` in Settings > Mod Configuration. Point the path at `data/recordings/` in your clone of the repo. An empty path means `TerrabotRecordings` in tModLoader's save folder.
-2. Load the benchmark world, teleport to the boss's arena, and turn on Record during fight in the panel.
-3. Click the boss's button. The recorder checks the arena first. If you aren't standing in a benchmark arena, the arena fails its audit, or the boss isn't one the arena is for, nothing spawns and the chat says why.
+2. Load the benchmark world and turn on Record during fight in the panel.
+3. Click the boss's button. The recorder checks the boss's arena, then you are taken there if you aren't in it. If the world has no benchmark arenas or the arena fails its audit, nothing spawns, you aren't moved, and the chat says why.
 4. Fight. The fight is saved when the boss dies, you die, the boss leaves, or you turn recording off.
 
 Each fight is one file, `<recording path>/<boss>/<boss>_<player_id>_<UTC time>_<4 hex digits>.jsonl.gz`. It is named `.partial` until the fight ends.
@@ -296,7 +310,7 @@ How it works:
 - The newest step is held back one decision, so the last one can be marked `terminated` or `truncated`.
 - `BossKills` lists the NPCs that must die for each fight and notes each real kill. A fight is won when all of them are gone and one was killed in the last 2 ticks. Dying on the same tick is still a win, with `player_died: true`.
 
-Not built yet: clearing the arena, resetting buffs and world flags, a time limit and blocking world saves. Don't save the world after recording the Wall of Flesh, since killing it turns the world to Hardmode. None of the recorder has been tested in-game yet.
+Not built yet: resetting world flags, a time limit and blocking world saves. Don't save the world after recording the Wall of Flesh, since killing it turns the world to Hardmode. None of the recorder has been tested in-game yet.
 
 ## Enemy filter
 

@@ -14,6 +14,13 @@ namespace TerrabotStateTracker
 	{
 		public static readonly List<Arena> Arenas = new();
 
+		static Arena last;
+
+		/// <summary>The arena last teleported to or fought in, or the closest one if there was no teleport since the world loaded. Null
+		/// if the world has no arenas.</summary>
+		public static Arena LastArena(Player player) =>
+			last ?? Arenas.MinBy(a => Vector2.DistanceSquared(player.Center, new Vector2(a.X, a.Y) * 16f));
+
 		// ---- List management ----------------------------------------------------------------
 
 		/// <summary>Saves the spot under the player's feet as an arena. Re-using a name replaces it.</summary>
@@ -23,12 +30,22 @@ namespace TerrabotStateTracker
 		/// <summary>Adds an arena at a tile position. Re-using a name replaces it.</summary>
 		public static void Add(string name, int x, int y)
 		{
+			bool wasLast = IsNamed(last, name);
 			Remove(name);
-			Arenas.Add(new Arena { Name = name, X = x, Y = y });
+			var arena = new Arena { Name = name, X = x, Y = y };
+			Arenas.Add(arena);
+			if (wasLast)
+				last = arena;
 		}
 
-		public static bool Remove(string name) =>
-			Arenas.RemoveAll(a => a.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) > 0;
+		public static bool Remove(string name)
+		{
+			if (IsNamed(last, name))
+				last = null;
+			return Arenas.RemoveAll(a => IsNamed(a, name)) > 0;
+		}
+
+		static bool IsNamed(Arena arena, string name) => arena != null && arena.Name.Equals(name, StringComparison.OrdinalIgnoreCase);
 
 		// ---- Teleport -----------------------------------------------------------------------
 
@@ -39,13 +56,42 @@ namespace TerrabotStateTracker
 			player.Teleport(position, TeleportationStyleID.DebugTeleport);
 			player.velocity = Vector2.Zero;
 			player.ChangeSpawn(arena.X, arena.Y);
+			last = arena;
 			Main.NewText($"Teleported to arena {arena.Name}", Color.LightGreen);
+		}
+
+		/// <summary>The benchmark arena this boss is fought in, or null in a world without the benchmark arenas.</summary>
+		internal static ArenaRecord ArenaOf(string bossName) => BenchmarkWorld.Arenas.Find(r => r.Bosses.Contains(bossName));
+
+		/// <summary>
+		/// Puts the player in the benchmark arena this boss is fought in, and makes it the arena they respawn in. A player
+		/// already inside it stays where they are. In a world without the benchmark arenas, the player stays put and
+		/// comes back to that spot after the fight.
+		/// </summary>
+		public static void GoToArenaOf(string bossName, Player player)
+		{
+			ArenaRecord record = ArenaOf(bossName);
+			if (record == null) {
+				last = new Arena { Name = "(start of the fight)", X = (int)(player.Center.X / 16f), Y = (int)((player.position.Y + player.height) / 16f) };
+				return;
+			}
+			var arena = new Arena { Name = record.Label, X = record.Spawn.X, Y = record.Spawn.Y + 1 }; // Y is the floor under the feet
+			Point tile = player.Center.ToTileCoordinates();
+			bool inside = tile.X >= record.MinX && tile.X <= record.MaxX && tile.Y >= record.MinY && tile.Y <= record.MaxY;
+			if (inside)
+				last = arena;
+			else
+				TeleportTo(player, arena);
 		}
 
 		// ---- Per-world save data ------------------------------------------------------------
 
 		/// <summary>Called when a world loads or unloads, so one world's arenas never leak into another.</summary>
-		public override void ClearWorld() => Arenas.Clear();
+		public override void ClearWorld()
+		{
+			Arenas.Clear();
+			last = null;
+		}
 
 		public override void SaveWorldData(TagCompound tag) =>
 			tag["arenas"] = Arenas.Select(a => new TagCompound {

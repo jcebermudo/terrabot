@@ -13,7 +13,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// Collapsible, draggable panel (starts top-left): the AI play and auto-combat toggles, the enemy switch, one teleport
-	/// button per saved arena, one equip-and-spawn button per boss, the recorder toggle and folder, then the state viewer button.
+	/// button per saved arena, one equip-and-spawn button per boss with the boss loop, the recorder toggle and folder, then the state viewer button.
 	/// Rows are rebuilt every frame, so new arenas show up immediately.
 	/// </summary>
 	public class ControlPanel : ModSystem
@@ -26,6 +26,7 @@ namespace TerrabotStateTracker
 		static readonly Color Idle = new(60, 70, 110);
 		static readonly Color Active = new(40, 150, 60);
 		static readonly Color Boss = new(80, 55, 115);
+		static readonly Color StopRed = new(190, 40, 40);
 
 		/// <summary>The Terrabot wordmark in the title bar (UI/Logo.png, 105 x 17, shrunk from the 1418 x 229 original by
 		/// averaging). The asset system caches it after the first request.</summary>
@@ -43,11 +44,16 @@ namespace TerrabotStateTracker
 
 		/// <summary>One entry in the panel. A null OnClick makes it a plain text label. IconNpc, if set, draws that boss's
 		/// map icon; IconItem, if set, draws that item's sprite. InGrid entries sit two to a line, in equal columns.
+		/// Inline entries share a line with the entry before them, each as wide as its own content.
 		/// Checked draws a checkmark before the label: the toggle is on.</summary>
 		record Row(string Label, Color Fill, Action OnClick, int IconNpc = -1, int IconItem = -1, bool InGrid = false,
-			bool Checked = false)
+			bool Checked = false, bool Inline = false)
 		{
 			public bool HasIcon => IconNpc >= 0 || IconItem >= 0;
+
+			/// <summary>The label, icon and checkmark, plus a Pad on each side.</summary>
+			public int Width => (int)(PanelKit.Font.MeasureString(Label).X * TextScale) + (HasIcon ? IconSize + Pad : 0)
+				+ (Checked ? CheckSize + Pad : 0) + Pad * 2;
 		}
 
 		public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers) =>
@@ -82,6 +88,8 @@ namespace TerrabotStateTracker
 				}
 			}
 			rows.Add(new("Spawn boss", Color.Transparent, null));
+			rows.Add(Toggle("Loop", BossLoop.Enabled, BossLoop.Toggle) with { Inline = true });
+			rows.Add(new("Stop loop", StopRed * (BossLoop.Enabled ? 1f : 0.4f), BossLoop.Stop, Inline: true)); // faded while there is no loop to stop
 			foreach (BossLoadouts.Preset preset in BossLoadouts.Presets) {
 				BossLoadouts.Preset p = preset;
 				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc, InGrid: true));
@@ -118,11 +126,7 @@ namespace TerrabotStateTracker
 			int headerH = Math.Max((int)lineH, Logo.Height) + Pad * 2;
 			int height = headerH;
 			foreach (List<Row> line in lines) {
-				foreach (Row r in line) {
-					float content = PanelKit.Font.MeasureString(r.Label).X * TextScale + (r.HasIcon ? IconSize + Pad : 0)
-						+ (r.Checked ? CheckSize + Pad : 0) + Pad * 2;
-					inner = Math.Max(inner, r.InGrid ? content * 2 + Pad : content);
-				}
+				inner = Math.Max(inner, line[0].InGrid ? line.Max(r => r.Width) * 2 + Pad : line.Sum(r => r.Width) + (line.Count - 1) * Pad);
 				if (!panel.Collapsed)
 					height += LineHeight(line, lineH) + Pad;
 			}
@@ -139,21 +143,24 @@ namespace TerrabotStateTracker
 			int y = box.Y + headerH;
 			foreach (List<Row> line in lines) {
 				int innerW = box.Width - Pad * 2;
-				int cellW = line[0].InGrid ? (innerW - Pad) / 2 : innerW;
 				int h = LineHeight(line, lineH);
-				for (int i = 0; i < line.Count; i++)
-					DrawRow(sb, new Rectangle(box.X + Pad + i * (cellW + Pad), y, cellW, h), line[i], mouse, panel.Clicked);
+				int x = box.X + Pad;
+				foreach (Row r in line) {
+					int cellW = r.InGrid ? (innerW - Pad) / 2 : line.Count > 1 ? r.Width : innerW;
+					DrawRow(sb, new Rectangle(x, y, cellW, h), r, mouse, panel.Clicked);
+					x += cellW + Pad;
+				}
 				y += h + Pad;
 			}
 		}
 
 		/// <summary>Rows grouped into lines: grid rows two to a line (an odd one out sits alone in the left column),
-		/// every other row on a line of its own.</summary>
+		/// inline rows join the line before them, and every other row gets a line of its own.</summary>
 		static List<List<Row>> Lines(List<Row> rows)
 		{
 			var lines = new List<List<Row>>();
 			foreach (Row r in rows) {
-				if (r.InGrid && lines.Count > 0 && lines[^1].Count == 1 && lines[^1][0].InGrid)
+				if (r.Inline || r.InGrid && lines.Count > 0 && lines[^1].Count == 1 && lines[^1][0].InGrid)
 					lines[^1].Add(r);
 				else
 					lines.Add(new List<Row> { r });

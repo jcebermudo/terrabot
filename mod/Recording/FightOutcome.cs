@@ -10,7 +10,7 @@ namespace TerrabotStateTracker
 		public const string BossDespawn = "boss_despawn";
 		public const string Stopped = "stopped"; // recording switched off, world left, or the boss never appeared
 
-		const int BossWaitTicks = 600; // give up if the boss hasn't appeared after 10 seconds
+		internal const int BossWaitTicks = 600; // give up if the boss hasn't appeared after 10 seconds
 		const int KillWindowTicks = 2; // parts can vanish a tick or two after the kill (the Golem's head)
 
 		/// <summary>True if the fight ended on its own (terminated). False if it was cut off (truncated).</summary>
@@ -23,7 +23,8 @@ namespace TerrabotStateTracker
 				return Main.GameUpdateCount - fight.StartTick > BossWaitTicks ? Stopped : null;
 
 			bool bossAlive = BossKills.AnyAlive(fight.Boss);
-			bool justKilled = Main.GameUpdateCount - BossKills.LastKillTick <= KillWindowTicks;
+			long sinceKill = Main.GameUpdateCount - BossKills.LastKillTick;
+			bool justKilled = sinceKill >= 0 && sinceKill <= KillWindowTicks; // negative: a kill in a world loaded earlier, as the counter restarts
 			if (!bossAlive && justKilled)
 				return Victory; // also when the player died on the same tick: player_died in the summary says so
 			if (player.dead)
