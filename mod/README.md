@@ -66,6 +66,7 @@ mod/
 │   ├── ArenaCommand.cs         /arena build, save, remove, list
 │   ├── ArenaBuilder.cs         picks a recipe, runs it, registers the arena
 │   ├── ArenaCanvas.cs          drawing helpers: fill, clear, walls, liquid, torches, furniture
+│   ├── NoBiomeSpread.cs        stops Corruption, Crimson and Hallow from spreading
 │   └── Recipes/                one file per arena, plus ArenaParts.cs with shared pieces
 ├── Benchmark/
 │   ├── BenchmarkWorld.cs       world generation hooks, output files, save data, reload check
@@ -317,6 +318,8 @@ The switch works in singleplayer only. It is not synced to a server.
 In vanilla, killing the Lunatic Cultist starts the lunar event: four Celestial Pillars spawn, and killing all four starts a countdown that summons Moon Lord. `NoLunarEvent` replaces the call that starts it (`WorldGen.TriggerLunarApocalypse`) with one that does nothing, so the Cultist fight ends with the Cultist. If a world already has the event running, it is ended on load and the pillars are removed. Moon Lord can still be spawned from the panel.
 
 ## Arenas
+
+Corruption, Crimson and Hallow don't spread in any world while the mod is loaded (`NoBiomeSpread`), so an arena stays the same from one fight to the next. Tiles that are already corrupted stay that way.
 
 An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list. It saves the list with the world (`SaveWorldData` and `LoadWorldData`) and empties it when a world unloads (`ClearWorld`), so one world's arenas never leak into another. Every arena becomes a teleport button on the panel, and teleporting also sets your respawn point. The five built arenas (Surface, Corruption, Underworld, Jungle, Temple) get their own button color and an item icon (`ArenaLooks` in `UI/ControlPanel.cs`); an arena saved under any other name keeps the plain button.
 
