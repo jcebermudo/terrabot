@@ -99,6 +99,17 @@ namespace TerrabotStateTracker
 			ModContent.GetInstance<EncounterTracker>().ClearWorld();
 			ModContent.GetInstance<BossStateTracker>().ClearWorld();
 
+			GiveLoadout(player, preset);
+
+			preset.Spawn(player);
+			BossLoop.Started(preset);
+			Main.NewText($"Equipped {preset.Name} loadout and started the encounter.", Microsoft.Xna.Framework.Color.LightGreen);
+			return true;
+		}
+
+		/// <summary>Replaces the player's gear with the preset's, at full health.</summary>
+		internal static void GiveLoadout(Player player, Preset preset)
+		{
 			Clear(player);
 			Equip(player, 0, preset.Head);
 			Equip(player, 1, preset.Body);
@@ -113,11 +124,6 @@ namespace TerrabotStateTracker
 			player.selectedItem = 0;
 			player.GetModPlayer<BossLoadoutPlayer>().SetMaxHealth(preset.MaxHealth);
 			player.statLife = preset.MaxHealth;
-
-			preset.Spawn(player);
-			BossLoop.Started(preset);
-			Main.NewText($"Equipped {preset.Name} loadout and started the encounter.", Microsoft.Xna.Framework.Color.LightGreen);
-			return true;
 		}
 
 		static void SpawnTwinsAtNight(Player player)

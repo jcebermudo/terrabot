@@ -27,6 +27,7 @@ namespace TerrabotStateTracker
 		public record Decision(int Action, string Source, string Attack, float AttackTimer);
 
 		static Decision last;
+		internal static int LastAction => last?.Action ?? 0;
 
 		/// <summary>AI play is on and the human took over the last decision.</summary>
 		public static bool HumanInControl => AiPlay.Enabled && last?.Source == "human";
@@ -48,8 +49,10 @@ namespace TerrabotStateTracker
 				AiPlay.Tick(Player);
 				// Like the human path: lock in a move on the decision tick and press it for all three ticks, so the step
 				// records exactly what the game ran. A policy reply arriving mid-step waits for the next decision.
-				if (Main.GameUpdateCount % DecisionTicks == 0)
+				if (Main.GameUpdateCount % DecisionTicks == 0) {
+					Evaluation.AwaitMove(); // only does something during an evaluation
 					DecideWithPolicy(AiPlay.Current);
+				}
 				Press(last?.Action ?? 0);
 				return;
 			}

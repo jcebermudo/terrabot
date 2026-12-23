@@ -52,3 +52,13 @@ The shared code is in three files: `recordings.py` reads and checks fight files,
 ## Play in tModLoader
 
 The mod's **AI play** button starts `ai_server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.
+
+## Comparing evaluations
+
+The mod's Evaluate button saves a report to `evals/` (`mod/README.md`, "Evaluation"). To compare two of them:
+
+```
+.venv/bin/python compare_evals.py ../evals/A.json ../evals/B.json
+```
+
+It prints both averages for wins, fight length, hits and damage, and how likely each gap is to be chance.

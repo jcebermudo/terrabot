@@ -2,6 +2,7 @@
 
 Protocol, over this process's standard input and output, one line per decision:
     mod -> python   the observation as JSON (same shape as a recorded step's "observation")
+    mod -> python   {"seed": n} restarts the random choices from that seed; it gets no reply
     python -> mod   {"action": 0..8, "confidence": the model's probability of that action}
                     The action is the most likely move, or with --temperature above 0, a weighted random one that
                     is held for a while (hold_or_pick).
@@ -38,7 +39,11 @@ def main():
         if not line.strip():
             continue
         try:
-            action, confidence = answer(json.loads(line), model, encoder, device, args, current, rng)
+            message = json.loads(line)
+            if "seed" in message:  # the mod's fast mode check: repeat the same random choices from here. No reply.
+                rng, current = np.random.default_rng(message["seed"]), None
+                continue
+            action, confidence = answer(message, model, encoder, device, args, current, rng)
             current = action
             reply = {"action": action, "confidence": confidence}
         except Exception as error:

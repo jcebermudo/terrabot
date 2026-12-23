@@ -54,6 +54,7 @@ namespace TerrabotStateTracker
 			startTick = Main.GameUpdateCount;
 			bossSeen = false;
 			pause = 0;
+			Evaluation.FightStarted();
 		}
 
 		/// <summary>Notices the end of the fight, by the same rules as <see cref="FightOutcome.Check"/>, on the same tick.</summary>

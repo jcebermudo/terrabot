@@ -35,6 +35,10 @@ namespace TerrabotStateTracker
 
 		public static void Toggle()
 		{
+			if (Evaluation.InControl) { // its fights must not end up in the training data
+				Warn("Recording can't be switched on during an evaluation.");
+				return;
+			}
 			Enabled = !Enabled;
 			if (Enabled)
 				Ok("Recording during fights: ON");

@@ -75,7 +75,7 @@ namespace TerrabotStateTracker
 				AutoCombat.Enabled
 					? new("Target: " + AutoCombat.Status, Color.Transparent, null)
 					: null,
-				Toggle("Enemies", EnemyFilter.EnemiesOn, () => EnemyFilter.EnemiesOn = !EnemyFilter.EnemiesOn),
+				Toggle("Enemies", EnemyFilter.EnemiesOn, Evaluation.Locked(() => EnemyFilter.EnemiesOn = !EnemyFilter.EnemiesOn)),
 			};
 
 			rows.RemoveAll(r => r == null);
@@ -84,15 +84,24 @@ namespace TerrabotStateTracker
 				foreach (Arena arena in ArenaSystem.Arenas.ToArray()) {
 					Arena a = arena;
 					var (fill, item) = ArenaLooks.GetValueOrDefault(a.Name, (Idle, -1));
-					rows.Add(new(a.Name, fill, () => ArenaSystem.TeleportTo(Main.LocalPlayer, a), IconItem: item, InGrid: true));
+					rows.Add(new(a.Name, fill, Evaluation.Locked(() => ArenaSystem.TeleportTo(Main.LocalPlayer, a)), IconItem: item, InGrid: true));
 				}
 			}
 			rows.Add(new("Spawn boss", Color.Transparent, null));
 			rows.Add(Toggle("Loop", BossLoop.Enabled, BossLoop.Toggle) with { Inline = true });
 			foreach (BossLoadouts.Preset preset in BossLoadouts.Presets) {
 				BossLoadouts.Preset p = preset;
-				rows.Add(new(p.Name, Boss, () => BossLoadouts.Apply(p), p.IconNpc, InGrid: true));
+				rows.Add(new(p.Name, Boss, Evaluation.Locked(() => Evaluation.BossClicked(p)), p.IconNpc, InGrid: true));
 			}
+			rows.Add(new("Evaluate the AI model", Color.Transparent, null));
+			rows.Add(Toggle(Evaluation.Label, Evaluation.Armed || Evaluation.Running,
+				FastCheck.Running ? Evaluation.Locked(Evaluation.Toggle) : Evaluation.Toggle));
+			rows.Add(Toggle("Fast", Evaluation.Fast, Evaluation.ToggleFast) with { Inline = true });
+			if (Evaluation.Running)
+				rows.Add(new(Evaluation.Progress, Color.Transparent, null));
+			rows.Add(Toggle(FastCheck.Label, FastCheck.Running, FastCheck.Running ? FastCheck.Toggle : Evaluation.Locked(FastCheck.Toggle)));
+			if (FastCheck.Running)
+				rows.Add(new(FastCheck.Progress, Color.Transparent, null));
 			rows.Add(new("Recording", Color.Transparent, null));
 			rows.Add(Toggle("Record during fight", Recorder.Enabled, Recorder.Toggle));
 			rows.Add(new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder));

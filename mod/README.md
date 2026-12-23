@@ -6,6 +6,7 @@ A tModLoader mod for the Terrabot project. It adds these things to Terraria:
 |---|---|---|
 | Auto-combat | Aims at the nearest valid enemy and attacks it for you | `AutoCombat/` |
 | AI play | Runs the trained PyTorch movement policy; auto-combat still handles aiming, attacks and healing | `AutoCombat/AiPlay.cs` |
+| Evaluation | Has the AI fight one boss 15 times, faster than normal, and saves a report | `Evaluation/` |
 | Enemy filter | A switch that removes hostile NPCs and stops spawns, except during boss fights | `Enemies/` |
 | Arenas | Saved spawn points with teleport buttons, and a command that builds the five boss arenas | `Arenas/` |
 | Benchmark world | A script that generates a whole test world with the arenas inside it, then checks it | `Benchmark/` |
@@ -287,6 +288,34 @@ To repeat a boss (`BossLoop`), press Loop beside "Spawn boss", then a boss butto
 With Record during fight on, each fight is its own file, because the loop starts fights the same way the boss button does. If the recorder refuses a fight or the boss doesn't appear, the loop stops and the chat says why.
 
 The Wall of Flesh isn't suited to looping: killing it turns the world to Hardmode and leaves a box of bricks in the arena.
+
+## Evaluation
+
+Measures how well the AI model does against one boss.
+
+1. Pick the model with the `AI model` button. Turn Record during fight off.
+2. Press `Evaluate (15 fights)`, then a boss button. AI play and the loop turn on by themselves.
+3. Keep the game's window in front. The game pauses when it isn't, and carries on when you come back.
+
+The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. The Wall of Flesh can't be evaluated, because a win changes the world. Press the button again to stop early. The report goes to `evals/` in the repo, as `.json` (everything) and `.md` (to read), and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
+
+`Fast` (on by default) removes the game's limit of 60 updates per second and draws only about 20 frames per second. It only works during an evaluation. Each update still moves the game by exactly one tick, so a fight is the same, just sooner. What needed care (`Evaluation/FastForward.cs`):
+
+- The AI's reply takes real time. During an evaluation the game waits for each reply, at both speeds. `late_moves` in the report counts replies to an older observation and should be 0.
+- Drawing refreshes a few things the fight depends on: the camera position used for aiming, and the scan for biomes, campfires and heart lanterns. Fast mode refreshes these itself, as often as at normal speed.
+- The game lowers its graphics quality when it draws few frames, and that also slows liquids. Fast mode holds it at the 60 fps value.
+
+`model/compare_evals.py` compares two reports, for example of two models.
+
+### Checking fast mode
+
+`Check fast mode` plays the same fights at normal and at fast speed and compares every tick: the player, the enemies, the projectiles and the AI's moves. The game's and the AI's random choices come from a seed, so the same seed should give the same fight. It uses 3 seeds each for the Eye of Cthulhu and the Eater of Worlds. For each seed:
+
+1. Two fast fights, which must be identical. If not, fights can't be repeated and the check stops.
+2. A fast fight that doesn't wait for the AI's replies. It must differ, which shows that the check notices a real fault.
+3. A normal-speed fight, which must be identical to the fast one. If it isn't, a second normal fight shows whether fights repeat at normal speed.
+
+The report goes to `evals/<time>_fast-mode-check.md` and `.json`, with the first tick and value that differ. It won't start with the game's Frame Skip setting on On. Keep the game's window in front, and the mouse still and off the panel. The check doesn't cover four things, because it holds them equal at both speeds: graphics quality, the exact tick on which the game notices a new biome or campfire, wind and rain, which stay as they were, and falling stars, which are off. It says nothing about bosses it doesn't fight.
 
 ## Recorder
 

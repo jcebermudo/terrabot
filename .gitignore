@@ -18,3 +18,6 @@ tmodloader-docs/
 
 # Local project context for agents
 context/
+
+# Evaluation reports from the mod's Evaluate button
+/evals/

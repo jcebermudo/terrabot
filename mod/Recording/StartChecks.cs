@@ -31,7 +31,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>The arena audit's failed checks (BenchmarkVerifier.RunArena).</summary>
-		static List<string> FailedArenaChecks(ArenaRecord arena)
+		internal static List<string> FailedArenaChecks(ArenaRecord arena)
 		{
 			var audit = new BenchmarkVerifier(BenchmarkWorld.Arenas);
 			audit.RunArena(arena);

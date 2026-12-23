@@ -48,6 +48,7 @@ namespace TerrabotStateTracker
 		static int pythonGone;
 		static long sentTick;
 		static string status = "off";
+		static Task lastWrite = Task.CompletedTask;
 		static bool previousAutoCombat;
 
 		public static bool Enabled { get; private set; }
@@ -67,6 +68,8 @@ namespace TerrabotStateTracker
 		public static Reply Current => Volatile.Read(ref current);
 		public static int CurrentAction => Current.Action;
 		public static string Status => Volatile.Read(ref status);
+		/// <summary>The model is loaded and its last reply was a valid move.</summary>
+		public static bool Playing => Status == "playing";
 
 		/// <summary>The model AI play loads: the configured path, or model/checkpoints/behavioral_cloning.pt when blank.</summary>
 		public static string CheckpointPath
@@ -176,7 +179,34 @@ namespace TerrabotStateTracker
 			}
 			Volatile.Write(ref requestInFlight, 1);
 			Volatile.Write(ref sentTick, (long)Main.GameUpdateCount);
-			_ = WriteLine(process, observation);
+			lastWrite = WriteLine(process, observation);
+		}
+
+		/// <summary>Restarts the policy's random choices from a seed, so a fight can be repeated (<see cref="FastCheck"/>).
+		/// Waits for the reply in flight first. False if Python isn't answering.</summary>
+		internal static bool Reseed(int seed, int limitMs)
+		{
+			if (!WaitForReply(limitMs) || !lastWrite.Wait(limitMs))
+				return false;
+			Volatile.Write(ref current, Reply.Idle);
+			lastWrite = WriteLine(python, $"{{\"seed\":{seed}}}"); // Python sends no reply to this
+			return lastWrite.Wait(limitMs) && Volatile.Read(ref pythonGone) == 0;
+		}
+
+		/// <summary>
+		/// Blocks until the request in flight is answered. False if Python is gone, answered with an error, or took longer
+		/// than the limit. Only for evaluations: in normal play a slow reply must not freeze the game.
+		/// </summary>
+		internal static bool WaitForReply(int limitMs)
+		{
+			var clock = Stopwatch.StartNew();
+			var spin = new SpinWait();
+			while (Volatile.Read(ref requestInFlight) == 1 && Volatile.Read(ref pythonGone) == 0) {
+				if (clock.ElapsedMilliseconds > limitMs)
+					return false;
+				spin.SpinOnce(sleep1Threshold: -1); // never sleep: a sleep lasts longer than the reply takes
+			}
+			return Playing;
 		}
 
 		/// <summary>
@@ -354,7 +384,7 @@ namespace TerrabotStateTracker
 				|| executable.Contains(Path.AltDirectorySeparatorChar) ? ExpandPath(executable) : executable;
 		}
 
-		static string FindRepositoryRoot()
+		internal static string FindRepositoryRoot()
 		{
 			string source = Path.Combine(Main.SavePath, "ModSources", "TerrabotStateTracker");
 			var candidates = new System.Collections.Generic.List<string>();
