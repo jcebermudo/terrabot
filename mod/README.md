@@ -13,7 +13,7 @@ A tModLoader mod for the Terrabot project. It adds these things to Terraria:
 | State viewer | Shows the game's current state live in its own panel, using the observation feature names | `State/`, `UI/StatePanel.cs` |
 | Recorder | Records a boss fight to a file, one step (state and movement action) every 3 ticks, for imitation learning | `Recording/` |
 
-One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click it to collapse or expand it. The eye at its right end is open while the panel is expanded and crossed out while collapsed. The state viewer panel works the same way. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game.
+One panel (`UI/`) controls the first three and the boss loadouts. It starts in the top-left corner. Drag its title bar to move it, and click it to collapse or expand it. The eye at its right end is open while the panel is expanded and crossed out while collapsed. The state viewer panel works the same way. The panel stays on screen wherever you drop it, and it returns to the corner when you restart the game. The last line shows the window size and has a button that sets it to 1920 x 1080, the area auto-combat targets.
 
 The Lunatic Cultist spawner does not start the Lunar Apocalypse when the Cultist dies. The Cultist can still be defeated normally.
 

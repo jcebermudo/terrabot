@@ -13,7 +13,7 @@ namespace TerrabotStateTracker
 	{
 		// The area a 1920 x 1080 screen shows at zoom 1 (120 x 67.5 tiles), centered on the player.
 		// A fixed box instead of the real screen, so window size and zoom don't change what gets targeted.
-		const int ViewWidth = 1920, ViewHeight = 1080;
+		public const int ViewWidth = 1920, ViewHeight = 1080;
 
 		/// <summary>The nearest valid target, or null when there is none.</summary>
 		public static NPC Pick(Player player)

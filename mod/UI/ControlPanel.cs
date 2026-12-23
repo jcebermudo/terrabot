@@ -13,7 +13,8 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// Collapsible, draggable panel (starts top-left): the AI play and auto-combat toggles, the enemy switch, one teleport
-	/// button per saved arena, one equip-and-spawn button per boss with the boss loop, the recorder toggle and folder, then the state viewer button.
+	/// button per saved arena, one equip-and-spawn button per boss with the boss loop, the recorder toggle and folder,
+	/// the state viewer button, then the window size button.
 	/// Rows are rebuilt every frame, so new arenas show up immediately.
 	/// </summary>
 	public class ControlPanel : ModSystem
@@ -97,8 +98,16 @@ namespace TerrabotStateTracker
 			rows.Add(new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder));
 			rows.Add(new("State viewer", Color.Transparent, null));
 			rows.Add(Toggle("Show state", StatePanel.Visible, () => StatePanel.Visible = !StatePanel.Visible));
+			rows.Add(new($"Window size: {Main.screenWidth} x {Main.screenHeight}", Color.Transparent, null));
+			rows.Add(Toggle($"Set {TargetPicker.ViewWidth} x {TargetPicker.ViewHeight}",
+				Main.screenWidth == TargetPicker.ViewWidth && Main.screenHeight == TargetPicker.ViewHeight, SetWindowSize) with { Inline = true });
 			return rows;
 		}
+
+		/// <summary>Resizes the window (leaving fullscreen) to the area auto-combat targets, so the player sees all of it.
+		/// Queued, because resizing recreates the render targets and this is called in the middle of drawing.</summary>
+		static void SetWindowSize() => Main.QueueMainThreadAction(() =>
+			Main.SetDisplayMode(TargetPicker.ViewWidth, TargetPicker.ViewHeight, fullscreen: false));
 
 		/// <summary>An on/off button: green with a checkmark while on, plain while off.</summary>
 		static Row Toggle(string label, bool on, Action onClick) => new(label, on ? Active : Idle, onClick, Checked: on);
