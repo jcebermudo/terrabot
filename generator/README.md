@@ -2,7 +2,7 @@
 
 Turns a boss's recorded fights into a larger, better dataset for `model/`.
 
-Recording fights by hand is slow, and a model that copies a human also copies the human's mistakes. So Claude Code writes a simulator of the boss, and we run hundreds of fights in it with every possible move rated. The model trained on those ratings is the starting point for reinforcement learning (RL). RL is the next step and isn't built yet.
+Recording fights by hand is slow, and a model that copies a human also copies the human's mistakes. So Claude Code writes a simulator of the boss, and we run hundreds of fights in it with every possible move rated. The model trained on those ratings is the starting point for reinforcement learning (RL), which isn't built yet.
 
 Only the Eater of Worlds has a simulator so far. Results from 15 fights each in the real game:
 
@@ -17,22 +17,30 @@ The human in the recordings took 7.0 hits per minute. The 15-win model came from
 
 To rate a move, you have to try it, rewind, and try the others. Terraria can't rewind a fight. It's also slow: the mod's fast mode runs this boss at about 17 times normal speed, or 1.2 million decisions per hour. On the same Mac, a model makes more than 10 times as many in the simulator, which RL can use too.
 
-## How Claude Code builds one
+## How the data is made
+
+1. The simulator is checked against the recordings. If they don't match, the run stops.
+2. A planner plays 140 fights. At each decision it tries about 490 ways to move over the next 2 seconds. Each of the 9 moves is graded by the best result that starts with it, mostly by damage taken. Now and then the planner makes a mistake on purpose, so the data shows how to recover.
+3. Then come 4 rounds. Each one trains a new model on all the fights so far and lets it play 140 more, while the planner grades its options. This adds the situations the model gets itself into. Those change as it improves, so one round isn't enough.
+4. The dataset is checked and saved in `data-generated/<boss>/`.
+
+The files have the same format as the recordings, plus the 9 grades as odds (`move_odds`). The trainer learns those odds instead of the move that was played. Only every 4th decision is saved, because neighbouring ones are nearly the same.
+
+For the Eater of Worlds that gives 700 fights and about 200,000 graded moments, in about half an hour on an M5 Mac.
+
+## Why this comes before RL
+
+This isn't the optimal way to train a model. The planner only avoids damage, so nothing rewards killing the boss faster. It looks just 2 seconds ahead and tries simple plans, and a model that copies it picks up the same limits. RL has no teacher to limit it and can reward winning.
+
+But RL from zero spends a lot of time losing. The data made here is meant to give RL the best start: a model that already plays the boss like an expert. RL is then meant to improve it further, with fewer hits and faster kills.
+
+## How Claude Code builds a simulator
 
 1. You record a few fights with the mod.
 2. Claude Code reads the boss's code, decompiled from your own copy of the game, and rewrites its rules in C.
 3. `check.py` replays the recordings in the simulator, one second at a time, and lists every field that doesn't match. Claude Code fixes the rules until the check passes. For the Eater of Worlds, the simulator got the hits right in all 7,402 replays.
 
 Claude Code is only needed for this part. The scripts make the data, so more fights cost nothing but computer time.
-
-## What a run does
-
-1. Checks the simulator against the recordings, and stops if they don't match.
-2. A planner plays 140 fights. At each decision it simulates about 490 plans over the next 2 seconds and rates the 9 moves, mostly by the damage they lead to.
-3. A model trains on the ratings, then plays 140 fights of its own while the planner rates its options. This happens 4 times, so the data includes the situations the model gets itself into.
-4. Checks the dataset and saves it in `data-generated/<boss>/`.
-
-For the Eater of Worlds that gives 700 fights and about 200,000 rated moments, in about half an hour on an M5 Mac.
 
 ## Use it
 
@@ -89,6 +97,5 @@ Never commit the decompiled code. It belongs to Terraria's owners.
 
 ## Limits
 
-- The planner only minimizes damage. Nothing rewards killing the boss faster.
 - Classic difficulty, one fixed arena and loadout per boss.
 - Windows has no `cc` by default; WSL should work. Only macOS on Apple silicon has been tested.
