@@ -70,6 +70,7 @@ Never commit the decompiled code. It belongs to Terraria's owners.
 | `evaluate.py` | Tests finished models in the simulator |
 | `arena.py` | Prints the arena from the recordings, for a new boss |
 | `game.py`, `player.h` | Shared by every boss: arena, player, recording format |
+| `test_generator.py` | Tests that each check catches the fault it is there for. Run it after a change here |
 | `bosses/<boss>/` | One boss: `sim.c` (rules), `sim.py` (loads and saves moments), `recipe.toml` (settings) |
 
 ## When it stops
@@ -78,7 +79,11 @@ Never commit the decompiled code. It belongs to Terraria's owners.
 |---|---|
 | The simulator doesn't match the recordings | Find the rule behind the field it names and fix it. Don't lower the pass mark. A field that can't match goes into the recipe's `[simulator]` table with its reason |
 | The planner is hit as often as the human | The boss may need other plans (`plan_family` in `planner.py`) or settings (`[planner]` in the recipe) |
-| A field never changes in the dataset, or is outside its range | The simulator leaves out something the model reads. Add it in `sim.py` or `game.py` |
+| Compared only N times, FAILED | The replays need the same enemies at the start and end of a second, and some hits. Record more fights, or longer ones |
+| WARNING, compared only N times or too few to compare | That enemy is rare, so the check says little about it. Compare it with the recordings by hand. This doesn't stop a run |
+| Fewer than 3 minutes played by a human | Record more fights yourself; fights the AI played don't count |
+| The code or the recordings changed during the run | Undo the change and run the same command to go on, or start again with another `--output` |
+| A field never changes in the dataset, is missing, or is outside its range, or an enemy is hardly in it | The simulator leaves out something the model reads. Add it in `sim.py` or `game.py` |
 | The folder was made with other code, recordings or settings | Expected after a change. Use another `--output`, or move the old folder away |
 | The model isn't much better than the last one | More `rounds` or `fights` in the recipe |
 

@@ -73,7 +73,7 @@ def play_and_save(job: Job) -> None:
         else:
             if slip == 0 and rng.random() < SLIP_CHANCE:
                 slip, slipped = SLIP_STEPS, int(rng.integers(9))
-            best = int(planner.values(fight, held).argmax())
+            best = int(planner.values(fight, held, elapsed=0 if save else 1).argmax())  # a saved step was rated just above
             held, slip = (slipped, slip - 1) if slip else (best, 0)
         if save:
             rows[-1]["action_executed"] = held

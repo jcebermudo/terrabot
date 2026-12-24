@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from collections.abc import Iterable
 from multiprocessing import Pool
 from pathlib import Path
 
@@ -30,6 +31,7 @@ from game import HERE, ROOT, boss_folder, find_recordings, load_recipe
 from recordings import read_episode
 
 QUICK = {"fights": 10, "rounds": 1, "epochs": 1}
+HUMAN_MINUTES = 3  # with less human play than this, its hits per minute say little
 MODEL_FILES = ("ai_server.py", "encoder.py", "policy.py", "recordings.py", "train_behavioral_cloning.py")
 
 
@@ -52,10 +54,12 @@ def git_version() -> str:
 
 
 def human_hits(path: Path) -> tuple[int, float]:
-    """(hits, minutes) of one recording."""
+    """(hits, minutes) of the steps in one recording where a human was moving. The mod saves AI fights there, too. A hit
+    shows in the step after the move that led to it, so it belongs to whoever made that move."""
     from train_behavioral_cloning import find_hits
     steps = read_episode(path).steps
-    return len(find_hits(steps)), len(steps) / 1200
+    human = [step.get("action_source") == "human" for step in steps]
+    return sum(human[i - 1] for i in find_hits(steps)), sum(human) / 1200
 
 
 def make_batch(boss: str, recipe: dict, recordings: list[Path], folder: Path, batch: int, player: Path | None, workers: int) -> dict:
@@ -83,13 +87,12 @@ def read_result(path: Path) -> dict:
 
 def train(folder: Path, checkpoint: Path, epochs: int) -> None:
     """Train a model on the whole folder with model/train_behavioral_cloning.py."""
-    log, partial = checkpoint.with_suffix(".log"), checkpoint.with_suffix(".partial")
+    log = checkpoint.with_suffix(".log")
     with log.open("w") as stream:
         done = subprocess.run([sys.executable, str(ROOT / "model" / "train_behavioral_cloning.py"), "--recordings", str(folder),
-                               "--all-fights", "--epochs", str(epochs), "--output", str(partial)], stdout=stream, stderr=stream)
+                               "--all-fights", "--epochs", str(epochs), "--output", str(checkpoint)], stdout=stream, stderr=stream)
     if done.returncode:
         raise SystemExit(f"Training failed, see {log}:\n{log.read_text()[-1500:]}")
-    partial.replace(checkpoint)
 
 
 def generate(boss: str, recipe: dict, recordings: list[Path], folder: Path, workers: int) -> None:
@@ -106,6 +109,22 @@ def generate(boss: str, recipe: dict, recordings: list[Path], folder: Path, work
     save = lambda: record_path.write_text(json.dumps(record, indent=1))
     save()
 
+    def check_unchanged(made: Iterable[Path] = ()) -> None:
+        """Every batch and training loads the code again, so an edit during the run would mix two versions. made: files from
+        since the last check. They may come from the edited code, so they go, or the next run would keep them."""
+        if fingerprint(boss, recipe, recordings) != mark:
+            for path in made:
+                path.unlink()
+            raise SystemExit("The code or the recordings changed during the run. Undo the change and run the same command to go "
+                             "on, or start again with another --output.")
+
+    def play(batch: int, player: Path | None) -> None:
+        check_unchanged()
+        before = set(folder.glob("*.jsonl.gz"))
+        record["batches"].append(make_batch(boss, recipe, recordings, folder, batch, player, workers))
+        check_unchanged(set(folder.glob("*.jsonl.gz")) - before)
+        save()
+
     say("1/4 Checking the simulator against the recordings")
     record["simulator"], failed = check_simulator(boss, recordings, workers)
     save()
@@ -113,12 +132,15 @@ def generate(boss: str, recipe: dict, recordings: list[Path], folder: Path, work
         raise SystemExit("FAILED, the simulator doesn't match the recordings: " + ", ".join(failed))
     with Pool(workers) as pool:
         hits, minutes = map(sum, zip(*pool.map(human_hits, recordings)))
+    if minutes < HUMAN_MINUTES:
+        raise SystemExit(f"The recordings in data/{boss} have {minutes:.1f} minutes played by a human. Record at least {HUMAN_MINUTES}, to "
+                         "compare the planner with.")
     record["human_hits_per_minute"] = round(hits / minutes, 2)
 
     say("2/4 The planner plays")
-    record["batches"].append(make_batch(boss, recipe, recordings, folder, 0, None, workers))
-    save()
-    if record["batches"][0]["hits_per_minute"] >= record["human_hits_per_minute"]:
+    play(0, None)
+    planner_hits = record["batches"][0]["hits_per_minute"]
+    if planner_hits > 0 and planner_hits >= record["human_hits_per_minute"]:
         raise SystemExit(f"FAILED, the planner is hit as often as the human ({record['human_hits_per_minute']} per minute), so it "
                          "can't teach anything better. Improve planner.py or its settings in the recipe.")
 
@@ -126,12 +148,16 @@ def generate(boss: str, recipe: dict, recordings: list[Path], folder: Path, work
     for batch in range(1, recipe["rounds"] + 1):
         checkpoint = run / f"round{batch}.pt"
         if not checkpoint.exists():
-            train(folder, checkpoint, recipe["epochs"])
-        record["batches"].append(make_batch(boss, recipe, recordings, folder, batch, checkpoint, workers))
-        save()
+            check_unchanged()
+            partial = checkpoint.with_suffix(".partial")
+            train(folder, partial, recipe["epochs"])
+            check_unchanged([partial])
+            partial.replace(checkpoint)
+        play(batch, checkpoint)
 
     say("4/4 Checking the dataset")
-    if problems := check_dataset(folder, recordings, workers):
+    used = recordings[:recipe["fights"]]  # every batch starts its fights from these, see make_batch
+    if problems := check_dataset(folder, used, workers):
         raise SystemExit("FAILED:\n  " + "\n  ".join(problems[:20]))
     record["finished"] = True
     save()
@@ -149,7 +175,7 @@ def main() -> None:
     recipe, recordings = load_recipe(args.boss), find_recordings(args.boss)
     if args.quick:
         with tempfile.TemporaryDirectory() as temporary:
-            generate(args.boss, {**recipe, **QUICK}, recordings[:4], Path(temporary) / args.boss, args.workers)
+            generate(args.boss, {**recipe, **QUICK}, recordings, Path(temporary) / args.boss, args.workers)
         return
     folder = args.output.resolve() / args.boss
     generate(args.boss, recipe, recordings, folder, args.workers)

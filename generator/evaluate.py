@@ -44,6 +44,8 @@ if __name__ == "__main__":
     parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() - 2))
     options = parser.parse_args()
     load_fight(options.boss)  # stop here if there is no simulator, not in every worker
+    for checkpoint in options.checkpoints:
+        load_player(checkpoint)  # the same for a checkpoint that can't be used: in a worker it would hang the pool
     starts = find_recordings(options.boss)
     jobs = [(options.boss, checkpoint, starts[i % len(starts)], i + 1) for checkpoint in options.checkpoints for i in range(options.fights)]
     with Pool(options.workers) as pool:

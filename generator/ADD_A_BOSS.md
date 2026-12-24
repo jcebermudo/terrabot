@@ -2,7 +2,7 @@
 
 The work is the simulator. Everything else is shared. `bosses/eater_of_worlds/` is the example to follow.
 
-Fix these gaps in `check.py` before relying on it for a second boss: it scores all enemy types together, so many body parts can hide a wrong head; it ignores enemies the simulator adds by mistake; it can pass when it replayed nothing; and `check_dataset` skips the enemies' numbers.
+`check.py` scores each enemy type by itself (`replay.entity.npc:13.rel_x` is a field of the Eater's head) and fails on enemies the recording doesn't have (`no_extra_enemies`) or when it could compare too little (`AT_LEAST`). Up to 2 wrong values never fail a field of an enemy. An enemy type compared fewer than 34 times, such as a minion that seldom lives through a whole replay, also gets a WARNING: compare its movement with the recordings by hand.
 
 **1. Record about 5 fights** with the mod, into `data/<boss>/`. Wins and losses both work. Together they must show every phase and attack, up to the end of the fight. More fights give more starting points; the Eater used 25.
 
@@ -33,7 +33,7 @@ The mod already decodes part of this. `mod/State/Bosses/<Boss>State.cs` says whi
 5. Contact, projectiles and knockback (`hurt` in `player.h`). `replay.hits` counts only replays with a hit in the recording or the simulation.
 6. The player's shots, so the boss loses health. Fit their damage to how fast its health falls in the recordings.
 
-The check can't see three things: the player's shots (not recorded, so replays have none), changes that lost health causes during a replay, and enemies that appear or die (those replays are skipped). Compare these by hand, for example how often minions appear per minute.
+The check can't see three things: the player's shots (not recorded, so replays have none), changes that lost health causes during a replay, and enemies that appear or die (those replays are skipped). Compare these by hand. For enemies that appear, the check prints how many did in the recordings and in the replays of the same moments.
 
 `grade_plans` plays the planner's plans. Start with this version and write `gap`, the distance in pixels from the player's hitbox to the nearest thing that hurts. If the boss makes random choices, also give each copy (`w`) its own `rng` seed. Otherwise the planner sees the fight's future random choices and dodges attacks before anything shows they are coming. The Eater's own version plays 8 plans side by side and is 8 times faster.
 
