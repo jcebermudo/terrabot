@@ -1,0 +1,19 @@
+# How to make the Eater of Worlds dataset. generate.py reads this; a change here needs a new output folder.
+
+fights = 140    # simulated fights per batch, up to a minute each (about 280 saved moments)
+rounds = 4      # the planner plays batch 0. Then each round trains a model on everything so far and lets it play one more
+epochs = 12     # training epochs per round
+seed = 0
+
+[planner]       # see planner.py, Settings
+steps = 40
+wanted = 3.0
+closeness = 10.0
+half_life = 120.0
+change = 0.05
+
+# check.py wants 97% of the values to match the recordings. Exceptions, each with its reason:
+[simulator]
+"replay.hits" = 0.99
+"replay.player.position" = 0.99
+"replay.player.net_regen_rate" = 0.5    # depends on how long ago the last hit was, which isn't recorded

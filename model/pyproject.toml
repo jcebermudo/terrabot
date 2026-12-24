@@ -9,6 +9,9 @@ dependencies = [
     "torch>=2.2",
 ]
 
+[tool.setuptools]
+py-modules = ["ai_server", "compare_evals", "encoder", "policy", "recordings", "train_behavioral_cloning"]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"

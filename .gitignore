@@ -13,6 +13,9 @@ worlds/
 # Recorded fights and caches (shared outside git)
 data/
 
+# Datasets made by generator/
+/data-generated*/
+
 # Local copy of the tModLoader API docs, searched by tmodloader-docs/docs.py
 tmodloader-docs/
 
@@ -21,3 +24,6 @@ context/
 
 # Evaluation reports from the mod's Evaluate button
 /evals/
+
+# Python
+__pycache__/

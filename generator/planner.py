@@ -1,20 +1,22 @@
-"""The "ideal" player: looks 2 seconds ahead in the simulated Eater of Worlds fight and picks the safest moves."""
+"""The "ideal" player: tries about 490 ways to move over the next 2 seconds of a simulated fight and rates the 9 moves
+by how the best of them turns out. Nothing here is learned, and nothing is about one boss: a boss with dashes or
+projectiles may need more kinds of plans in plan_family."""
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 import numpy as np
 
-from worm_sim import Fight
+from game import SimFight
 
 
 @dataclass
 class Settings:
-    steps: int = 40          # how far ahead, in decisions (20 per second)
-    wanted: float = 3.0      # tiles; closer to the worm than this costs something even without a hit
-    closeness: float = 10.0  # what being right next to it the whole time costs, in damage points
+    steps: int = 40           # how far ahead, in decisions (20 per second)
+    wanted: float = 3.0       # tiles; closer to the boss than this costs something even without a hit
+    closeness: float = 10.0   # what being right next to it the whole time costs, in damage points
     half_life: float = 120.0  # ticks after which a hit counts half as much
-    change: float = 0.05     # what each change of move costs
+    change: float = 0.05      # what each change of move costs
 
 
 def plan_family(steps: int) -> np.ndarray:
@@ -36,12 +38,12 @@ def plan_family(steps: int) -> np.ndarray:
     return np.array(sorted(plans), np.uint8)
 
 
-class Expert:
+class Planner:
     def __init__(self, settings: Settings = Settings()):
         self.settings, self.family = settings, plan_family(settings.steps)
         self.last: np.ndarray | None = None
 
-    def values(self, fight: Fight, current: int | None = None, elapsed: int = 1) -> np.ndarray:
+    def values(self, fight: SimFight, current: int | None = None, elapsed: int = 1) -> np.ndarray:
         """[9] how good each move is now: minus the damage expected with the best plan that starts with it.
         current: the move being held, if keeping it should count as one change less. elapsed: decisions since the
         last call."""

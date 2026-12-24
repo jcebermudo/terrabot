@@ -70,7 +70,8 @@ def main():
     args = parse_args()
     np.random.seed(args.seed)
     torch.manual_seed(args.seed)
-    device = torch.device(("cuda" if torch.cuda.is_available() else "cpu") if args.device == "auto" else args.device)
+    best = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    device = torch.device(best if args.device == "auto" else args.device)
     if device.type == "cpu":
         torch.set_num_threads(max(1, args.cpu_threads))
 
@@ -92,14 +93,17 @@ def main():
     train(args, encoder, train_samples, val_samples, trained_on, device)
 
 
-def load_fights(root: Path, bosses: list[str] | None, keep_zenith: bool) -> list[Episode]:
-    """Read every recording under root and keep the fights and steps worth copying.
+def load_fights(roots: list[Path], bosses: list[str] | None, keep_zenith: bool) -> list[Episode]:
+    """Read every recording under the folders and keep the fights and steps worth copying.
     recordings.read_recordings has already rejected broken files and dropped steps with NaN values."""
-    fights, errors = read_recordings(root)
-    for path, error in errors:
-        print(f"SKIP {path}: {error}")
-    if not fights:
-        raise SystemExit(f"No valid completed v1.0 recordings found under {root}")
+    fights = []
+    for root in roots:
+        found, errors = read_recordings(root)
+        for path, error in errors:
+            print(f"SKIP {path}: {error}")
+        if not found:
+            raise SystemExit(f"No valid completed v1.0 recordings found under {root}")
+        fights += found
     fights_per_boss = Counter(fight.metadata["boss"] for fight in fights)
     print("fights_per_boss=" + str(dict(fights_per_boss.most_common())))
 
@@ -215,7 +219,7 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
     So the first step of a takeover counts as a change when the human's move differs from the AI's before it, and a
     hit during AI steps still marks the human steps before it as "hit soon".
     With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels.
-    A step from make_worm_fights.py has "move_odds": the planner's odds for the 9 moves. They are the target (see
+    A step from generator/ has "move_odds": the planner's odds for the 9 moves. They are the target (see
     PLAN_SHARPNESS), and the settings made for copying a human (weights, hidden motion, hit prediction) leave these steps alone."""
     swap = list(MIRROR_ACTION)
     samples = []
@@ -467,7 +471,8 @@ def save_checkpoint(path: Path, model, encoder, model_config, epoch, val_loss, t
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Train Terrabot's 9-action movement policy from recorded fights.")
-    parser.add_argument("--recordings", type=Path, required=True, help="TerrabotRecordings folder or a folder containing .jsonl.gz episodes")
+    parser.add_argument("--recordings", type=Path, nargs="+", required=True, metavar="FOLDER",
+                        help="one or more folders with .jsonl.gz fights, recorded or made by generator/; subfolders count too")
     parser.add_argument("--boss", nargs="+", metavar="NAME",
                         help="train only on fights against these bosses, e.g. --boss plantera (default: every boss)")
     parser.add_argument("--keep-zenith", action="store_true",
@@ -497,7 +502,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--hit-loss", type=float, default=0.25,
                         help="weight of the critic's 'hit soon' prediction in the training loss (0 = off)")
     parser.add_argument("--seed", type=int, default=42)
-    parser.add_argument("--device", default="auto", help="auto, cpu, or a PyTorch device such as cuda")
+    parser.add_argument("--device", default="auto", help="auto (cuda, a Mac's mps, or cpu), or a PyTorch device")
     parser.add_argument("--cpu-threads", type=int, default=4, help="PyTorch CPU threads; keeps convolution training responsive on desktops")
     args = parser.parse_args()
     if args.epochs < 1 or args.batch_size < 1 or not 0.0 < args.validation_fraction < 1.0:

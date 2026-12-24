@@ -55,18 +55,15 @@ The shared code is in three files: `recordings.py` reads and checks fight files,
 
 The mod's **AI play** button starts `ai_server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.
 
-## Simulated Eater of Worlds fights
+## Training on generated fights
 
-`worm_sim.c` is the Eater of Worlds fight (Classic, arena B, early loadout), written from the decompiled game code. It needs a C compiler (`cc`) and is built on first use. Four scripts use it:
+`generator/` makes a better dataset out of the recordings of one boss (`generator/README.md`). `--recordings` takes several folders, so generated and recorded bosses can be mixed:
 
 ```
-.venv/bin/python worm_sim.py ../data/eater-of-worlds             # compare the simulation with recorded fights
-.venv/bin/python sim_eval.py checkpoints/A.pt checkpoints/B.pt   # let models fight in it, about 15 s per 16 fights
-.venv/bin/python make_worm_fights.py --output ../data-ideal-v2/eater-of-worlds --name planner --moments 40000
-.venv/bin/python make_worm_fights.py --output ../data-ideal-v2/eater-of-worlds --name round1 --seed 10000 --player checkpoints/A.pt
+python train_behavioral_cloning.py --recordings ../data-generated/eater-of-worlds ../data/eye-of-cthulhu --all-fights --output checkpoints/NAME.pt
 ```
 
-`worm_expert.py` is the planner: it tries about 490 ways to move over the next 2 seconds and picks the safest. `make_worm_fights.py` saves how good it finds each of the 9 moves (`move_odds`), either while it plays or while a model plays. The trainer learns those odds instead of the move that was played (`PLAN_SHARPNESS` in `train_behavioral_cloning.py`).
+Generated steps have `move_odds`, the planner's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`PLAN_SHARPNESS` in `train_behavioral_cloning.py`), and leaves out the settings made for copying a human.
 
 ## Comparing evaluations
 
