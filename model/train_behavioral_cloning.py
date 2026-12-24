@@ -19,6 +19,7 @@ What main() does, in order
 Output
     checkpoints/behavioral_cloning.pt        the best epoch; AI play in the mod loads this file
     checkpoints/behavioral_cloning_last.pt   the final epoch
+    With --all-fights there is no validation, so only the final epoch is saved, to the first path.
 
 Training choices
     A human's move at one step is almost always their move at the step before, so a network can score well by
@@ -77,7 +78,7 @@ def main():
     fights = load_fights(args.recordings, args.boss, args.keep_zenith)
 
     # 2. Split.
-    train_fights, val_fights = split_fights(fights, args.validation_fraction)
+    train_fights, val_fights = (fights, []) if args.all_fights else split_fights(fights, args.validation_fraction)
 
     # 3. Encode.
     encoder = fit_encoder(train_fights, args.mirror)
@@ -140,7 +141,7 @@ def keep_human_steps(fights: list[Episode]) -> None:
         setting = fight.metadata.get("auto_combat")
         for step in fight.steps:
             human = step.get("action_source") == "human"
-            step["train"] = human and step.get("auto_combat", setting) == setting
+            step["train"] = human and step.get("auto_combat", setting) == setting or "move_odds" in step
             ai_steps += not human
             switched_steps += human and not step["train"]
         if any(step.get("action_source") == "agent" for step in fight.steps):
@@ -213,7 +214,9 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
     Only steps marked "train" become samples (keep_human_steps), but the labels are worked out over the whole fight.
     So the first step of a takeover counts as a change when the human's move differs from the AI's before it, and a
     hit during AI steps still marks the human steps before it as "hit soon".
-    With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels."""
+    With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels.
+    A step from make_worm_fights.py has "move_odds": the planner's odds for the 9 moves. They are the target (see
+    PLAN_SHARPNESS), and the settings made for copying a human (weights, hidden motion, hit prediction) leave these steps alone."""
     swap = list(MIRROR_ACTION)
     samples = []
     for fight_index, fight in enumerate(fights):
@@ -224,8 +227,11 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
         for i, step in enumerate(fight.steps):
             if not train[i]:
                 continue
-            labels = {"action_changed": i > 0 and actions[i] != actions[i - 1], "hit_soon": bool(soon[i]),
-                      "fight": fight_index, "step": i}
+            odds = step.get("move_odds")
+            labels = {"action_changed": not odds and i > 0 and actions[i] != actions[i - 1],
+                      "hit_soon": not odds and bool(soon[i]), "planned": bool(odds), "fight": fight_index, "step": i}
+            if odds:
+                targets[i], actions[i] = odds, int(np.argmax(odds))
             samples.append({**encoder.encode(step["observation"]), **labels,
                             "action": actions[i], "target": targets[i]})
             if mirror:
@@ -295,7 +301,8 @@ def run_record(args, fights, train_fights, val_fights, train_samples) -> dict:
 
 def train(args, encoder, train_samples, val_samples, trained_on, device) -> None:
     """Build the network and train it for args.epochs. Saves the epoch with the lowest validation loss to
-    args.output, and the final epoch next to it as <name>_last.pt."""
+    args.output, and the final epoch next to it as <name>_last.pt. Without validation samples (--all-fights) it
+    saves only the final epoch, to args.output."""
     model_config = {  # sized to the encoder's output; saved so AI play can rebuild the same network
         "fixed_dim": len(encoder.fixed_mean),
         "entity_numeric_dim": 2 * len(encoder.entity_numeric_keys),  # each number plus a "was present" flag
@@ -310,14 +317,20 @@ def train(args, encoder, train_samples, val_samples, trained_on, device) -> None
     best_loss, best_epoch = float("inf"), 0
     for epoch in range(1, args.epochs + 1):
         train_metrics = run_epoch(model, train_samples, args, device, own_motion_columns, optimizer)
-        val_metrics = run_epoch(model, val_samples, args, device, own_motion_columns)
-        print(f"epoch={epoch:03d} " + " ".join(f"train_{k}={v:.4f}" for k, v in train_metrics.items()) + " "
-              + " ".join(f"val_{k}={v:.4f}" for k, v in val_metrics.items()))
+        val_metrics = run_epoch(model, val_samples, args, device, own_motion_columns) if val_samples else {}
+        print(" ".join([f"epoch={epoch:03d}"] + [f"train_{k}={v:.4f}" for k, v in train_metrics.items()]
+                       + [f"val_{k}={v:.4f}" for k, v in val_metrics.items()]), flush=True)
+        if not val_samples:
+            continue
         val_loss = val_metrics["loss"]
         if val_loss < best_loss:
             best_loss, best_epoch = val_loss, epoch
             save_checkpoint(args.output, model, encoder, model_config, epoch, val_loss, trained_on)
 
+    if not val_samples:
+        save_checkpoint(args.output, model, encoder, model_config, args.epochs, None, trained_on)
+        print(f"checkpoint={args.output} epoch={args.epochs} (no validation)")
+        return
     last_path = args.output.with_name(f"{args.output.stem}_last{args.output.suffix or '.pt'}")
     save_checkpoint(last_path, model, encoder, model_config, args.epochs, val_loss, trained_on)
     print(f"best_checkpoint={args.output} best_epoch={best_epoch} best_validation_loss={best_loss:.4f}")
@@ -338,6 +351,12 @@ def print_run_summary(args, encoder, train_samples, val_samples, own_motion_colu
           f"weighted x{args.hit_weight}; change_softness={args.change_softness} hit_loss={args.hit_loss}")
 
 
+# The planner's odds are close together, because most moves are fine at most moments. A model that learns them as they
+# are plays too loosely: 16 hits per minute in the simulated Eater fight. With its scores times 8 it took 3.9. So the
+# model learns odds ** 8. Dividing its scores in the loss does that without giving tiny differences a sharp label.
+PLAN_SHARPNESS = 8.0
+
+
 def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) -> dict[str, float]:
     """One pass over samples, learning from them when given an optimizer and only measuring otherwise.
     Returns, by name:
@@ -355,14 +374,16 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
         batch = [samples[i] for i in order[start:start + args.batch_size]]
         inputs, actions = batch_samples(batch, device)
         targets, changed, soon = batch_labels(batch, device)
+        copied = torch.as_tensor([not sample["planned"] for sample in batch], device=device)
         weights = loss_weights(changed, soon, args, training)
         if training:
-            hide_own_motion(inputs["fixed"], own_motion_columns, args.motion_dropout)
+            hide_own_motion(inputs["fixed"], own_motion_columns, args.motion_dropout, copied)
 
         with torch.set_grad_enabled(training):
             scores, hit_logits = model(**inputs)  # a score per move, and the critic output
-            losses = F.cross_entropy(scores, targets, reduction="none")  # low when the target moves scored highest
-            hit_losses = F.binary_cross_entropy_with_logits(hit_logits, soon.float(), reduction="none")
+            sharp = torch.where(copied, 1.0, PLAN_SHARPNESS)
+            losses = F.cross_entropy(scores / sharp.unsqueeze(1), targets, reduction="none") * sharp  # low when the target moves scored highest
+            hit_losses = F.binary_cross_entropy_with_logits(hit_logits, soon.float(), reduction="none") * copied
             loss = (losses * weights).sum() / weights.sum()
             if training:
                 optimizer.zero_grad(set_to_none=True)
@@ -406,10 +427,10 @@ def loss_weights(changed: torch.Tensor, soon: torch.Tensor, args, training: bool
     return weights
 
 
-def hide_own_motion(fixed: torch.Tensor, columns: list[int], share: float) -> None:
-    """Set the player's velocity and jump state to 0 (the training average) on `share` of the steps, in place."""
+def hide_own_motion(fixed: torch.Tensor, columns: list[int], share: float, copied: torch.Tensor) -> None:
+    """Set the player's velocity and jump state to 0 (the training average) on `share` of the `copied` steps, in place."""
     if columns and share > 0:
-        hide = torch.rand(len(fixed), 1, device=fixed.device) < share
+        hide = (torch.rand(len(fixed), 1, device=fixed.device) < share) & copied.unsqueeze(1)
         fixed[:, columns] = fixed[:, columns].masked_fill(hide, 0.0)
 
 
@@ -461,6 +482,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--validation-fraction", type=float, default=0.2,
                         help="share of each training fight held out, only when no fight falls in the validation split")
+    parser.add_argument("--all-fights", action="store_true",
+                        help="train on every fight, with no validation; only the final epoch is saved, to --output")
     parser.add_argument("--change-weight", type=float, default=5.0,
                         help="loss weight of steps where the human changed move (1 = no extra weight)")
     parser.add_argument("--motion-dropout", type=float, default=0.5,
