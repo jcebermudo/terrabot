@@ -23,7 +23,7 @@ namespace TerrabotStateTracker
 			{ "prev_jump_held",        !p.releaseJump },                                           // Jump was held last tick
 			{ "extra_jumps_available", CountExtraJumps(p) },                                       // double jumps not used yet
 			{ "has_aerial_flight",     FlightMax(p) > 0 },                                         // wings or rocket boots equipped
-			{ "flight_time_fraction",  (p.wingTime + p.rocketTime) / Math.Max(1f, FlightMax(p)) }, // 0 to 1, flight time left
+			{ "flight_time_fraction",  Math.Min(1f, Flight(p, p.wingTime, p.rocketTime) / Math.Max(1f, FlightMax(p))) }, // 0 to 1, flight time left
 			{ "max_flight_time",       FlightMax(p) / Tps },                                       // seconds of flight when full
 			{ "max_move_speed",        Math.Max(p.maxRunSpeed, p.accRunSpeed) / TileSize },        // tiles/tick, see note 1
 			{ "move_acceleration",     p.runAcceleration / TileSize },                             // tiles/tick², see note 1
@@ -38,7 +38,11 @@ namespace TerrabotStateTracker
 
 		// ---- Helpers ----------------------------------------------------------------------------------------------
 
-		static int FlightMax(Player p) => p.wingTimeMax + p.rocketTimeMax;
+		static float FlightMax(Player p) => Flight(p, p.wingTimeMax, p.rocketTimeMax);
+
+		/// <summary>Ticks of flight. With wings on, the game turns each one left in the rocket boots into 6 more for the wings, up
+		/// to <see cref="FlightMax"/>.</summary>
+		static float Flight(Player p, float wings, int boots) => wings + boots * (p.wingsLogic > 0 ? 6 : 1);
 
 		static int CountExtraJumps(Player p)
 		{

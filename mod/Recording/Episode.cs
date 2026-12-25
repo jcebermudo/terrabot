@@ -43,7 +43,7 @@ namespace TerrabotStateTracker
 			Boss = boss;
 			Id = NewId(boss, config.SafePlayerId);
 			file = new EpisodeFile(config.Folder, boss, Id);
-			file.WriteLine(Meta(config, arena));
+			file.WriteLine(Meta(Id, boss, arena));
 			file.Flush();
 		}
 
@@ -136,14 +136,14 @@ namespace TerrabotStateTracker
 		static string NewId(string boss, string playerId) =>
 			$"{boss}_{playerId}_{DateTime.UtcNow:yyyyMMdd'T'HHmmss'Z'}_{Random.Shared.Next(0x10000):x4}";
 
-		Dictionary<string, object> Meta(RecorderConfig config, ArenaRecord arena)
+		internal static Dictionary<string, object> Meta(string id, string boss, ArenaRecord arena)
 		{
 			var meta = new Dictionary<string, object> {
 				["record_type"] = "episode_meta",
 				["schema_version"] = "v1.0",
-				["episode_id"] = Id,
-				["boss"] = Boss,
-				["player_id"] = config.SafePlayerId,
+				["episode_id"] = id,
+				["boss"] = boss,
+				["player_id"] = RecorderConfig.Instance.SafePlayerId,
 				["mod_version"] = ModContent.GetInstance<TerrabotStateTracker>().Version.ToString(),
 				["world_id"] = Main.ActiveWorldFileData.UniqueId.ToString(),
 				["world_seed"] = Main.ActiveWorldFileData.SeedText,
@@ -154,7 +154,7 @@ namespace TerrabotStateTracker
 				["arena_id"] = arena.Id,
 				["auto_combat"] = AutoCombat.Enabled,
 				["decision_cadence_ticks"] = DecisionTicks,
-				["loadout_id"] = Boss, // one loadout per boss in BossLoadouts
+				["loadout_id"] = boss, // one loadout per boss in BossLoadouts
 				["ai_play"] = AiPlay.Enabled,
 			};
 			if (AiPlay.Enabled) // which model was playing, so each takeover correction can be traced to it
@@ -163,7 +163,7 @@ namespace TerrabotStateTracker
 			return meta;
 		}
 
-		static Dictionary<string, object> Step(uint tick, Dictionary<string, object> observation, int action, string source) => new() {
+		internal static Dictionary<string, object> Step(uint tick, Dictionary<string, object> observation, int action, string source) => new() {
 			["record_type"] = "step",
 			["tick"] = tick,
 			["observation"] = observation,

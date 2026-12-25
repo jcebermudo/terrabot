@@ -26,14 +26,16 @@ namespace TerrabotStateTracker
 				if (!npc.active)
 					continue;
 
-				bool shootable = IsShootable(player, npc);
 				float distance = Vector2.DistanceSquared(player.Center, npc.Center);
 
 				// Moon Lord's parts have their own priority, so they skip the "nearest" rule.
-				if (moonLord.TryTrack(npc, shootable, distance))
+				if (npc.type is NPCID.MoonLordHead or NPCID.MoonLordCore or NPCID.MoonLordHand) {
+					moonLord.Track(npc, IsShootable(player, npc), distance);
 					continue;
+				}
 
-				if (shootable && IsThreat(npc) && distance < nearestDistance) {
+				// The line of sight is slow to check, so it comes last.
+				if (distance < nearestDistance && IsThreat(npc) && IsShootable(player, npc)) {
 					nearest = npc;
 					nearestDistance = distance;
 				}
@@ -60,7 +62,7 @@ namespace TerrabotStateTracker
 			IsBossPart(npc) || (npc.CanBeChasedBy() && npc.damage > 0);
 
 		/// <summary>Inside the view box and not behind tiles, so bosses tunnelling underground are ignored.</summary>
-		static bool IsShootable(Player player, NPC npc)
+		internal static bool IsShootable(Player player, NPC npc)
 		{
 			Vector2 offset = npc.Center - player.Center;
 			return Math.Abs(offset.X) <= ViewWidth / 2 && Math.Abs(offset.Y) <= ViewHeight / 2
@@ -103,24 +105,24 @@ namespace TerrabotStateTracker
 			NPC eye, core, openHand, anyHand;
 			float openHandDistance = float.MaxValue, anyHandDistance = float.MaxValue;
 
-			/// <summary>Records the NPC if it is a Moon Lord part. Returns true when it was one (even if unshootable).</summary>
-			public bool TryTrack(NPC npc, bool shootable, float distance)
+			/// <summary>Records a Moon Lord part, even an unshootable one.</summary>
+			public void Track(NPC npc, bool shootable, float distance)
 			{
 				switch (npc.type) {
 					case NPCID.MoonLordHead:
 						present = true;
 						if (shootable)
 							eye = npc;
-						return true;
+						return;
 					case NPCID.MoonLordCore:
 						present = true;
 						if (shootable)
 							core = npc;
-						return true;
+						return;
 					case NPCID.MoonLordHand:
 						present = true;
 						if (!shootable)
-							return true;
+							return;
 						if (distance < anyHandDistance) {
 							anyHandDistance = distance;
 							anyHand = npc;
@@ -129,9 +131,8 @@ namespace TerrabotStateTracker
 							openHandDistance = distance;
 							openHand = npc;
 						}
-						return true;
+						return;
 				}
-				return false;
 			}
 
 			/// <summary>The part to shoot, or null when Moon Lord is absent or nothing is shootable.</summary>

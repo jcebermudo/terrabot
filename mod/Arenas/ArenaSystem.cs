@@ -65,10 +65,10 @@ namespace TerrabotStateTracker
 
 		/// <summary>
 		/// Puts the player in the benchmark arena this boss is fought in, and makes it the arena they respawn in. A player
-		/// already inside it stays where they are. In a world without the benchmark arenas, the player stays put and
+		/// already inside it stays where they are, unless toSpawn is on. In a world without the benchmark arenas, the player stays put and
 		/// comes back to that spot after the fight.
 		/// </summary>
-		public static void GoToArenaOf(string bossName, Player player)
+		public static void GoToArenaOf(string bossName, Player player, bool toSpawn)
 		{
 			ArenaRecord record = ArenaOf(bossName);
 			if (record == null) {
@@ -78,7 +78,7 @@ namespace TerrabotStateTracker
 			var arena = new Arena { Name = record.Label, X = record.Spawn.X, Y = record.Spawn.Y + 1 }; // Y is the floor under the feet
 			Point tile = player.Center.ToTileCoordinates();
 			bool inside = tile.X >= record.MinX && tile.X <= record.MaxX && tile.Y >= record.MinY && tile.Y <= record.MaxY;
-			if (inside)
+			if (inside && !toSpawn)
 				last = arena;
 			else
 				TeleportTo(player, arena);

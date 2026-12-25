@@ -7,7 +7,7 @@ namespace TerrabotStateTracker
 	/// <summary>
 	/// Moon Lord: the core, two hands, the head and the True Eyes. Rules: "Moon Lord" in notes/BOSS_AI.md.
 	/// The phase is the core's state and every part reports it. A part keeps the core's index in ai[3].
-	/// A destroyed hand or head refills its life, so check ai[0] == -2 and never its life.
+	/// A destroyed hand or head refills its life, so check <see cref="IsDestroyed"/> and never its life.
 	/// </summary>
 	public static class MoonLordState
 	{
@@ -37,9 +37,10 @@ namespace TerrabotStateTracker
 		/// <summary>
 		/// A hand, head or core that has been "destroyed". The game does not kill it. It refills the part's life to full
 		/// and sets ai[0] (-2 for hands and head, 2 or more for the core), so life says nothing once this is true.
+		/// While the core dies, the head goes from -2 to -3.
 		/// </summary>
 		public static bool IsDestroyed(NPC npc) => npc.type switch {
-			NPCID.MoonLordHand or NPCID.MoonLordHead => npc.ai[0] == -2f,
+			NPCID.MoonLordHand or NPCID.MoonLordHead => npc.ai[0] <= -2f,
 			NPCID.MoonLordCore => npc.ai[0] >= 2f,
 			_ => false,
 		};

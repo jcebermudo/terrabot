@@ -176,8 +176,7 @@ namespace TerrabotStateTracker
 			foreach (NPC npc in Main.npc) // critters come and go, which would shift the slot the boss gets
 				if (npc.CountsAsACritter)
 					npc.active = false;
-			ArenaSystem.GoToArenaOf(preset.Name, player);
-			ArenaSystem.TeleportTo(player, ArenaSystem.LastArena(player)); // GoToArenaOf leaves a player who is already there
+			ArenaSystem.GoToArenaOf(preset.Name, player, toSpawn: true);
 			player.ForceUpdateBiomes(); // the last scan was where the last fight ended, maybe near other campfires
 			BossLoop.ResetPlayer(player);
 			ModContent.GetInstance<EncounterTracker>().ClearWorld();
@@ -243,7 +242,7 @@ namespace TerrabotStateTracker
 		/// </summary>
 		internal static void SeedRandom(int who)
 		{
-			if (!Running || !inFight)
+			if ((!Running || !inFight) && !Headless.Repeatable)
 				return;
 			uint h = unchecked((uint)seed * 73856093u ^ (Main.GameUpdateCount - resetTick) * 19349663u ^ (uint)who * 83492791u);
 			h = unchecked((h ^ h >> 16) * 0x85ebca6bu);

@@ -1,173 +1,174 @@
-"""Checks that stop a bad dataset: the simulator must match the recordings, and the dataset must look like them.
-
-    python generator/check.py eater-of-worlds      only the simulator; run this while writing one
-
-A wrong simulator teaches a model to win a fight that doesn't exist, so don't lower a pass mark to get past it. Find out
-why the field differs. The recipe's [simulator] table lists the exceptions, each with its reason.
-"""
+"""Checks the finished dataset: the trainer must be able to read it, nothing in it may be impossible in a real fight, and it must
+look like the recordings."""
 from __future__ import annotations
 
-import argparse
-import math
-import os
-from collections import Counter
+import sys
+from collections.abc import Iterator
 from multiprocessing import Pool
 from pathlib import Path
 
 import numpy as np
 
-from game import find_recordings, load_fight, load_recipe
-from encoder import SKIPPED_FIELDS, ObservationEncoder
-from planner import plan_family
-from recordings import read_episode
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "model"))
+from encoder import ENTITY_CATEGORIES, ObservationEncoder  # noqa: E402
+from recordings import read_episode  # noqa: E402
 
-PASS = 0.97            # share of values that must match, unless the recipe says otherwise
-WINDOW, EVERY = 20, 11  # replay 20 decisions (1 s) from every 11th step
-# After a replay these can't match: the player's shots aren't recorded, so the replay has none.
-NOT_REPLAYED = {"combat", "encounter", "entity.hp_fraction", "entity.is_selected_target"}
-FAR = 30               # tiles; enemies further away than this aren't compared after a replay
-# With fewer comparisons than this the check fails: it would say nothing about the simulator.
-AT_LEAST = {"replay.player.position": 100, "replay.hits": 5, "planner.first_hit": 50}
-FEW = 34               # a type of enemy compared fewer times gets a warning: that says little about it
-MISSES = 2             # so many wrong values never fail a field of an enemy, or one miss could fail a rare one
-
-
-def same(key: str, real, made) -> bool:
-    if key == "rotation":
-        return math.cos(real - made) > 0.99
-    if isinstance(real, (int, float)) and isinstance(made, (int, float)):
-        slack = 0.1 if key in ("rel_x", "rel_y") else 0.08 if key == "hp_fraction" else 0.03  # damage is partly random
-        return abs(real - made) <= max(slack, abs(real) * 0.01)
-    return real == made
+FEW = 34  # a type of enemy seen fewer times gets a warning: that says little about it
+# The game itself moves these in another way than their speed says, and the mod saves what the game has. Without any speed: the body
+# and tail of a worm (Eater of Worlds, Leech, Destroyer, Phantasm Dragon), the Wall of Flesh's eyes and the Moon Lord's head. At half
+# of it: the Lunatic Cultist while he glides. Not at all: his Ice Mist until it breaks. And his Lightning Orb Arcs turn too often.
+# The Moon Lord's hands are held in a box around his body: at its edge the game moves them without changing their speed.
+OWN_WAY = {*(f"npc:{kind}" for kind in (14, 15, 118, 119, 135, 136, 455, 456, 457, 458, 459, 114, 396, 397, 439)), "proj:464", "proj:466"}
+# Parts that needn't die, so they don't count in the boss's health: Skeletron's hands, The Hungry, Skeletron Prime's arms, Golem's
+# fists and free head, Plantera's hooks and tentacles, the Cultist's clones, the Moon Lord's free eyes.
+OPTIONAL = {f"npc:{kind}" for kind in (36, 115, 116, 128, 129, 130, 131, 247, 248, 249, 263, 264, 440, 400)}
+# The recordings of arena A were made after Corruption had spread to it. The dataset's world is as it was built.
+SPREAD = "environment.active_biome_flags=ZoneCorrupt"
+# What no fight can go without. If one of these never changes in a dataset, it is stuck.
+ALIVE = {f"player.{key}" for key in ("vel_x", "vel_y", "frac_tile_x", "frac_tile_y", "is_grounded", "hp_fraction", "immunity_time_remaining")} | {
+    "combat.selected_target_rel_x", "combat.selected_target_rel_y", "combat.attack_cooldown", "encounter.encounter_hp_fraction",
+    *(f"entity.{key}" for key in ("rel_x", "rel_y", "vel_x", "vel_y", "hp_fraction", "attack_state_timer", "rotation_sin"))}
 
 
-def compare_observations(real: dict, made: dict, tally, replayed: bool) -> None:
-    """Every field the model reads, one by one. The names start with "start." or "replay.", so that a simulator that
-    only copies the recorded moment can't look good. Each type of enemy counts by itself, or the Eater's 65 body segments
-    would hide a wrong head."""
-    when = "replay" if replayed else "start"
-    for section in ("player", "combat", "encounter", "environment"):
-        if not (replayed and section in NOT_REPLAYED):
-            for key in (real[section].keys() | made[section].keys()) - SKIPPED_FIELDS:
-                tally(f"{when}.{section}.{key}", same(key, real[section].get(key), made[section].get(key)))
-    tally(f"{when}.terrain", real["terrain_33x33"] == made["terrain_33x33"])
-    ours = {e["entity_id"]: e for e in made["entities"]}
-    compared = lambda e: not replayed or max(abs(e["rel_x"]), abs(e["rel_y"])) <= FAR
-    for e in filter(compared, real["entities"]):
-        o, kind = ours.get(e["entity_id"]), e["entity_subtype"]
-        tally(f"{when}.entity.{kind}.simulated", o is not None)
-        for key in ((e.keys() | o.keys()) - SKIPPED_FIELDS if o else ()):
-            if not (replayed and f"entity.{key}" in NOT_REPLAYED):
-                tally(f"{when}.entity.{kind}.{key}", same(key, e.get(key), o.get(key)))
-    if not replayed:  # after a replay an extra enemy is one that just spawned, often at random: see count_spawns
-        tally("start.no_extra_enemies", ours.keys() <= {e["entity_id"] for e in real["entities"]})
-
-
-def count_spawns(moments: list[list[dict]]) -> Counter:
-    """How many enemies of each type appear in a row of moments, each given as its list of enemies."""
-    ids = [{e["entity_id"] for e in enemies} for enemies in moments]
-    return Counter(e["entity_subtype"] for before, enemies in zip(ids, moments[1:]) for e in enemies if e["entity_id"] not in before)
-
-
-def compare_recording(job: tuple[str, Path]) -> tuple[Counter, Counter, Counter, Counter]:
-    """Start the simulator from many moments of one fight, replay the recorded moves for a second, and compare. Returns
-    (values that match, values compared) by field, and (enemies that appear in the recording, in the replays) by type."""
-    boss, path = job
-    Fight, steps = load_fight(boss), read_episode(path).steps
-    right, seen, spawned, simulated = Counter(), Counter(), Counter(), Counter()
-
-    def tally(name: str, ok: bool) -> None:
-        right[name] += bool(ok)
-        seen[name] += 1
-
-    chain = [sorted((e["entity_id"], e["entity_subtype"]) for e in step["observation"]["entities"]) for step in steps]
-    family, rng = plan_family(40), np.random.default_rng(0)
-    for start in range(1, len(steps) - WINDOW - 1, EVERY):
-        recorded = steps[start]["observation"]
-        fight = Fight(recorded)
-        compare_observations(recorded, fight.observation(), tally, replayed=False)
-
-        if start % (EVERY * 25) == 1:  # the planner's fast copy of the rules against the full one
-            plans = family[rng.integers(len(family), size=8)]
-            for plan, (_, _, hit_tick) in zip(plans, fight.grade(plans)):
-                copy = Fight(recorded)
-                first = next((n for n, move in enumerate(plan) if (copy.step(move, shooting=False), copy.w.p.hits)[1]), len(plan))
-                tally("planner.first_hit", abs(first - hit_tick / 3) <= 1.4)
-
-        moments = [fight.enemies(0, 0)]
-        for step in steps[start:start + WINDOW]:
-            fight.step(step["action_executed"], shooting=False)
-            moments.append(fight.enemies(0, 0))
-        spawned += count_spawns([step["observation"]["entities"] for step in steps[start:start + WINDOW + 1]])
-        simulated += count_spawns(moments)
-        if any(enemies != chain[start] for enemies in chain[start:start + WINDOW + 1]):
-            continue  # an enemy appeared or died, and what killed it isn't recorded
-        real, made = steps[start + WINDOW]["observation"], fight.observation()
-        immunity = [step["observation"]["player"]["immunity_time_remaining"] for step in steps[start:start + WINDOW + 1]]
-        hits = sum(b > a + 0.05 for a, b in zip(immunity, immunity[1:]))
-        if hits or fight.w.p.hits:  # most replays have none, and a simulator that never hits would get those right
-            tally("replay.hits", fight.w.p.hits == hits)
-        near = math.hypot(real["player"]["abs_x"] - made["player"]["abs_x"], real["player"]["abs_y"] - made["player"]["abs_y"]) < 0.1
-        tally("replay.player.position", near)
-        if near:
-            compare_observations(real, made, tally, replayed=True)
-    return right, seen, spawned, simulated
-
-
-def check_simulator(boss: str, recordings: list[Path], workers: int) -> tuple[dict[str, float], list[str]]:
-    """(share of matching values by name, the names under their pass mark or compared too few times). A type of enemy that
-    is rarely there for a whole replay, such as a minion, also gets a warning, to be compared by hand."""
-    load_fight(boss)  # a missing file or a compile error should stop here, not in every worker
-    marks = load_recipe(boss).get("simulator", {})
-    totals = right, seen, spawned, simulated = Counter(), Counter(), Counter(), Counter()
-    with Pool(workers) as pool:
-        for counts in pool.imap_unordered(compare_recording, [(boss, path) for path in recordings]):
-            for total, count in zip(totals, counts):
-                total.update(count)
-    shares = {name: right[name] / seen[name] for name in sorted(seen)}
-    too_few = [name for name, count in AT_LEAST.items() if seen[name] < count]
-    rare = {f"{when}.entity.{kind}.": seen[f"{when}.entity.{kind}.simulated"] for when in ("start", "replay")
-            for kind in sorted(name.split(".")[2] for name in seen if name.startswith("start.entity.") and name.endswith(".simulated"))}
-    rare = {prefix: count for prefix, count in rare.items() if count < FEW}
-    failed = [name for name, share in shares.items() if share < marks.get(name, PASS) and name not in too_few
-              and (".entity." not in name or seen[name] - right[name] > MISSES
-                   or not right[name] and name.startswith("start.") and name.endswith(".simulated"))]  # never simulated at all
-    replays, good = seen["replay.player.position"], right["replay.player.position"]
-    print(f"  {seen['start.terrain']} moments and {replays} one-second replays from {len(recordings)} recordings, "
-          f"{seen['replay.hits']} of them with hits")
-    if good < replays:
-        print(f"  The player ended in the right place in {good} replays; only those count for the other replay fields")
-    for part, meaning in (("start.", "the same moment"), ("replay.", "after 1 second"), ("planner.", "the planner's copy")):
-        names = [name for name in shares if name.startswith(part)]
-        print(f"  {meaning}: {sum(name not in failed for name in names)} of {len(names)} fields pass")
-        for name in sorted(names, key=lambda name: (name not in failed, shares[name]))[:max(3, sum(n in failed for n in names))]:
-            print(f"    {name:40} {shares[name]:7.1%} of {seen[name]:<8} needs {marks.get(name, PASS):.0%}{'  FAILED' if name in failed else ''}")
-    for kind in sorted(spawned | simulated):
-        print(f"  {kind} appears {spawned[kind]} times in the recordings and {simulated[kind]} times in the replays of the same "
-              "moments. Compare these by hand")
-    for prefix, count in rare.items():
-        worst = min((name for name in shares if name.startswith(prefix)), key=shares.get, default=None)
-        print(f"  WARNING {prefix[:-1]}: compared only {count} times, which says little, so compare it by hand"
-              + (f". Worst field: {worst.removeprefix(prefix)}, {shares[worst]:.0%} right" if worst else ""))
-    for name in too_few:
-        print(f"  {name}: compared only {seen[name]} times, needs {AT_LEAST[name]}  FAILED")
-    return shares, failed + too_few
-
-
-# ---- The dataset ---------------------------------------------------------------------------------------------------
-
-def read_moments(job: tuple[Path, int]) -> tuple[str | None, list[dict], int]:
-    """(what is wrong with the file, every n-th observation, steps in it)."""
+def read_moments(job: tuple[Path, int]) -> tuple[str | None, list[dict], int, set[tuple[str, str]]]:
+    """(what is wrong with the file, every n-th observation, steps in it, every label of an enemy in all of them)."""
     path, every = job
     try:
-        steps = read_episode(path).steps
+        fight = read_episode(path)
+        steps = fight.steps
     except Exception as error:
-        return f"{path.name}: {error}", [], 0
+        return f"{path.name}: {error}", [], 0, set()
     for step in steps:
         odds = step.get("move_odds")
-        if odds is not None and (len(odds) != 9 or abs(sum(odds) - 1) > 0.003 or min(odds) < 0):
-            return f"{path.name}: bad move_odds", [], 0
-    return None, [step["observation"] for step in steps[::every]], len(steps)
+        if odds is not None and not (len(odds) == 9 and abs(sum(map(float, odds)) - 1) <= 0.003 and min(map(float, odds)) >= 0):  # or "NaN"
+            return f"{path.name}: bad move_odds", [], 0, set()
+    if wrong := impossible(steps, fight.metadata["boss"], fight.summary["outcome"] == "victory"):
+        return f"{path.name}: {'; '.join(wrong)}", [], 0, set()
+    return None, [step["observation"] for step in steps[::every]], len(steps), labels_of([step["observation"] for step in steps])
+
+
+def labels_of(observations: list[dict]) -> set[tuple[str, str]]:
+    return {(key, e[key]) for o in observations for e in o["entities"] for key in ENTITY_CATEGORIES if key in e}
+
+
+def impossible(steps: list[dict], boss: str, won: bool) -> list[str]:
+    """What can't be in a real fight: saved numbers that contradict each other, or what happened next."""
+    seen, ticks = [step["observation"] for step in steps], np.diff([step["tick"] for step in steps])
+    return field_faults(seen, ticks) + boss_faults(seen, boss, won) + speed_faults(seen, ticks) + tile_faults(seen) + move_faults(steps, ticks)
+
+
+def column(seen: list[dict], section: str, *keys: str) -> np.ndarray:
+    """The values of one field, or of several side by side."""
+    values = np.array([[float(o[section][key]) for key in keys] for o in seen])
+    return values if len(keys) > 1 else values[:, 0]
+
+
+def tiles(seen: list[dict]) -> list[np.ndarray]:
+    return [np.frombuffer(o["terrain_33x33"].encode(), np.uint8).reshape(33, 33) - ord("0") for o in seen]
+
+
+def same_enemies(seen: list[dict]) -> Iterator[tuple[int, dict, dict]]:
+    """(moment, enemy, the same enemy one moment later)."""
+    for i, (now, later) in enumerate(zip(seen, seen[1:])):
+        known = {(e["entity_id"], e["entity_subtype"]): e for e in now["entities"]}
+        for e in later["entities"]:
+            old = known.get((e["entity_id"], e["entity_subtype"]))
+            if old and e.get("remaining_lifetime", 0) <= old.get("remaining_lifetime", 0):  # or it's a new shot in the old one's place
+                yield i, old, e
+
+
+def field_faults(seen: list[dict], ticks: np.ndarray) -> list[str]:
+    wrong = [f"some moments don't have all the fields of {section}" for section in ("player", "combat", "encounter", "environment")
+             if any(o[section].keys() != seen[0][section].keys() for o in seen)]
+    for section, key in ((section, key) for section in ("player", "encounter") for key in seen[0][section] if "frac" in key):
+        if (values := column(seen, section, key)).min() < 0 or values.max() > 1:
+            wrong.append(f"{section}.{key} goes from {values.min():.2f} to {values.max():.2f}")
+    if not np.allclose(np.diff(column(seen, "encounter", "time_since_fight_started")), ticks / 60, atol=0.01):
+        wrong.append("the fight's clock doesn't fit the ticks")
+    return wrong
+
+
+def boss_faults(seen: list[dict], boss: str, won: bool) -> list[str]:
+    wrong = []
+    if any(o["encounter"]["boss_encounter_type"] != boss for o in seen):
+        wrong.append(f"the boss isn't always {boss}")
+    if share := np.mean([not any(e["entity_category"] in ("boss", "boss_part") for e in o["entities"]) for o in seen]):
+        wrong.append(f"no boss in {share:.0%} of the moments")
+    if unknown := {e["entity_subtype"] for o in seen for e in o["entities"] if "unknown" in (e.get("individual_phase"), e.get("attack_state"))}:
+        wrong.append(f"an unknown phase or attack of {sorted(unknown)}")
+    for o in seen:
+        aimed = [(e["rel_x"], e["rel_y"]) for e in o["entities"] if e["is_selected_target"]]
+        if aimed != [(o["combat"]["selected_target_rel_x"], o["combat"]["selected_target_rel_y"])] * o["combat"]["has_valid_target"]:
+            wrong.append("the target isn't where the enemy aimed at is")
+            break
+    health = column(seen, "encounter", "encounter_hp_fraction")
+    if health[0] < 0.9 or won and health[-1] > 0.1 or np.diff(health).max(initial=0) > 0.05:
+        wrong.append(f"the boss's health starts at {health[0]:.0%}, ends at {health[-1]:.0%} and rises by up to {np.diff(health).max(initial=0):.0%}")
+    # Each time a part that must die lost health: did the boss's fall too? The mod adds it up a tick before the last shots land,
+    # so it may show one moment later.
+    fell = [health[i + 1:i + 3].min() < health[i] for i, old, e in same_enemies(seen) if e["entity_category"] in ("boss", "boss_part")
+            and e["entity_subtype"] not in OPTIONAL and old["hp_fraction"] - e["hp_fraction"] > 0.005]
+    if fell and np.mean(fell) < 0.9:
+        wrong.append(f"the boss's health stays the same in {1 - np.mean(fell):.0%} of the times that one of its parts loses some")
+    return wrong
+
+
+def speed_faults(seen: list[dict], ticks: np.ndarray) -> list[str]:
+    """How far everything moved until the next moment, against its speeds at both. Only where the speed is steady and it moves over
+    half a tile: the game shifts the Wall of Flesh up and down slowly, without a speed. It also lifts a player who walks up a hill
+    without one, so up and down only counts in the air. In water everything goes at half its speed, so those moments don't count."""
+    at, speed = column(seen, "player", "abs_x", "abs_y"), column(seen, "player", "vel_x", "vel_y")
+    ground = column(seen, "player", "is_grounded") > 0
+    wet = np.array([(grid[14:19, 15:19] == 4).any() for grid in tiles(seen)])  # around the player
+    dry = ~(wet[1:] | wet[:-1])
+    counts = np.stack([dry, dry & ~(ground[1:] | ground[:-1])], axis=1)
+    paths = {"the player": [*zip((at[1:] - at[:-1]) * counts, speed[:-1] * ticks[:, None] * counts, speed[1:] * ticks[:, None] * counts)]}
+    for i, old, e in same_enemies(seen):
+        if dry[i] and e["entity_category"] != "hazard" and e["entity_subtype"] not in OWN_WAY:  # a beam turns, it doesn't fly
+            moved = at[i + 1] - at[i] + [e["rel_x"] - old["rel_x"], e["rel_y"] - old["rel_y"]]
+            paths.setdefault(f"{e['entity_subtype']} ({e['name']})", []).append(
+                (moved, np.array([old["vel_x"], old["vel_y"]]) * ticks[i], np.array([e["vel_x"], e["vel_y"]]) * ticks[i]))
+    wrong = []
+    for name, rows in paths.items():
+        for way, moved, first, last in zip(("sideways", "up and down"), *np.array(rows).transpose(1, 2, 0)):
+            expected = (first + last) / 2
+            steady = (np.abs(last - first) <= 0.2 * np.abs(expected)) & (np.abs(moved) + np.abs(expected) > 0.5)
+            fit = (moved * expected)[steady].sum() / max((expected[steady] ** 2).sum(), 1e-9)
+            if steady.sum() >= FEW and not 0.75 < fit < 1.33:
+                wrong.append(f"{name} moves {fit:.1f} times as far {way} as its speed says")
+    return wrong
+
+
+def tile_faults(seen: list[dict]) -> list[str]:
+    """Fights don't change the arena, so two windows that overlap must show the same tiles, and the player must stand on one."""
+    grids = tiles(seen)
+    at, size = column(seen, "player", "abs_x", "abs_y"), column(seen, "player", "hitbox_width", "hitbox_height")
+    changed = shared = 0
+    for a, b, (x, y) in zip(grids, grids[1:], np.diff(np.floor(at).astype(int), axis=0)):
+        if abs(x) < 33 and abs(y) < 33:
+            a, b = a[max(y, 0):33 + min(y, 0), max(x, 0):33 + min(x, 0)], b[max(-y, 0):33 + min(-y, 0), max(-x, 0):33 + min(-x, 0)]
+            changed, shared = changed + (a != b).sum(), shared + a.size
+    wrong = [f"{changed / shared:.1%} of the tiles change from one moment to the next"] if changed > 0.001 * shared else []
+    for o, (x, y), (width, height), grid in zip(seen, at, size, grids):
+        feet = 16 + int(y + height / 2 + 0.125) - int(y)  # 2 pixels below them, as in the mod
+        under = grid[feet, 16 + int(x - width / 2) - int(x):17 + int(x + width / 2 - 0.0625) - int(x)]
+        if o["player"]["is_grounded"] and not np.isin(under, (1, 3, 5)).any():
+            return wrong + ["the player stands on a tile that is saved as empty"]
+    return wrong
+
+
+def move_faults(steps: list[dict], ticks: np.ndarray) -> list[str]:
+    """Only fights from generator/ have "moves"."""
+    if "moves" not in steps[0]:
+        return []
+    wrong, speed = [], column([step["observation"] for step in steps], "player", "vel_x", "vel_y")[:, 0]
+    if any(step["moves"][0] != step["action_executed"] for step in steps) or any(len(step["moves"]) * 3 != gap for step, gap in zip(steps, ticks)):
+        wrong.append("the moves don't fit the ticks")
+    # The speed after four moves to one side, and not its change: someone who already runs at full speed gets no faster.
+    left, right = ([after for step, after in zip(steps, speed[1:]) if {move % 3 for move in step["moves"]} == {side}] for side in (1, 2))
+    if min(len(left), len(right)) >= FEW and np.median(left) >= np.median(right):
+        wrong.append("moves to the left push to the right")
+    return wrong
 
 
 def far_off(made: np.ndarray, real: np.ndarray, spread: float) -> float:
@@ -184,21 +185,31 @@ def far_off(made: np.ndarray, real: np.ndarray, spread: float) -> float:
 
 
 def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[str]:
-    """The trainer must be able to read every file, and real fights must look like the generated ones to the model."""
+    """What is wrong, as a list. Real fights must look like the generated ones to the student. Without recordings of the boss, that
+    part is left out."""
     with Pool(workers) as pool:
         made = pool.map(read_moments, [(path, 40) for path in sorted(folder.glob("*.jsonl.gz"))], chunksize=4)
         real = pool.map(read_moments, [(path, 40) for path in recordings], chunksize=1)
-    problems = [error for error, _, _ in made if error]
-    generated, recorded = ([o for _, some, _ in part for o in some] for part in (made, real))
+    problems = [error for error, *_ in made if error]
+    print(f"  {len(made)} fights, {sum(count for _, _, count, _ in made):,} moments")
+    generated, recorded = ([o for _, some, *_ in part for o in some] for part in (made, real))
+    if generated:
+        encoder = ObservationEncoder.fit(generated)
+        stds = [*zip(encoder.fixed_names, encoder.fixed_std), *((f"entity.{key}", std) for key, std in zip(encoder.entity_numeric_keys, encoder.entity_std))]
+        changing = {name for name, std in stds if np.isfinite(std)}
+        problems += [f"{name} never changes or isn't there" for name in sorted(ALIVE - changing)]
+    if not recorded or not generated:
+        print("  No recordings of this boss, so the dataset isn't compared with a human's fights")
+        return problems
 
-    # The model scales each number by its spread in the training data and reads a number that never changes as 0. So a
-    # field that is frozen or squeezed in the simulation would mislead it in the game, without any error.
-    encoder, reference = ObservationEncoder.fit(generated), ObservationEncoder.fit(recorded)
+    # The student scales each number by its spread in the training data and reads a number that never changes as 0. So a
+    # field that is frozen or squeezed in the dataset would mislead it in a real fight, without any error.
+    reference = ObservationEncoder.fit(recorded)
     fixed = [np.array([encoder.fixed_raw(o) for o in part]) for part in (generated, recorded)]
     entities = [[e for o in part for e in o["entities"]] for part in (generated, recorded)]
     enemies = [encoder.entity_rows_raw(part) for part in entities]
     kinds = [np.array([e["entity_subtype"] for e in part]) for part in entities]
-    # Each type of enemy also counts by itself, as in check_simulator.
+    # Each type of enemy also counts by itself, or a worm's 65 body segments would hide a wrong head.
     groups = []
     for kind in sorted(set(kinds[1])):
         rows = [table[kinds_here == kind] for table, kinds_here in zip(enemies, kinds)]
@@ -217,6 +228,8 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
              dict(zip(reference.entity_numeric_keys, reference.entity_std)))):
         problems += [f"{part}{name}: the dataset doesn't have it" for name in spread if name not in names and "=" not in name]
         for column, (name, width) in enumerate(zip(names, std)):
+            if name == SPREAD:
+                continue
             if np.isinf(width):  # the encoder's mark for a number that never changes
                 if np.isfinite(spread.get(name, np.inf)):
                     problems.append(f"{part}{name} never changes in the dataset, but does in the recordings")
@@ -224,21 +237,9 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
             problems += [f"{label}{name}: {share:.0%} of the recorded values are outside the dataset's range or very rare in it"
                          for label, (made_rows, real_rows) in tables
                          if (share := far_off(made_rows[:, column], real_rows[:, column], width)) > 0.02]
-    for part, known, wanted in (("entity.", encoder.entity_category_values, reference.entity_category_values),
-                                ("", encoder.category_values, reference.category_values)):
-        for key, labels in wanted.items():
-            if missing := set(labels) - set(known.get(key, ())):
-                problems.append(f"{part}{key}: the dataset never has {sorted(missing)}")
-    print(f"  {len(made)} fights, {sum(count for _, _, count in made):,} moments, {len(problems)} problems")
+    # A label can be rare (the Eye of Cthulhu's p2_dash_windup lasts one tick), so it counts from every moment of the dataset.
+    known = set().union(*(labels for *_, labels in made))
+    problems += [f"entity.{key}: the dataset never has {label}" for key, label in sorted(labels_of(recorded) - known)]
+    problems += [f"{key}: the dataset never has {sorted(missing)}" for key, labels in reference.category_values.items()
+                 if (missing := set(labels) - set(encoder.category_values.get(key, ())))]
     return problems
-
-
-if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Compare a boss's simulator with the recordings.")
-    parser.add_argument("boss")
-    parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() - 2))
-    options = parser.parse_args()
-    _, failed = check_simulator(options.boss, find_recordings(options.boss), options.workers)
-    if failed:
-        raise SystemExit("FAILED: " + ", ".join(failed))
-    print("  passed")

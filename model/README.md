@@ -57,13 +57,13 @@ The mod's **AI play** button starts `ai_server.py` as a child process, which loa
 
 ## Training on generated fights
 
-`generator/` makes a better dataset out of the recordings of one boss (`generator/README.md`). `--recordings` takes several folders, so generated and recorded bosses can be mixed:
+`generator/` makes the dataset for a student: fights the game plays by itself against one boss, with the teacher's grades of all 9 moves (`generator/README.md`). `--recordings` takes several folders, so generated and recorded bosses can be mixed:
 
 ```
 python train_behavioral_cloning.py --recordings ../data-generated/eater-of-worlds ../data/eye-of-cthulhu --all-fights --output checkpoints/NAME.pt
 ```
 
-Generated steps have `move_odds`, the planner's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`PLAN_SHARPNESS` in `train_behavioral_cloning.py`), and leaves out the settings made for copying a human.
+Generated steps have `move_odds`, the teacher's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train_behavioral_cloning.py`), and leaves out the settings made for copying a human.
 
 ## Comparing evaluations
 

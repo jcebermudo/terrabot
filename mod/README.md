@@ -70,6 +70,7 @@ mod/
 │   ├── ArenaBuilder.cs         picks a recipe, runs it, registers the arena
 │   ├── ArenaCanvas.cs          drawing helpers: fill, clear, walls, liquid, torches, furniture
 │   ├── NoBiomeSpread.cs        stops Corruption, Crimson and Hallow from spreading
+│   ├── NoHardmode.cs           killing the Wall of Flesh doesn't change the world
 │   └── Recipes/                one file per arena, plus ArenaParts.cs with shared pieces
 ├── Benchmark/
 │   ├── BenchmarkWorld.cs       world generation hooks, output files, save data, reload check
@@ -287,8 +288,6 @@ To repeat a boss (`BossLoop`), press Loop beside "Spawn boss", then a boss butto
 
 With Record during fight on, each fight is its own file, because the loop starts fights the same way the boss button does. If the recorder refuses a fight or the boss doesn't appear, the loop stops and the chat says why.
 
-The Wall of Flesh isn't suited to looping: killing it turns the world to Hardmode and leaves a box of bricks in the arena.
-
 ## Evaluation
 
 Measures how well the AI model does against one boss.
@@ -297,7 +296,20 @@ Measures how well the AI model does against one boss.
 2. Press `Evaluate (15 fights)`, then a boss button. AI play and the loop turn on by themselves.
 3. Keep the game's window in front. The game pauses when it isn't, and carries on when you come back.
 
-The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. The Wall of Flesh can't be evaluated, because a win changes the world. Press the button again to stop early. The report goes to `evals/` in the repo, as `.json` (everything) and `.md` (to read), and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
+The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. Press the button again to stop early. The report goes to `evals/` in the repo, as `.json` (everything) and `.md` (to read), and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
+
+Every fight starts at the arena's spawn point with the boss's loadout.
+
+### From the shell
+
+The same evaluation without the game's window, always at full speed (macOS only so far):
+
+```
+model/.venv/bin/python generator/headless.py evaluate wall-of-flesh golem --model model/checkpoints/NAME.pt
+model/.venv/bin/python generator/headless.py evaluate all --model model/checkpoints/NAME.pt
+```
+
+`all` is the 11 bosses, several at a time (`--at-once`). It runs the code of the button and writes the same reports to `evals/`. It also checks the start of every fight, and stops if the player isn't at the spawn point or doesn't have the loadout. Your own worlds, players and settings aren't used, so Move Randomness is 1, its default.
 
 `Fast` (on by default) removes the game's limit of 60 updates per second and draws only about 20 frames per second. It only works during an evaluation. Each update still moves the game by exactly one tick, so a fight is the same, just sooner. What needed care (`Evaluation/FastForward.cs`):
 
@@ -339,7 +351,7 @@ How it works:
 - The newest step is held back one decision, so the last one can be marked `terminated` or `truncated`.
 - `BossKills` lists the NPCs that must die for each fight and notes each real kill. A fight is won when all of them are gone and one was killed in the last 2 ticks. Dying on the same tick is still a win, with `player_died: true`.
 
-Not built yet: resetting world flags, a time limit and blocking world saves. Don't save the world after recording the Wall of Flesh, since killing it turns the world to Hardmode. None of the recorder has been tested in-game yet.
+Not built yet: resetting world flags, a time limit and blocking world saves. None of the recorder has been tested in-game yet.
 
 ## Enemy filter
 
@@ -362,7 +374,7 @@ In vanilla, killing the Lunatic Cultist starts the lunar event: four Celestial P
 
 ## Arenas
 
-Corruption, Crimson and Hallow don't spread in any world while the mod is loaded (`NoBiomeSpread`), so an arena stays the same from one fight to the next. Tiles that are already corrupted stay that way.
+Corruption, Crimson and Hallow don't spread in any world while the mod is loaded (`NoBiomeSpread`), so an arena stays the same from one fight to the next. Tiles that are already corrupted stay that way. For the same reason, killing the Wall of Flesh doesn't turn a world to Hardmode and leaves no box of bricks (`NoHardmode`). That holds for every world you play with the mod on; turn the mod off to reach Hardmode.
 
 An arena is a name plus the tile you stand on. `ArenaSystem.Arenas` holds the list. It saves the list with the world (`SaveWorldData` and `LoadWorldData`) and empties it when a world unloads (`ClearWorld`), so one world's arenas never leak into another. Every arena becomes a teleport button on the panel, and teleporting also sets your respawn point. The five built arenas (Surface, Corruption, Underworld, Jungle, Temple) get their own button color and an item icon (`ArenaLooks` in `UI/ControlPanel.cs`); an arena saved under any other name keeps the plain button.
 

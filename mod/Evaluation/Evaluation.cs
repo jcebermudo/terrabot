@@ -28,6 +28,10 @@ namespace TerrabotStateTracker
 		public static bool Armed { get; private set; }
 		/// <summary>From the boss button until the report is saved.</summary>
 		public static bool Running => preset != null;
+		/// <summary>From the start of a fight to its end; false in the pause between two.</summary>
+		internal static bool Fighting => fight != null;
+		/// <summary>Finished fights of this evaluation, or of the last one.</summary>
+		internal static int Fought => report?.Results.Count ?? 0;
 		/// <summary>The Fast button. Can be switched during an evaluation, but then the report can't be called fast or normal.</summary>
 		public static bool Fast { get; private set; } = true;
 		/// <summary>True while the game should run as fast as it can.</summary>
@@ -124,8 +128,6 @@ namespace TerrabotStateTracker
 			if (record == null)
 				return $"this world has no benchmark arena for {chosen.Name}.";
 			var failed = StartChecks.FailedArenaChecks(record);
-			if (chosen.IconNpc == NPCID.WallofFlesh)
-				return "a win turns the world to Hardmode and leaves bricks in the arena, so later fights would differ.";
 			return failed.Count > 0 ? $"arena {record.Id} failed its check: {string.Join("; ", failed)}" : null;
 		}
 

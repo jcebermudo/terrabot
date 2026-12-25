@@ -146,7 +146,7 @@ def keep_human_steps(fights: list[Episode]) -> None:
         for step in fight.steps:
             human = step.get("action_source") == "human"
             step["train"] = human and step.get("auto_combat", setting) == setting or "move_odds" in step
-            ai_steps += not human
+            ai_steps += not human and not step["train"]
             switched_steps += human and not step["train"]
         if any(step.get("action_source") == "agent" for step in fight.steps):
             fight_corrections = sum(step["train"] for step in fight.steps)
@@ -219,8 +219,8 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
     So the first step of a takeover counts as a change when the human's move differs from the AI's before it, and a
     hit during AI steps still marks the human steps before it as "hit soon".
     With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels.
-    A step from generator/ has "move_odds": the planner's odds for the 9 moves. They are the target (see
-    PLAN_SHARPNESS), and the settings made for copying a human (weights, hidden motion, hit prediction) leave these steps alone."""
+    A step from generator/ has "move_odds": the teacher's odds for the 9 moves. They are the target (see
+    TEACHER_SHARPNESS), and the settings made for copying a human (weights, hidden motion, hit prediction) leave these steps alone."""
     swap = list(MIRROR_ACTION)
     samples = []
     for fight_index, fight in enumerate(fights):
@@ -233,7 +233,7 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
                 continue
             odds = step.get("move_odds")
             labels = {"action_changed": not odds and i > 0 and actions[i] != actions[i - 1],
-                      "hit_soon": not odds and bool(soon[i]), "planned": bool(odds), "fight": fight_index, "step": i}
+                      "hit_soon": not odds and bool(soon[i]), "taught": bool(odds), "fight": fight_index, "step": i}
             if odds:
                 targets[i], actions[i] = odds, int(np.argmax(odds))
             samples.append({**encoder.encode(step["observation"]), **labels,
@@ -355,10 +355,10 @@ def print_run_summary(args, encoder, train_samples, val_samples, own_motion_colu
           f"weighted x{args.hit_weight}; change_softness={args.change_softness} hit_loss={args.hit_loss}")
 
 
-# The planner's odds are close together, because most moves are fine at most moments. A model that learns them as they
+# The teacher's odds are close together, because most moves are fine at most moments. A student that learns them as they
 # are plays too loosely: 16 hits per minute in the simulated Eater fight. With its scores times 8 it took 3.9. So the
 # model learns odds ** 8. Dividing its scores in the loss does that without giving tiny differences a sharp label.
-PLAN_SHARPNESS = 8.0
+TEACHER_SHARPNESS = 8.0
 
 
 def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) -> dict[str, float]:
@@ -378,14 +378,14 @@ def run_epoch(model, samples, args, device, own_motion_columns, optimizer=None) 
         batch = [samples[i] for i in order[start:start + args.batch_size]]
         inputs, actions = batch_samples(batch, device)
         targets, changed, soon = batch_labels(batch, device)
-        copied = torch.as_tensor([not sample["planned"] for sample in batch], device=device)
+        copied = torch.as_tensor([not sample["taught"] for sample in batch], device=device)
         weights = loss_weights(changed, soon, args, training)
         if training:
             hide_own_motion(inputs["fixed"], own_motion_columns, args.motion_dropout, copied)
 
         with torch.set_grad_enabled(training):
             scores, hit_logits = model(**inputs)  # a score per move, and the critic output
-            sharp = torch.where(copied, 1.0, PLAN_SHARPNESS)
+            sharp = torch.where(copied, 1.0, TEACHER_SHARPNESS)
             losses = F.cross_entropy(scores / sharp.unsqueeze(1), targets, reduction="none") * sharp  # low when the target moves scored highest
             hit_losses = F.binary_cross_entropy_with_logits(hit_logits, soon.float(), reduction="none") * copied
             loss = (losses * weights).sum() / weights.sum()

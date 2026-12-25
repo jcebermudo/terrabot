@@ -64,11 +64,12 @@ namespace TerrabotStateTracker
 		static Fields ReadProjectile(Player p, Projectile proj)
 		{
 			var f = new Fields();
+			int steps = proj.MaxUpdates; // the game moves some shots, such as lasers, several times per tick
 			// Every entity
 			f.Add("rel_x",              (proj.Center.X - p.Center.X) / TileSize); // tiles, + is right
 			f.Add("rel_y",              (proj.Center.Y - p.Center.Y) / TileSize); // tiles, + is down
-			f.Add("vel_x",              proj.velocity.X / TileSize);              // tiles/tick
-			f.Add("vel_y",              proj.velocity.Y / TileSize);              // tiles/tick
+			f.Add("vel_x",              proj.velocity.X * steps / TileSize);      // tiles/tick
+			f.Add("vel_y",              proj.velocity.Y * steps / TileSize);      // tiles/tick
 			f.Add("hitbox_width",       proj.width / TileSize);                   // tiles
 			f.Add("hitbox_height",      proj.height / TileSize);                  // tiles
 			f.Add("damage",             proj.damage);
@@ -78,11 +79,11 @@ namespace TerrabotStateTracker
 			f.Add("entity_category",    IsBeam(proj) ? "hazard" : "projectile");
 			f.Add("entity_subtype",     "proj:" + proj.type);
 			// Projectiles only
-			f.Add("remaining_lifetime", proj.timeLeft / Tps);                     // seconds
+			f.Add("remaining_lifetime", proj.timeLeft / Tps / steps);             // seconds
 			// Beams only
 			if (IsBeam(proj)) {
 				f.Add("collision_shape", "beam");
-				f.Add("beam_length",     proj.localAI[1] / TileSize);                // tiles; the deathray's current length, not checked in-game yet
+				f.Add("beam_length",     proj.localAI[1] / TileSize);                // tiles; the game's own hit test uses this length
 				f.Add("beam_thickness",  proj.width * proj.scale / TileSize);        // tiles
 			}
 			// Debug only, not model inputs

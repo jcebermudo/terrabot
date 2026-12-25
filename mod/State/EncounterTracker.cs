@@ -34,6 +34,8 @@ namespace TerrabotStateTracker
 			[NPCID.GolemHead] = "golem",
 			[NPCID.CultistBoss] = "lunatic-cultist",
 			[NPCID.MoonLordCore] = "moon-lord",
+			[NPCID.MoonLordHead] = "moon-lord",
+			[NPCID.MoonLordHand] = "moon-lord",
 		};
 
 		public static string Boss { get; private set; } = "none";

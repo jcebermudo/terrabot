@@ -15,7 +15,7 @@ namespace TerrabotStateTracker
 	public sealed class EpisodeFile : IDisposable
 	{
 		// NaN and infinity are written as strings instead of crashing the game. The dataset checks catch them later.
-		static readonly JsonSerializerOptions Json = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
+		internal static readonly JsonSerializerOptions Json = new() { NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals };
 
 		readonly string finalPath;
 		readonly string partialPath;

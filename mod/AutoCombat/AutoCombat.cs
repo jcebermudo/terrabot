@@ -27,8 +27,8 @@ namespace TerrabotStateTracker
 
 		static NPC target;
 
-		/// <summary>What auto-combat is aiming at, or null.</summary>
-		public static NPC Target => target;
+		/// <summary>What auto-combat is aiming at, or null. Set only to put a fight back (<see cref="Snapshot"/>).</summary>
+		public static NPC Target { get => target; internal set => target = value; }
 
 		public static void Tick(Player player)
 		{

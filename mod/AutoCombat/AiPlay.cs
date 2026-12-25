@@ -6,7 +6,6 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
 using Terraria;
@@ -38,9 +37,6 @@ namespace TerrabotStateTracker
 		const int DecisionTicks = 3;
 		/// <summary>With no reply for this long (1 s), the player stops moving until one arrives.</summary>
 		const ulong StallTicks = 60;
-		static readonly JsonSerializerOptions ObservationJson = new() {
-			NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals,
-		};
 
 		static Process python;
 		static Reply current = Reply.Idle;
@@ -168,7 +164,7 @@ namespace TerrabotStateTracker
 
 			string observation;
 			try {
-				observation = JsonSerializer.Serialize(Observation.Read(player), ObservationJson);
+				observation = JsonSerializer.Serialize(Observation.Read(player), EpisodeFile.Json);
 			}
 			catch (Exception error) {
 				Volatile.Write(ref current, Reply.Idle);
@@ -426,7 +422,7 @@ namespace TerrabotStateTracker
 	{
 		public override void PostUpdateEverything()
 		{
-			if (AiPlay.Enabled && !Main.dedServ)
+			if (AiPlay.Enabled && (!Main.dedServ || Headless.Active))
 				AiPlay.Send(Main.LocalPlayer);
 		}
 

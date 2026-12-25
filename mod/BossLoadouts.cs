@@ -91,7 +91,7 @@ namespace TerrabotStateTracker
 			if (Recorder.Enabled && !Recorder.TryStart(preset))
 				return false;
 
-			ArenaSystem.GoToArenaOf(preset.Name, player);
+			ArenaSystem.GoToArenaOf(preset.Name, player, toSpawn: Evaluation.Running); // between two fights the AI has moved on
 			// Every fight starts clean, whether a button or the loop starts it. The trackers would otherwise carry on the
 			// timers of a boss of the same type that was still alive.
 			BossLoop.ClearFight();

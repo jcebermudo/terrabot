@@ -16,6 +16,9 @@ data/
 # Datasets made by generator/
 /data-generated*/
 
+# Old datasets, kept but not used
+/archive/
+
 # Local copy of the tModLoader API docs, searched by tmodloader-docs/docs.py
 tmodloader-docs/
 
@@ -27,3 +30,6 @@ context/
 
 # Python
 __pycache__/
+
+# The game without a window (generator/headless.py)
+.headless/

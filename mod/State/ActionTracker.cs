@@ -39,6 +39,10 @@ namespace TerrabotStateTracker
 
 		public override void SetControls()
 		{
+			if (Headless.Move >= 0) { // a fight without a window
+				Press(Headless.Move);
+				return;
+			}
 			// The raw keys, read before Press below can overwrite them.
 			left.Read(Player.controlLeft);
 			right.Read(Player.controlRight);
