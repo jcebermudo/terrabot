@@ -1,18 +1,26 @@
-"""Checks for policy and the training labels: mirroring, bad values, encoding, soft targets and hits.
+"""Checks for policy and the training: flipping, bad values, encoding, soft targets, hits, and from fight files to a student.
 Run: .venv/bin/python tests/test_policy.py"""
+import contextlib
+import gzip
+import io
+import json
 import math
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from encoder import TERRAIN_SIZE, ObservationEncoder, has_bad_value, mirror_observation
+from encoder import TERRAIN_SIZE, ObservationEncoder, has_bad_value
+from policy import batch_samples
 from recordings import ACTION_LABELS, MIRROR_ACTION, Episode
 from ai_server import answer, hold_or_pick, pick_move
-from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, run_epoch, soft_targets
+from train_behavioral_cloning import (WithFlipped, encode, find_hits, hit_soon, keep_human_steps, load_fights, main, run_epoch,
+                                      soft_targets, split_fights, with_steps)
 
 obs = {
     "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
@@ -20,19 +28,40 @@ obs = {
     "entities": [{"rel_x": 5.0, "rel_y": -2.0, "vel_x": -0.1, "rotation": 0.5, "attack_state": "dash"}],
     "terrain_33x33": ("1" + "2" * (TERRAIN_SIZE - 1)) * TERRAIN_SIZE,  # every row starts with a '1' on the left
 }
-m = mirror_observation(obs)
-
-# Horizontal fields flip, everything else is untouched.
-assert m["player"] == {"vel_x": -0.25, "vel_y": -0.1, "frac_tile_x": 0.8, "hp_fraction": 0.9}
-assert m["combat"] == {"selected_target_rel_x": 9.0, "selected_target_rel_y": 3.0}
-assert m["entities"] == [{"rel_x": -5.0, "rel_y": -2.0, "vel_x": 0.1, "rotation": -0.5, "attack_state": "dash"}]
-assert m["terrain_33x33"] == ("2" * (TERRAIN_SIZE - 1) + "1") * TERRAIN_SIZE  # the '1' is now on the right
-assert obs["player"]["vel_x"] == 0.25, "the original must not change"
-
-# Mirroring twice gives back the original (frac_tile_x up to float rounding).
-twice = mirror_observation(m)
-twice["player"]["frac_tile_x"] = round(twice["player"]["frac_tile_x"], 9)
-assert twice == obs
+# The same moment flipped left to right, written out by hand: horizontal fields flip, everything else stays.
+m = {
+    "player": {"vel_x": -0.25, "vel_y": -0.1, "frac_tile_x": 0.8, "hp_fraction": 0.9},
+    "combat": {"selected_target_rel_x": 9.0, "selected_target_rel_y": 3.0},
+    "entities": [{"rel_x": -5.0, "rel_y": -2.0, "vel_x": 0.1, "rotation": -0.5, "attack_state": "dash"}],
+    "terrain_33x33": ("2" * (TERRAIN_SIZE - 1) + "1") * TERRAIN_SIZE,  # the '1' is now on the right
+}
+# A second moment, so that every number varies and none of them is encoded as 0.
+other = {"player": {"vel_x": 0.1, "vel_y": 0.4, "frac_tile_x": 0.7, "hp_fraction": 0.5},
+         "combat": {"selected_target_rel_x": 4.0, "selected_target_rel_y": 1.0},
+         "entities": [{"rel_x": 2.0, "rel_y": 3.0, "vel_x": 0.3, "rotation": 1.5}, {"rel_x": 1.0}], "terrain_33x33": obs["terrain_33x33"]}
+flipping = ObservationEncoder.fit([obs, other], mirror=True)
+before, flipped, by_hand = flipping.encode(obs), flipping.flip(flipping.encode(obs)), flipping.encode(m)
+for key in by_hand:
+    assert np.allclose(flipped[key], by_hand[key], atol=1e-6), key
+    assert np.array_equal(before[key], flipping.encode(obs)[key]), "the original must not change"
+    assert np.array_equal(flipping.flip(flipped)[key], before[key]), "flipping twice gives back the original"
+assert (before["fixed"] != flipped["fixed"]).sum() == 3 and (before["entity_numeric"] != flipped["entity_numeric"]).sum() == 3
+# Its scales are those of the moments and their flipped copies together, also when they are read in pieces of 1000.
+once = ObservationEncoder.fit([obs] * 1500 + [other] * 700, mirror=True)
+rows = np.array([once.fixed_raw(o) for o in [obs, m] * 1500 + [other] * 700], dtype=np.float64)
+rows = np.concatenate([rows, [once.fixed_raw({**other, "player": {**other["player"], "vel_x": -0.1, "frac_tile_x": 0.3},
+                                              "combat": {**other["combat"], "selected_target_rel_x": -4.0}})] * 700])
+varies = np.isfinite(once.fixed_std)
+assert varies.sum() == 6 and np.allclose(once.fixed_mean, rows.mean(0)) and np.allclose(once.fixed_std[varies], rows.std(0)[varies])
+rel_y = once.entity_numeric_keys.index("rel_y")  # -2 1500 times, 3 700 times, and 700 entities without it
+assert np.isclose(once.entity_mean[rel_y], np.mean([-2] * 1500 + [3] * 700)) and np.isclose(once.entity_std[rel_y], np.std([-2] * 1500 + [3] * 700))
+# In a batch each number gets a flag, 1 if the entity has it, and a missing number and the padding are 0.
+batch = batch_samples([{**flipping.encode(o), "action": 0} for o in (obs, other)], "cpu")[0]
+numbers, flags = batch["entity_numeric"].numpy().reshape(2, 2, 2, -1).transpose(2, 0, 1, 3)
+has = [key in ("rel_x",) for key in flipping.entity_numeric_keys]
+assert batch["entity_mask"].tolist() == [[1, 0], [1, 1]]
+assert flags[0, 0].all() and not flags[0, 1].any() and flags[1, 0].all() and flags[1, 1].tolist() == has
+assert not numbers[flags == 0].any() and np.array_equal(numbers[0, 0], before["entity_numeric"][0])
 
 # Left and Right swap in every action; Idle, Jump and Drop stay.
 for action, mirrored in enumerate(MIRROR_ACTION):
@@ -79,7 +108,7 @@ assert hit_soon(steps, 2).tolist() == [True, False, False, True, True, False]
 # Mirrored samples swap Left and Right in the soft target too.
 fight = Episode(None, {}, [{"observation": {**obs, "player": {**obs["player"], "immunity_time_remaining": v}},
                              "action_executed": a} for v, a in zip((0, 0.63, 0.6), (1, 1, 2))], {})
-samples = encode([fight], labels, hit_window=2, mirror=True, softness=0.3)  # step, mirror, step, mirror, ...
+samples = WithFlipped(encode([fight], labels, hit_window=2, softness=0.3), labels)  # step, mirror, step, mirror, ...
 assert [s["hit_soon"] for s in samples] == [True, True, False, False, False, False]
 original, flipped = samples[2], samples[3]  # step 1 (Left, 30% Right), then its mirror
 assert original["action"] == 1 and flipped["action"] == 2
@@ -90,7 +119,8 @@ moves = [("agent", 1, 0), ("agent", 1, 0), ("human", 2, 0), ("human", 2, 0), ("a
 takeover = Episode(None, {"auto_combat": True}, [
     {"observation": {**obs, "player": {**obs["player"], "immunity_time_remaining": imm}},
      "action_executed": a, "action_source": src, "auto_combat": True} for src, a, imm in moves], {})
-keep_human_steps([takeover])
+counts = keep_human_steps(takeover)
+assert counts == {"kept": 2, "ai": 3, "takeovers": 1, "corrections": 2, "bad": 0}
 assert [s["train"] for s in takeover.steps] == [False, False, True, True, False]
 samples = encode([takeover], labels, hit_window=2, softness=0.3)
 assert [s["step"] for s in samples] == [2, 3], "only the human steps become samples"
@@ -103,8 +133,8 @@ odds = np.exp(-np.array([5, 0, 0.05, 5, 0.1, 0.25, 5, 5, 5]) / 0.25)  # how much
 odds = [round(float(share), 4) for share in odds / odds.sum()]
 graded = Episode(None, {"auto_combat": True}, [
     {"observation": obs, "action_executed": 8, "action_source": "student", "auto_combat": True, "move_odds": odds}], {})
-keep_human_steps([graded])
-samples = encode([graded], labels, hit_window=2, mirror=True, softness=0.3)
+keep_human_steps(graded)
+samples = WithFlipped(encode([graded], labels, hit_window=2, softness=0.3), labels)
 assert len(samples) == 2 and all(s["taught"] for s in samples), "a graded step is learned from, whoever played it"
 assert samples[0]["action"] == 1 and np.allclose(samples[0]["target"], odds)
 assert samples[1]["action"] == 2 and np.allclose(samples[1]["target"], np.array(odds)[list(MIRROR_ACTION)])
@@ -124,10 +154,36 @@ student = OnlyScores()
 args = SimpleNamespace(batch_size=1, change_weight=8.0, hit_weight=3.0, motion_dropout=0.0, hit_loss=0.0)
 optimizer = torch.optim.Adam(student.parameters(), lr=0.1)
 for _ in range(1500):
-    run_epoch(student, samples[:1], args, "cpu", [], optimizer)
+    run_epoch(student, [samples[0]], args, "cpu", [], optimizer)
 learned = torch.softmax(student.scores, 0).detach().numpy()
 # The table in generator/README.md, "What happens to one moment".
 assert np.allclose(learned[[2, 4, 5]] / learned[1], [0.20, 0.04, 0.0003], atol=0.005), learned[[2, 4, 5]] / learned[1]
+
+# From files to a student. Two graded fights of 10 steps, the first with a broken number in step 3, and a file that can't be read.
+with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(io.StringIO()) as said:
+    for name in ("a", "b"):
+        steps = [{"record_type": "step", "tick": 3 * i, "action_executed": 8, "action_source": "student", "move_odds": odds,
+                  "terminated": i == 9, "observation": {**(obs if i % 2 else other), "encounter": {"i": "NaN" if name == "a" and i == 3 else i}}}
+                 for i in range(10)]
+        rows = [{"record_type": "episode_meta", "schema_version": "v1.0", "boss": "golem", "episode_id": name, "decision_cadence_ticks": 3},
+                *steps, {"record_type": "episode_summary", "total_steps": 10, "outcome": "victory"}]
+        with gzip.open(f"{folder}/{name}.jsonl.gz", "wt") as stream:
+            stream.write("\n".join(map(json.dumps, rows)))
+    Path(folder, "c.jsonl.gz").write_bytes(b"broken")
+
+    fights = load_fights([Path(folder)], None, False)
+    assert [len(fight.steps) for fight in fights] == [0, 0], "the steps must not stay in memory"
+    clock = lambda some: [[step["observation"]["encounter"]["i"] for step in fight.steps] for fight in with_steps(some)]
+    assert clock(fights) == [[0, 1, 2, 4, 5, 6, 7, 8, 9], list(range(10))]
+    start, end = split_fights(fights[1:], 0.2)  # one fight only: its end is held out
+    assert clock(start) == [list(range(8))] and clock(end) == [[8, 9]]
+
+    # Called as generator/generate.py calls it.
+    with patch.object(sys, "argv", ["train", "--recordings", folder, "--all-fights", "--epochs", "1", "--output", f"{folder}/s.pt", "--device", "cpu"]):
+        main()
+    saved = torch.load(f"{folder}/s.pt", weights_only=False)
+assert saved["train_episode_ids"] == ["a", "b"] and saved["train_action_counts"] == {"1": 19, "2": 19}, "every step and its flipped copy"
+assert "c.jsonl.gz" in said.getvalue() and "Dropped 1 steps" in said.getvalue() and "train_steps=38" in said.getvalue()
 
 # Move picking in play (ai_server.py).
 rng = np.random.default_rng(0)

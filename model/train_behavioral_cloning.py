@@ -11,10 +11,12 @@ The idea
     it a 9-way classification problem.
 
 What main() does, in order
-    1. Load the fights and keep the steps worth copying.
+    1. Read the fights once and pick the ones worth copying.
     2. Split whole fights into train and validation.
     3. Turn every observation into arrays of numbers (encoder.ObservationEncoder).
     4. Train the network (policy.TerrabotPolicy) and save the epoch that does best on validation.
+    The fights of all bosses don't fit in memory as they are recorded. So only one fight's steps are in memory at a
+    time, and steps 1 and 3 read the files again (with_steps). The arrays of step 3 stay in memory.
 
 Output
     checkpoints/behavioral_cloning.pt        the best epoch; AI play in the mod loads this file
@@ -30,8 +32,8 @@ Training choices
       counts the new move guessed one step early or late.
     - The player's own velocity and jump state are hidden on half the training steps (--motion-dropout), so the
       network has to read the boss, projectiles and terrain.
-    Every training step is also added flipped left to right (--no-mirror turns it off). Terraria plays the same
-    both ways, so this doubles the data.
+    Every training step is also used flipped left to right (--no-mirror turns it off). Terraria plays the same
+    both ways, so this doubles the data. The flipped copy is made when it is used (WithFlipped).
     Three more settings use the fact that the recordings show when the player was hit (find_hits):
     - The steps in the second before a hit count less (--hit-weight), so the network copies dodges more than
       moves that ran into an attack.
@@ -50,16 +52,16 @@ import argparse
 import dataclasses
 import hashlib
 from collections import Counter
-from itertools import chain
 from pathlib import Path
+from typing import Iterable, Iterator
 
 import numpy as np
 import torch
 from torch.nn import functional as F
 
-from encoder import SELF_MOTION_FIELDS, ObservationEncoder, mirror_observation
+from encoder import SELF_MOTION_FIELDS, ObservationEncoder
 from policy import TerrabotPolicy, batch_samples
-from recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_recordings
+from recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_episode, read_recordings
 
 # A run only mixes fights recorded with the same file format, mod version, world and auto-combat setting
 # (notes/DATA_PIPELINE.md §5).
@@ -75,7 +77,7 @@ def main():
     if device.type == "cpu":
         torch.set_num_threads(max(1, args.cpu_threads))
 
-    # 1. Load.
+    # 1. Pick the fights.
     fights = load_fights(args.recordings, args.boss, args.keep_zenith)
 
     # 2. Split.
@@ -83,83 +85,86 @@ def main():
 
     # 3. Encode.
     encoder = fit_encoder(train_fights, args.mirror)
-    train_samples = encode(train_fights, encoder, args.hit_window, mirror=args.mirror, softness=args.change_softness)
-    val_samples = encode(val_fights, encoder, args.hit_window)
+    train_samples = encode(with_steps(train_fights), encoder, args.hit_window, args.change_softness)
+    if args.mirror:
+        train_samples = WithFlipped(train_samples, encoder)
+    val_samples = encode(with_steps(val_fights), encoder, args.hit_window)
     trained_on = run_record(args, fights, train_fights, val_fights, train_samples)
-    for fight in fights + train_fights + val_fights:
-        fight.steps = []  # the raw recordings are large; only the encoded arrays are needed from here on
 
     # 4. Train.
     train(args, encoder, train_samples, val_samples, trained_on, device)
 
 
 def load_fights(roots: list[Path], bosses: list[str] | None, keep_zenith: bool) -> list[Episode]:
-    """Read every recording under the folders and keep the fights and steps worth copying.
-    recordings.read_recordings has already rejected broken files and dropped steps with NaN values."""
-    fights = []
+    """Read every recording under the folders and pick the fights worth copying. They come back without their steps
+    (with_steps reads those again). read_recordings has already rejected broken files and dropped steps with NaN values."""
+    fights, fights_per_boss, totals = [], Counter(), Counter()
     for root in roots:
-        found, errors = read_recordings(root)
-        for path, error in errors:
-            print(f"SKIP {path}: {error}")
+        found = 0
+        for found, fight in enumerate(read_recordings(root), 1):
+            boss = fight.metadata["boss"]
+            fights_per_boss[boss] += 1
+            if bosses and boss not in bosses:
+                continue
+            if not keep_zenith and used_zenith(fight):
+                print(f"SKIP {fight.path}: the backup Zenith was used (--keep-zenith keeps these)")
+                continue
+            counts = keep_human_steps(fight)
+            totals.update(counts)
+            fight.steps = []
+            if counts["kept"] >= 2:
+                fights.append(fight)
         if not found:
             raise SystemExit(f"No valid completed v1.0 recordings found under {root}")
-        fights += found
-    fights_per_boss = Counter(fight.metadata["boss"] for fight in fights)
-    print("fights_per_boss=" + str(dict(fights_per_boss.most_common())))
 
-    if bosses:
-        fights = [fight for fight in fights if fight.metadata["boss"] in bosses]
-        if not fights:
-            raise SystemExit(f"No fights against {', '.join(bosses)}; recorded bosses: {', '.join(sorted(fights_per_boss))}")
-    if not keep_zenith:
-        fights = drop_zenith_wins(fights)
-    keep_human_steps(fights)
-    fights = [fight for fight in fights if sum(step["train"] for step in fight.steps) >= 2]
+    print("fights_per_boss=" + str(dict(fights_per_boss.most_common())))
+    if bosses and not fights_per_boss.keys() & set(bosses):
+        raise SystemExit(f"No fights against {', '.join(bosses)}; recorded bosses: {', '.join(sorted(fights_per_boss))}")
+    if totals["ai"]:
+        print(f"Skipped {totals['ai']} AI steps (action_source != 'human'); they stay only as context for labels")
+    if totals["takeovers"]:
+        print(f"Takeover fights: {totals['takeovers']}, with {totals['corrections']} human correction steps")
+    if totals["switched"]:
+        print(f"Skipped {totals['switched']} steps recorded after auto-combat was switched mid-fight")
+    if totals["bad"]:
+        print(f"Dropped {totals['bad']} steps with NaN or infinite values")
     if not fights:
         raise SystemExit("No recordings have enough human steps for a train/validation split")
     return keep_most_common_setup(fights)
 
 
-def drop_zenith_wins(fights: list[Episode]) -> list[Episode]:
-    """Drop fights where the Zenith was used. It is a very strong sword the loadout carries as a backup; fights won
-    with it are short and have little dodging, and copying them teaches the policy to stand still.
-    "zenith" matches the internal item name the recorder saves and the English name older recordings used."""
-    kept = []
+def with_steps(fights: Iterable[Episode]) -> Iterator[Episode]:
+    """The fights with their steps, read from disk one fight at a time."""
     for fight in fights:
-        if any("zenith" in str(weapon).lower() for weapon in fight.summary.get("weapons_used", [])):
-            print(f"SKIP {fight.path}: the backup Zenith was used (--keep-zenith keeps these)")
-        else:
-            kept.append(fight)
-    return kept
+        full = read_episode(fight.path)
+        keep_human_steps(full)
+        yield dataclasses.replace(full, steps=full.steps[fight.part])
 
 
-def keep_human_steps(fights: list[Episode]) -> None:
+def used_zenith(fight: Episode) -> bool:
+    """The Zenith is a very strong sword the loadout carries as a backup. Fights won with it are short and have little
+    dodging, and copying them teaches the policy to stand still. "zenith" matches the internal item name the recorder
+    saves and the English name older recordings used."""
+    return any("zenith" in str(weapon).lower() for weapon in fight.summary.get("weapons_used", []))
+
+
+def keep_human_steps(fight: Episode) -> Counter:
     """Mark the steps worth copying with step["train"]: a human was moving, with the auto-combat setting the fight
     was recorded with. Steps the AI drove would teach the policy its own mistakes, and steps after auto-combat (the
     mod's automatic aiming and attacking) was switched mid-fight no longer match the fight's setting.
     The other steps stay in the fight, unmarked, so labels that look at neighbouring steps (move changes, hits) see
     the fight as it happened. In a takeover fight (Phase 2, AI play with the human stepping in) the human steps are
-    the corrections, and the AI steps around them are where the hits and move changes they respond to happen."""
-    ai_steps = switched_steps = takeover_fights = corrections = 0
-    for fight in fights:
-        setting = fight.metadata.get("auto_combat")
-        for step in fight.steps:
-            human = step.get("action_source") == "human"
-            step["train"] = human and step.get("auto_combat", setting) == setting or "move_odds" in step
-            ai_steps += not human and not step["train"]
-            switched_steps += human and not step["train"]
-        if any(step.get("action_source") == "agent" for step in fight.steps):
-            fight_corrections = sum(step["train"] for step in fight.steps)
-            takeover_fights += fight_corrections > 0
-            corrections += fight_corrections
-    if ai_steps:
-        print(f"Skipped {ai_steps} AI steps (action_source != 'human'); they stay only as context for labels")
-    if takeover_fights:
-        print(f"Takeover fights: {takeover_fights}, with {corrections} human correction steps")
-    if switched_steps:
-        print(f"Skipped {switched_steps} steps recorded after auto-combat was switched mid-fight")
-    if bad_steps := sum(fight.bad_value_steps for fight in fights):
-        print(f"Dropped {bad_steps} steps with NaN or infinite values")
+    the corrections, and the AI steps around them are where the hits and move changes they respond to happen.
+    Returns how many steps were kept and skipped, for the log."""
+    counts = Counter(bad=fight.bad_value_steps)
+    setting = fight.metadata.get("auto_combat")
+    for step in fight.steps:
+        human = step.get("action_source") == "human"
+        step["train"] = human and step.get("auto_combat", setting) == setting or "move_odds" in step
+        counts["kept" if step["train"] else "switched" if human else "ai"] += 1
+    if counts["kept"] and any(step.get("action_source") == "agent" for step in fight.steps):
+        counts.update(takeovers=1, corrections=counts["kept"])
+    return counts
 
 
 def keep_most_common_setup(fights: list[Episode]) -> list[Episode]:
@@ -191,9 +196,10 @@ def split_fights(fights: list[Episode], val_fraction: float) -> tuple[list[Episo
     # Too few fights for any to land in validation: hold out the end of each training fight instead.
     print("WARNING: no fight falls in the validation split yet; validation is the final segment of each "
           "training fight, so it measures memorizing those fights more than handling new ones.")
-    cuts = [max(1, min(len(fight.steps) - 1, int(len(fight.steps) * (1.0 - val_fraction)))) for fight in train]
-    return ([dataclasses.replace(fight, steps=fight.steps[:cut]) for fight, cut in zip(train, cuts)],
-            [dataclasses.replace(fight, steps=fight.steps[cut:]) for fight, cut in zip(train, cuts)])
+    lengths = [fight.summary["total_steps"] - fight.bad_value_steps for fight in train]
+    cuts = [max(1, min(length - 1, int(length * (1.0 - val_fraction)))) for length in lengths]
+    return ([dataclasses.replace(fight, part=slice(cut)) for fight, cut in zip(train, cuts)],
+            [dataclasses.replace(fight, part=slice(cut, None)) for fight, cut in zip(train, cuts)])
 
 
 def fit_encoder(train_fights: list[Episode], mirror: bool) -> ObservationEncoder:
@@ -201,13 +207,11 @@ def fit_encoder(train_fights: list[Episode], mirror: bool) -> ObservationEncoder
     spread. Only training fights are used, so a label seen only in validation maps to "unknown" rather than to an
     untrained embedding. With mirroring the averages include the flipped copies, so left-right fields such as
     velocity average to about 0."""
-    observations = [step["observation"] for fight in train_fights for step in fight.steps if step.get("train", True)]
-    flipped = map(mirror_observation, observations) if mirror else []
-    return ObservationEncoder.fit(observations, chain(observations, flipped))
+    observations = lambda: (step["observation"] for fight in with_steps(train_fights) for step in fight.steps if step["train"])
+    return ObservationEncoder.fit(observations(), observations(), mirror)
 
 
-def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, mirror: bool = False,
-           softness: float = 0.0) -> list[dict]:
+def encode(fights: Iterable[Episode], encoder: ObservationEncoder, hit_window: int, softness: float = 0.0) -> list[dict]:
     """One sample per step: the encoded observation and
         "action"          the human's move (the label accuracy is measured against)
         "target"          the 9 move probabilities the loss trains toward (soft_targets; one-hot when softness is 0)
@@ -218,10 +222,8 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
     Only steps marked "train" become samples (keep_human_steps), but the labels are worked out over the whole fight.
     So the first step of a takeover counts as a change when the human's move differs from the AI's before it, and a
     hit during AI steps still marks the human steps before it as "hit soon".
-    With mirror, each step is followed by its flipped copy, with Left and Right swapped in the labels.
     A step from generator/ has "move_odds": the teacher's odds for the 9 moves. They are the target (see
     TEACHER_SHARPNESS), and the settings made for copying a human (weights, hidden motion, hit prediction) leave these steps alone."""
-    swap = list(MIRROR_ACTION)
     samples = []
     for fight_index, fight in enumerate(fights):
         actions = [step["action_executed"] for step in fight.steps]
@@ -238,10 +240,25 @@ def encode(fights: list[Episode], encoder: ObservationEncoder, hit_window: int, 
                 targets[i], actions[i] = odds, int(np.argmax(odds))
             samples.append({**encoder.encode(step["observation"]), **labels,
                             "action": actions[i], "target": targets[i]})
-            if mirror:
-                samples.append({**encoder.encode(mirror_observation(step["observation"])), **labels,
-                                "action": MIRROR_ACTION[actions[i]], "target": targets[i][swap]})
     return samples
+
+
+class WithFlipped:
+    """Every sample, each followed by its copy flipped left to right, with Left and Right swapped in the labels.
+    A copy is made each time it is asked for. Keeping the copies would take twice the memory."""
+
+    def __init__(self, samples: list[dict], encoder: ObservationEncoder):
+        self.samples, self.encoder = samples, encoder
+
+    def __len__(self) -> int:
+        return 2 * len(self.samples)
+
+    def __getitem__(self, i: int) -> dict:
+        sample = self.samples[i // 2]
+        if i % 2 == 0:
+            return sample
+        return {**self.encoder.flip(sample), "action": MIRROR_ACTION[sample["action"]],
+                "target": sample["target"][list(MIRROR_ACTION)]}
 
 
 def soft_targets(actions: list[int], softness: float, use: list[bool] | None = None) -> np.ndarray:

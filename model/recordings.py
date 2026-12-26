@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import gzip
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from encoder import has_bad_value
 
@@ -37,17 +37,18 @@ class Episode:
     steps: list[dict[str, Any]]
     summary: dict[str, Any]
     bad_value_steps: int = 0      # steps dropped for NaN or infinite values
+    part: slice = field(default_factory=lambda: slice(None))  # the steps to use, when training splits a fight in two (split_fights)
 
 
-def read_recordings(root: Path) -> tuple[list[Episode], list[tuple[Path, str]]]:
-    """Load every .jsonl.gz under root. Returns (good fights, [(path, reason) for each rejected file])."""
-    episodes, errors = [], []
+def read_recordings(root: Path) -> Iterator[Episode]:
+    """Every good fight under root, one at a time. Prints why a broken file is skipped."""
     for path in sorted(root.rglob("*.jsonl.gz")) if root.exists() else []:
         try:
-            episodes.append(read_episode(path))
+            fight = read_episode(path)
         except Exception as error:
-            errors.append((path, str(error)))
-    return episodes, errors
+            print(f"SKIP {path}: {error}")
+        else:
+            yield fight
 
 
 def read_episode(path: Path) -> Episode:

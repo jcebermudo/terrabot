@@ -106,9 +106,10 @@ def batch_samples(samples: list[dict[str, Any]], device: torch.device) -> tuple[
     """Stack encoded steps into the tensors TerrabotPolicy.forward takes, plus their action labels.
 
     Steps have different numbers of entities, so every step is padded to the batch's largest count;
-    entity_mask marks which rows are real (1) and which are padding (0)."""
+    entity_mask marks which rows are real (1) and which are padding (0). Each entity's K numbers are followed by K
+    flags (1 = the entity has that field), and a missing number becomes 0."""
     max_entities = max(1, max(len(sample["entity_numeric"]) for sample in samples))
-    numeric = np.zeros((len(samples), max_entities, samples[0]["entity_numeric"].shape[-1]), dtype=np.float32)
+    numeric = np.full((len(samples), max_entities, samples[0]["entity_numeric"].shape[-1]), np.nan, dtype=np.float32)
     mask = np.zeros((len(samples), max_entities), dtype=np.float32)
     categories = {key: np.zeros((len(samples), max_entities), dtype=np.int64) for key in ENTITY_CATEGORIES}
     for i, sample in enumerate(samples):
@@ -121,7 +122,7 @@ def batch_samples(samples: list[dict[str, Any]], device: torch.device) -> tuple[
     tensor = lambda array: torch.as_tensor(array, device=device)
     inputs = {
         "fixed": tensor(np.stack([sample["fixed"] for sample in samples])),
-        "entity_numeric": tensor(numeric),
+        "entity_numeric": tensor(np.concatenate([np.nan_to_num(numeric), ~np.isnan(numeric)], axis=-1, dtype=np.float32)),
         "entity_mask": tensor(mask),
         "categories": {key: tensor(ids) for key, ids in categories.items()},
         "terrain": tensor(np.stack([sample["terrain"] for sample in samples])),

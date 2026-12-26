@@ -6,12 +6,13 @@ so this file turns one into the other.
 
 What is here
     has_bad_value          NaN or infinity in a field the model reads (recordings and AI play both check this)
-    ObservationEncoder     one observation -> player/fight numbers, an entity table and a terrain grid
-    mirror_observation     the same moment flipped left to right, to double the training data
+    ObservationEncoder     one observation -> player/fight numbers, an entity table and a terrain grid;
+                           flip() turns that into the same moment flipped left to right, to double the training data
 """
 from __future__ import annotations
 
 import math
+from itertools import islice
 from typing import Any, Iterable
 
 import numpy as np
@@ -62,6 +63,14 @@ SKIPPED_FIELDS = DEBUG_FIELDS | CLOCK_FIELDS
 # (the "copycat" shortcut) and then never starts moving from a standstill. Training hides these on some steps.
 SELF_MOTION_FIELDS = ("player.vel_x", "player.vel_y", "player.prev_jump_held", "player.jump_time_remaining")
 
+# The numbers that point left or right, and the value each one flips around: a flipped velocity is -v, and a flipped
+# position inside a tile (0 to 1) is 1 - x. A new horizontal field added to the mod must be added here too.
+# rotation_sin: turning a sprite's angle r into -r is exact for sprites drawn pointing up or down (most bosses and
+# projectiles: Plantera, Eye of Cthulhu, velocity.ToRotation() + pi/2). ponytail: sprites drawn pointing right need
+# pi - r instead; that needs a per-type table if it turns out to matter.
+FLIPS_AROUND = {"player.vel_x": 0.0, "player.frac_tile_x": 0.5, "combat.selected_target_rel_x": 0.0,
+                "rel_x": 0.0, "vel_x": 0.0, "rotation_sin": 0.0}
+
 TERRAIN_SIZE = 33         # the terrain window is 33 x 33 tiles around the player
 TERRAIN_CLASSES = 6       # tile classes '1'..'6' in the recording, 0..5 once encoded
 CLIP = 10.0               # scaled numbers are clipped to ±CLIP
@@ -89,10 +98,11 @@ class ObservationEncoder:
 
     encode(observation) returns, for E entities and K numeric entity fields:
         "fixed"           float32 [F]       every number from the four sections, then 0/1 flags for their text fields
-        "entity_numeric"  float32 [E, 2K]   per entity: K scaled numbers, then K flags (1 = field was present)
-        "<category>"      int64   [E]       per entity, one label ID for each ENTITY_CATEGORIES field (0 = unknown)
+        "entity_numeric"  float32 [E, K]    per entity: K scaled numbers, NaN where the entity doesn't have the field
+        "<category>"      int16   [E]       per entity, one label ID for each ENTITY_CATEGORIES field (0 = unknown)
         "terrain"         uint8   [1089]    tile classes 0..5, row by row
     Numbers are scaled to "how many standard deviations from the training average", clipped to ±CLIP.
+    Training keeps millions of these in memory, so the types are small. policy.batch_samples widens them.
 
     How an encoder is made
         ObservationEncoder.fit(observations)   learn the layout and the scales from training data
@@ -120,18 +130,20 @@ class ObservationEncoder:
             self.fixed_names += [f"{path}={label}" for label in labels]
             if FIXED_CATEGORIES[path] == "single":
                 self.fixed_names.append(f"{path}=<unknown>")
+        # -1 for the numbers flip() turns around, 1 for the rest.
+        self.fixed_signs, self.entity_signs = (np.array([-1 if name in FLIPS_AROUND else 1 for name in names], dtype=np.float32)
+                                               for names in (self.fixed_names, self.entity_numeric_keys))
 
     @classmethod
-    def fit(cls, observations: Iterable[dict[str, Any]],
-            scale_observations: Iterable[dict[str, Any]] | None = None) -> ObservationEncoder:
-        """Learn the layout from `observations` and the scales from `scale_observations` (default: the same).
-        scale_observations is read once, so it can be a generator."""
-        observations = list(observations)
-        if not observations:
-            raise ValueError("no observations to fit the feature schema")
+    def fit(cls, observations: Iterable[dict[str, Any]], again: Iterable[dict[str, Any]] | None = None,
+            mirror: bool = False) -> ObservationEncoder:
+        """Learn the layout from `observations`, then the scales from `again`, the same observations a second time.
+        Both are read once and one by one, so they can come straight from disk. Without `again`, observations is kept
+        in memory. mirror: the scales are those of the observations and their flipped copies, which flip() needs."""
+        if again is None:
+            observations = again = list(observations)
         layout = cls(find_layout(observations))
-        scales = measure_scales(layout, observations if scale_observations is None else scale_observations)
-        return cls({**layout.to_state(), **scales})
+        return cls({**layout.to_state(), **measure_scales(layout, again, mirror)})
 
     def to_state(self) -> dict[str, Any]:
         """Everything needed to rebuild this encoder, as plain lists and dicts for the checkpoint."""
@@ -152,6 +164,14 @@ class ObservationEncoder:
             **self.encode_entities(observation.get("entities", [])),
             "terrain": encode_terrain(observation.get("terrain_33x33", "")),
         }
+
+    def flip(self, encoded: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+        """The same moment flipped left to right, about the player's tile. Terraria plays the same both ways, so a
+        flipped fight is a valid fight, and training on them doubles the data and cancels any left/right habit.
+        Only for an encoder fitted with mirror: there 0 is the value a number flips around, so its sign changes."""
+        return {**encoded, "fixed": encoded["fixed"] * self.fixed_signs,
+                "entity_numeric": encoded["entity_numeric"] * self.entity_signs,
+                "terrain": encoded["terrain"].reshape(TERRAIN_SIZE, TERRAIN_SIZE)[:, ::-1].ravel()}
 
     def fixed_raw(self, observation: dict[str, Any]) -> np.ndarray:
         """The fixed vector before scaling: every numeric field in numeric_paths (missing -> 0), then the flags of
@@ -179,19 +199,16 @@ class ObservationEncoder:
                          for entity in map(with_angle_parts, entities)], dtype=np.float32)
 
     def encode_entities(self, entities: list[dict[str, Any]]) -> dict[str, np.ndarray]:
-        """Entities -> "entity_numeric" [E, 2K] and one label-ID array [E] per entity text field."""
+        """Entities -> "entity_numeric" [E, K] and one label-ID array [E] per entity text field."""
         numbers = np.zeros((len(entities), len(self.entity_numeric_keys)), dtype=np.float32)
-        present = np.zeros_like(numbers)
-        if len(entities) and len(self.entity_numeric_keys):
-            raw = self.entity_rows_raw(entities)
-            present = (~np.isnan(raw)).astype(np.float32)
-            numbers = np.clip((np.nan_to_num(raw) - self.entity_mean) / self.entity_std, -CLIP, CLIP) * present
+        if numbers.size:
+            numbers = np.clip((self.entity_rows_raw(entities) - self.entity_mean) / self.entity_std, -CLIP, CLIP)
 
-        label_ids = {key: np.zeros(len(entities), dtype=np.int64) for key in self.entity_label_ids}
+        label_ids = {key: np.zeros(len(entities), dtype=np.int16) for key in self.entity_label_ids}
         for i, entity in enumerate(entities):
             for key, ids in self.entity_label_ids.items():
                 label_ids[key][i] = ids.get(str(entity.get(key, "")), 0)
-        return {"entity_numeric": np.concatenate([numbers, present], axis=-1), **label_ids}
+        return {"entity_numeric": numbers, **label_ids}
 
 
 def find_layout(observations: list[dict[str, Any]]) -> dict[str, Any]:
@@ -228,39 +245,57 @@ def find_layout(observations: list[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def measure_scales(layout: ObservationEncoder, observations: Iterable[dict[str, Any]]) -> dict[str, list[float]]:
+def measure_scales(layout: ObservationEncoder, observations: Iterable[dict[str, Any]], mirror: bool) -> dict[str, list[float]]:
     """The mean and std of every fixed number and every entity number, measured on the unscaled inputs."""
-    fixed_rows, entity_rows = [], []
-    for obs in observations:
-        fixed_rows.append(layout.fixed_raw(obs))
-        if obs.get("entities") and layout.entity_numeric_keys:
-            entity_rows.append(layout.entity_rows_raw(obs["entities"]))
-    if not fixed_rows:
+    fixed, entity = ColumnScales(layout.fixed_names), ColumnScales(layout.entity_numeric_keys)
+    observations = iter(observations)
+    while piece := list(islice(observations, 1000)):
+        fixed.add(np.stack([layout.fixed_raw(obs) for obs in piece]))
+        if rows := [layout.entity_rows_raw(obs["entities"]) for obs in piece if obs.get("entities")]:
+            entity.add(np.concatenate(rows))
+    if not fixed.count.any():
         raise ValueError("no training observations to fit feature scales")
-
-    fixed_mean, fixed_std = column_scales(np.stack(fixed_rows))
-    if entity_rows:
-        entity_mean, entity_std = column_scales(np.concatenate(entity_rows), missing_is_nan=True)
-    else:
-        entity_mean, entity_std = [0.0] * len(layout.entity_numeric_keys), [1.0] * len(layout.entity_numeric_keys)
+    fixed_mean, fixed_std = fixed.result(mirror)
+    entity_mean, entity_std = entity.result(mirror)
     return {"fixed_mean": fixed_mean, "fixed_std": fixed_std, "entity_mean": entity_mean, "entity_std": entity_std}
 
 
-def column_scales(rows: np.ndarray, missing_is_nan: bool = False) -> tuple[list[float], list[float]]:
-    """Mean and std of each column, summed in float64 so a constant column's mean is exact.
+class ColumnScales:
+    """Mean and std of each column, from rows that arrive in pieces, so that they are never in memory all at once.
+    Summed in float64 so a constant column's mean is exact.
 
-    A column that never varied in training gets std = infinity, so it always encodes as 0. The network never
-    learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to ±CLIP.
+    NaN marks a missing value (an entity without that field), left out of that column's mean and std. Counting it as 0
+    would skew sparse fields: a beam_length present on 1% of entities would get a mean near 0 and every real beam
+    would clip to +CLIP."""
 
-    missing_is_nan: NaN marks a missing value (an entity without that field), left out of that column's mean and
-    std, as encode() leaves it out with the present flags. Counting it as 0 would skew sparse fields: a beam_length
-    present on 1% of entities would get a mean near 0 and every real beam would clip to +CLIP."""
-    rows = rows.astype(np.float64)
-    present = ~np.isnan(rows) if missing_is_nan else np.ones(rows.shape, dtype=bool)
-    count = present.sum(axis=0)
-    mean = np.where(present, rows, 0.0).sum(axis=0) / np.maximum(count, 1)
-    std = np.sqrt((np.where(present, rows - mean, 0.0) ** 2).sum(axis=0) / np.maximum(count, 1))
-    return mean.tolist(), np.where((std < 1e-4) | (count == 0), np.inf, std).tolist()
+    def __init__(self, names: list[str]):
+        self.names = names
+        self.count, self.mean, self.squares = np.zeros((3, len(names)))  # squares: summed squared distances from the mean
+
+    def add(self, rows: np.ndarray) -> None:
+        rows = rows.astype(np.float64)
+        present = ~np.isnan(rows)
+        count = present.sum(axis=0)
+        mean = np.where(present, rows, 0.0).sum(axis=0) / np.maximum(count, 1)
+        squares = (np.where(present, rows - mean, 0.0) ** 2).sum(axis=0)
+        # Join the piece with the rows before it (Chan's formula for two groups).
+        total, shift = self.count + count, mean - self.mean
+        self.squares += squares + shift ** 2 * self.count * count / np.maximum(total, 1)
+        self.mean += shift * count / np.maximum(total, 1)
+        self.count = total
+
+    def result(self, mirror: bool) -> tuple[list[float], list[float]]:
+        """(means, stds). A column that never varied in training gets std = infinity, so it always encodes as 0. The
+        network never learned what a change in it means, and dividing a play-time change by a ~0 std would slam it to
+        ±CLIP. mirror: as if every row were there a second time, flipped. The mean of x and its flipped copy is
+        the value it flips around, and the distance to that value adds to the spread."""
+        mean, variance = self.mean.copy(), self.squares / np.maximum(self.count, 1)
+        for i, name in enumerate(self.names):
+            if mirror and name in FLIPS_AROUND:
+                variance[i] += (mean[i] - FLIPS_AROUND[name]) ** 2
+                mean[i] = FLIPS_AROUND[name]
+        std = np.sqrt(variance)
+        return mean.tolist(), np.where((std < 1e-4) | (self.count == 0), np.inf, std).tolist()
 
 
 def is_number(value: Any) -> bool:
@@ -284,35 +319,3 @@ def encode_terrain(terrain: str) -> np.ndarray:
     if len(terrain) != TERRAIN_SIZE * TERRAIN_SIZE or set(terrain) - set("123456"):
         raise ValueError("observation has invalid terrain_33x33")
     return np.frombuffer(terrain.encode("ascii"), dtype=np.uint8) - ord("1")
-
-
-def mirror_observation(observation: dict[str, Any]) -> dict[str, Any]:
-    """The same moment flipped left to right, about the player's tile. Terraria plays the same both ways, so a
-    mirrored fight is a valid fight, and adding them doubles the data and cancels any left/right habit.
-    Every horizontal field the recorder writes is flipped here; a new one added to the mod must be added too."""
-    flipped = {**observation}
-    player = flipped["player"] = {**observation.get("player", {})}
-    if "vel_x" in player:
-        player["vel_x"] = -player["vel_x"]
-    if "frac_tile_x" in player:
-        player["frac_tile_x"] = 1.0 - player["frac_tile_x"]
-    combat = flipped["combat"] = {**observation.get("combat", {})}
-    if "selected_target_rel_x" in combat:
-        combat["selected_target_rel_x"] = -combat["selected_target_rel_x"]
-
-    flipped["entities"] = []
-    for entity in observation.get("entities", []):
-        entity = {**entity}
-        for key in ("rel_x", "vel_x", "rotation"):
-            if is_number(entity.get(key)):
-                # rotation: -r is exact for sprites drawn pointing up or down (most bosses and projectiles: Plantera,
-                # Eye of Cthulhu, velocity.ToRotation() + pi/2). ponytail: sprites drawn pointing right need
-                # pi - r instead; that needs a per-type table if it turns out to matter.
-                entity[key] = -entity[key]
-        flipped["entities"].append(entity)
-
-    terrain = observation.get("terrain_33x33", "")
-    if len(terrain) == TERRAIN_SIZE * TERRAIN_SIZE:  # reverse each row; an invalid string is left for encode to reject
-        flipped["terrain_33x33"] = "".join(terrain[i:i + TERRAIN_SIZE][::-1]
-                                           for i in range(0, len(terrain), TERRAIN_SIZE))
-    return flipped
