@@ -22,11 +22,12 @@ import sys
 import tempfile
 import time
 from collections.abc import Iterable
+from itertools import count, islice
 from multiprocessing import Pool
 from pathlib import Path
 
 import headless
-from check import check_dataset, read_moments  # first: it makes the files in model/ importable
+from check import BROKEN, check_dataset, read_moments  # first: it makes the files in model/ importable
 from headless import ROOT
 from recordings import read_episode
 
@@ -45,9 +46,9 @@ def say(text: str) -> None:
 
 
 def mod_code() -> list[Path]:
-    """The mod's own code, without what an IDE's build writes next to it (obj/ has the commit's hash in it)."""
+    """The mod's own code and its version, without what an IDE's build writes next to it (obj/ has the commit's hash in it)."""
     mod = ROOT / "mod"
-    return sorted(path for path in mod.rglob("*.cs") if path.relative_to(mod).parts[0] not in ("obj", "bin"))
+    return sorted(path for path in (mod / "build.txt", *mod.rglob("*.cs")) if path.relative_to(mod).parts[0] not in ("obj", "bin"))
 
 
 def fingerprint(recipe: dict) -> str:
@@ -65,9 +66,9 @@ def git_version() -> str:
 
 
 def fight_files(boss: str, recipe: dict, folder: Path, batch: int) -> dict[int, Path]:
-    """The batch's fights. Each has its own seed."""
-    seeds = [recipe["seed"] + batch * 10000 + i for i in range(recipe["fights"])]
-    return {seed: folder / f"{boss}_{'student' if batch else 'teacher'}_{seed:04d}.jsonl.gz" for seed in seeds}
+    """The batch's fights. Each has its own seed. Those of fights that were thrown away (make_batch) are skipped."""
+    files = ((seed, folder / f"{boss}_{'student' if batch else 'teacher'}_{seed:04d}.jsonl.gz") for seed in count(recipe["seed"] + batch * 10000))
+    return dict(islice(((seed, path) for seed, path in files if not Path(f"{path}.broken").exists()), recipe["fights"]))
 
 
 def play_fights(boss: str, recipe: dict, folder: Path, batch: int, student: Path | None, workers: int) -> list[Path]:
@@ -83,12 +84,22 @@ def play_fights(boss: str, recipe: dict, folder: Path, batch: int, student: Path
 
 def make_batch(boss: str, recipe: dict, folder: Path, batch: int, student: Path | None, workers: int) -> dict:
     kind = "student" if student else "teacher"
-    outputs = play_fights(boss, recipe, folder, batch, student, workers)
+    while True:
+        outputs = play_fights(boss, recipe, folder, batch, student, workers)
+        with Pool(workers) as pool:
+            faults = {path: error for path, (error, *_) in zip(outputs, pool.map(read_moments, [(path, 10 ** 9) for path in outputs])) if error}
+        if not faults:
+            break
+        # The game itself can break a number: when Skeletron Prime spins to exactly where the player is, it divides by 0. The same seed
+        # would break it again, so another one is played. Any other fault, or many of these, stops the run now, and not after hours of
+        # fights and students that trained on it.
+        if not all(error.endswith(BROKEN) for error in faults.values()) or len(faults) + len([*folder.glob("*.broken")]) > max(1, recipe["fights"] // 10):
+            raise SystemExit("FAILED:\n  " + "\n  ".join([*faults.values()][:20]))
+        for path, error in faults.items():
+            say(f"  thrown away, and another fight is played: {error}")
+            path.rename(f"{path}.broken")
     with Pool(workers) as pool:
         played = pool.map(read_result, outputs)
-        wrong = [error for error, *_ in pool.map(read_moments, [(path, 10 ** 9) for path in outputs]) if error]
-    if wrong:  # now, and not after hours of fights and students that trained on it
-        raise SystemExit("FAILED:\n  " + "\n  ".join(wrong[:20]))
     result = {"player": kind, "fights": len(outputs), "wins": sum(p["won"] for p in played), "moments": sum(p["moments"] for p in played),
               "hits_per_minute": round(sum(p["hits"] for p in played) / sum(p["minutes"] for p in played), 2),
               "sha256": hashlib.sha256("".join(p["sha256"] for p in played).encode()).hexdigest()[:16]}
@@ -193,6 +204,7 @@ def main() -> None:
     parser.add_argument("--quick", action="store_true", help="test every step in small, in a temporary folder")
     parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() - 2))
     args = parser.parse_args()
+    headless.claim()
     recipe = {**RECIPE, "fights": FIGHTS.get(args.boss, RECIPE["fights"])}
     recordings = sorted((ROOT / "data" / args.boss).glob("*.jsonl.gz"))
     if args.quick:

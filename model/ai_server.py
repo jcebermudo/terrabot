@@ -5,7 +5,7 @@ Protocol, over this process's standard input and output, one line per decision:
     mod -> python   {"seed": n} restarts the random choices from that seed; it gets no reply
     python -> mod   {"action": 0..8, "confidence": the model's probability of that action}
                     The action is the most likely move, or with --temperature above 0, a weighted random one that
-                    is held for a while (hold_or_pick).
+                    is held for a while (hold_or_pick). With NaN or infinity in the observation, it keeps its move.
                     or {"error": "..."}, after which the mod goes idle until the next reply
 Standard output carries only those replies; log messages go to standard error, which the mod writes to its log.
 Combat, aiming and healing stay in the mod; this only picks the move.
@@ -86,8 +86,8 @@ def answer(observation: dict, model, encoder, device, args, current: int | None,
            rng: np.random.Generator) -> tuple[int, float]:
     """One observation -> (move, the model's probability of that move). The most likely move, or with temperature
     above 0, the held or freshly drawn move from hold_or_pick."""
-    if has_bad_value(observation):  # training never saw these; the encoder would read them as 0
-        raise ValueError("observation has NaN or infinite values")
+    if has_bad_value(observation):  # the game itself broke a number. Training never saw these, and the encoder would read them as 0
+        return current or 0, 0.0  # keep the move, so that the fight goes on. generate.py throws such a fight away
     action, probabilities = predict_action(model, encoder, observation, device)
     if args.temperature > 0:
         action = hold_or_pick(probabilities, current, args.temperature, args.redraw, args.keep_ratio, rng)

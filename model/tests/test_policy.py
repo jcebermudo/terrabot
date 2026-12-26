@@ -11,7 +11,7 @@ import torch
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from encoder import TERRAIN_SIZE, ObservationEncoder, has_bad_value, mirror_observation
 from recordings import ACTION_LABELS, MIRROR_ACTION, Episode
-from ai_server import hold_or_pick, pick_move
+from ai_server import answer, hold_or_pick, pick_move
 from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, run_epoch, soft_targets
 
 obs = {
@@ -137,4 +137,7 @@ assert np.abs(draws - p).max() < 0.02, "temperature 1 must follow the model's od
 assert pick_move(p, 1e-3, rng) == 1, "a tiny temperature picks the top move"
 assert hold_or_pick(p, 2, 1.0, 0.0, 0.4, rng) == 2, "keeps a move at least 0.4x as likely as the top one"
 assert hold_or_pick(p, 0, 1e-3, 0.0, 0.4, rng) == 1, "drops a move that became unlikely"
+nan = {"player": {"vel_x": "NaN"}}
+assert answer(nan, None, None, None, None, 5, rng) == (5, 0.0), "a broken number in the game: keeps its move"
+assert answer(nan, None, None, None, None, None, rng) == (0, 0.0), "and stands still if it had none"
 print("policy ok")

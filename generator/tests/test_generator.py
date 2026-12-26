@@ -2,6 +2,7 @@
 Run: model/.venv/bin/python generator/tests/test_generator.py"""
 import contextlib
 import copy
+import gzip
 import io
 import json
 import os
@@ -107,6 +108,79 @@ def test_grades():
             assert words in check.read_moments((Path("fight"), 1))[0], words
 
 
+def test_unreadable(fight):
+    """A damaged file must give a message, and not stop the check of all the others."""
+    def fault(change, moments):
+        broken = [{**step, "observation": copy.deepcopy(step["observation"])} for step in fight.steps]
+        for step in broken[10:10 + moments]:
+            change(step["observation"])
+        with patch.object(check, "read_episode", lambda path: SimpleNamespace(steps=broken, metadata=fight.metadata, summary=fight.summary)):
+            return check.read_moments((Path("fight"), 1))[0]
+
+    assert fault(lambda o: None, 0) is None
+    assert fault(lambda o: o["player"].pop("vel_x"), 1) == "fight: a moment has no 'vel_x'"
+    assert "cannot reshape" in fault(lambda o: o.update(terrain_33x33="222"), 1)
+
+
+def test_broken_number(fight, folder):
+    """The game itself can break a number. Such a fight is thrown away and another one is played, but only a few times."""
+    rows = [fight.metadata, *copy.deepcopy(fight.steps), fight.summary]
+    for step in rows[1:len(rows) // 2]:
+        step["observation"]["player"]["vel_x"] = "NaN"
+    file = folder / "nan.jsonl.gz"
+    with gzip.open(file, "wt") as stream:
+        stream.write("\n".join(map(json.dumps, rows)))
+    assert check.read_moments((file, 1))[0].endswith(check.BROKEN), "the message must be the one that make_batch knows"
+
+    def batch(name, faults, fights=20):
+        """A batch in which these seeds have a fault: (the batch's result, the seeds in the dataset, those thrown away)."""
+        output = folder / name / BOSS
+        output.mkdir(parents=True, exist_ok=True)
+        recipe, seed_of = {"seed": 0, "fights": fights}, lambda path: int(path.name.split("_")[-1].split(".")[0])
+
+        def run_all(jobs, workers, quiet):
+            for _, boss, seed, into in jobs:
+                (into / boss / f"{boss}_teacher_{seed:04d}.jsonl.gz").touch()
+            return True
+
+        with patch.multiple(generate, Pool=OneProcess, read_moments=lambda job: (faults.get(seed_of(job[0])), [], 0, set()), read_result=lambda path: {
+                "won": True, "moments": 1, "minutes": 1, "hits": 0, "sha256": ""}), patch.object(headless, "run_all", run_all):
+            try:
+                result = generate.make_batch(BOSS, recipe, output, 0, None, 1)["fights"]
+            except SystemExit as stop:
+                result = str(stop)
+        return result, *([seed_of(path) for path in sorted(output.glob(f"*{end}"))] for end in ("gz", "broken"))
+
+    broken = f"3 moments have {check.BROKEN}"
+    assert batch("none", {}) == (20, [*range(20)], [])
+    for again in range(2):  # the second time as after a stop: nothing is played twice
+        assert batch("two", {1: broken, 20: broken}) == (20, [0, *range(2, 20), 21], [1, 20]), "also when the new fight is broken"
+    assert "FAILED" in batch("many", {1: broken, 2: broken, 3: broken})[0], "a fault in the mod must not go on forever"
+    assert "impossible health" in batch("other", {1: broken, 2: "impossible health"})[0], "only broken numbers are the game's fault"
+
+
+def test_one_command(folder):
+    """A second command must stop before it deletes something of the first."""
+    with patch.object(headless, "HOME", folder / "home"), patch.object(generate, "generate", lambda *_: made.append("a dataset")), \
+            patch.object(headless, "run_all", lambda *_: made.append("a fight")), patch.object(headless, "play_with_window", lambda *_: True):
+        made = []
+        headless.claim()
+        (folder / "home/window").mkdir()
+        for program, arguments in ((generate, [BOSS]), (headless, ["window", BOSS])):
+            with patch.object(sys, "argv", ["program", *arguments]):
+                try:
+                    program.main()
+                    raise AssertionError("two commands must not run at the same time")
+                except SystemExit as stop:
+                    assert "still running" in str(stop)
+        assert made == [] and (folder / "home/window").exists()
+        headless.lock.close()
+        with patch.object(sys, "argv", ["program", BOSS]):
+            generate.main()
+        assert made == ["a dataset"], "after the first command ends, the next one runs"
+        headless.lock.close()
+
+
 def test_impossible(fight):
     """One fault for each rule, put into a real fight. Each must be found, and the fight without a fault must pass."""
     actions = [step["action_executed"] for step in fight.steps]
@@ -156,6 +230,7 @@ def test_impossible(fight):
     assert "the moves don't fit the ticks" in found(moves=lambda moves: moves[:3])
     assert "the moves don't fit the ticks" in found(played=lambda moves: (moves[0] + 1) % 9)
     assert "moves to the left push to the right" in found(moves=lambda moves: [MIRROR_ACTION[move] for move in moves])
+    assert "moves to the left push to the right" not in found(lambda o, i: o["player"].update(vel_x=0)), "a student that only runs into walls"
 
 
 def test_game(folder):
@@ -208,6 +283,11 @@ def test_world_copy(folder):
                 os.utime(file, (len(text), 1 if text == "old" else 2))
             headless.build()
             assert (folder / "home/Worlds/a.wld").read_text() == (folder / "home/Worlds/a.twld").read_text() == text
+        link = folder / "home/ModSources" / headless.MOD_NAME
+        link.unlink()
+        link.symlink_to(folder)  # as after copying the repo to another folder
+        headless.build()
+        assert link.resolve() == (headless.ROOT / "mod").resolve(), "the mod must come from this repo"
 
 
 def test_format(fight):
@@ -233,13 +313,13 @@ def test_format(fight):
 
 def test_fingerprint(folder):
     """A change to the mod, the game or the world counts. What an IDE's build writes into mod/obj/ doesn't."""
-    for name in ("mod/Teacher.cs", "mod/obj/Debug/AssemblyInfo.cs", "mod/bin/A.cs", "game/tModLoader.dll", "a.wld", "a.twld",
+    for name in ("mod/Teacher.cs", "mod/build.txt", "mod/obj/Debug/AssemblyInfo.cs", "mod/bin/A.cs", "game/tModLoader.dll", "a.wld", "a.twld",
                  "generator/generate.py", "generator/headless.py", *("model/" + name for name in generate.MODEL_FILES)):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("old")
     with patch.object(generate, "ROOT", folder), patch.multiple(headless, WORLD=folder / "a.wld", find_tml=lambda: folder / "game"):
         before = generate.fingerprint(generate.RECIPE)
-        for name, counts in (("mod/obj/Debug/AssemblyInfo.cs", False), ("mod/bin/A.cs", False), ("mod/Teacher.cs", True),
+        for name, counts in (("mod/obj/Debug/AssemblyInfo.cs", False), ("mod/bin/A.cs", False), ("mod/Teacher.cs", True), ("mod/build.txt", True),
                              ("game/tModLoader.dll", True), ("a.twld", True)):
             (folder / name).write_text("new")
             assert (generate.fingerprint(generate.RECIPE) != before) == counts, name
@@ -301,9 +381,10 @@ if __name__ == "__main__":
     recording = lambda boss: read_episode(sorted((generate.ROOT / "data" / boss).glob("*.jsonl.gz"))[0])
     moments = [step["observation"] for step in recording(BOSS).steps[1::40]]
     test_impossible(recording("eye-of-cthulhu"))
+    test_unreadable(recording("eye-of-cthulhu"))
     test_grades()
     test_format(recording("eye-of-cthulhu"))
-    for test in (lambda folder: test_dataset_check(moments, folder), test_game, test_world_copy, test_fingerprint, test_stops):
+    for test in (lambda folder: test_dataset_check(moments, folder), lambda folder: test_broken_number(recording(BOSS), folder), test_one_command, test_game, test_world_copy, test_fingerprint, test_stops):
         with tempfile.TemporaryDirectory() as temporary:
             test(Path(temporary))
     print("generator ok")

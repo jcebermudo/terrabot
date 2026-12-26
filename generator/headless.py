@@ -14,6 +14,7 @@ worlds/classic/. macOS only so far.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import filecmp
 import json
 import os
@@ -85,7 +86,8 @@ def build() -> None:
     for name in ("Mods", "ModSources", "Worlds"):
         (HOME / name).mkdir(parents=True, exist_ok=True)
     source = HOME / "ModSources" / MOD_NAME
-    if not source.is_symlink():
+    if source.resolve() != (ROOT / "mod").resolve():  # not there yet, or from before the repo was copied or moved
+        source.unlink(missing_ok=True)
         source.symlink_to(ROOT / "mod")  # the mod also finds the repo, for the student and the reports, through this link
     for file in (WORLD, WORLD.with_suffix(".twld")):
         copy = HOME / "Worlds" / file.name
@@ -132,10 +134,28 @@ def run(jobs: deque[tuple], slot: int, quiet: bool = False) -> bool:
     return good
 
 
-def run_all(jobs: list[tuple], at_once: int, quiet: bool = False) -> bool:
-    """Build the mod and run the jobs. After one fails, no new ones start."""
+def claim() -> None:
+    """Only one command at a time, because they share HOME. Call this before anything is deleted there or in a dataset. The lock goes
+    when this program ends, also after a crash."""
+    global lock
+    HOME.mkdir(parents=True, exist_ok=True)
+    file = (HOME / "lock").open("w")
+    try:
+        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit(f"Another command is still running and uses {HOME}. Wait for it, or stop it.") from None
+    lock = file
+    check_no_games()
+
+
+def check_no_games() -> None:
     if games := subprocess.run(["pgrep", "-f", f"tModLoader.dll .*-tmlsavedirectory {HOME}"], capture_output=True, text=True).stdout.split():
         raise SystemExit(f"Another command is still running games in {HOME}. Wait for it, or stop its games: kill -9 {' '.join(games)}")
+
+
+def run_all(jobs: list[tuple], at_once: int, quiet: bool = False) -> bool:
+    """Build the mod and run the jobs. After one fails, no new ones start."""
+    check_no_games()
     build()
     games, left = min(at_once, len(jobs)), deque(jobs)
     with ThreadPoolExecutor(games) as pool:
@@ -154,6 +174,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.what == "evaluate" and not (args.model and args.model.is_file()):
         parser.error("evaluate needs --model and the student's .pt file")
+    claim()
     arenas = json.loads((WORLD.parent / "arenas_manifest.json").read_text())["arenas"]
     every = [name.lower().replace(" ", "-") for arena in arenas for name in arena["bosses"]]
     jobs = []

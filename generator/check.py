@@ -31,19 +31,23 @@ ALIVE = {f"player.{key}" for key in ("vel_x", "vel_y", "frac_tile_x", "frac_tile
     *(f"entity.{key}" for key in ("rel_x", "rel_y", "vel_x", "vel_y", "hp_fraction", "attack_state_timer", "rotation_sin"))}
 
 
+BROKEN = "NaN or infinite values"  # what a fight's fault ends with when a number in it is broken, here and in recordings.py
+
+
 def read_moments(job: tuple[Path, int]) -> tuple[str | None, list[dict], int, set[tuple[str, str]]]:
     """(what is wrong with the file, every n-th observation, steps in it, every label of an enemy in all of them)."""
     path, every = job
     try:
         fight = read_episode(path)
         steps = fight.steps
+        wrong = grade_faults(fight) or "; ".join(impossible(steps, fight.metadata["boss"], fight.summary["outcome"] == "victory"))
+        if not wrong:
+            return None, [step["observation"] for step in steps[::every]], len(steps), labels_of([step["observation"] for step in steps])
+    except KeyError as error:
+        wrong = f"a moment has no {error}"
     except Exception as error:
-        return f"{path.name}: {error}", [], 0, set()
-    if wrong := grade_faults(fight):
-        return f"{path.name}: {wrong}", [], 0, set()
-    if wrong := impossible(steps, fight.metadata["boss"], fight.summary["outcome"] == "victory"):
-        return f"{path.name}: {'; '.join(wrong)}", [], 0, set()
-    return None, [step["observation"] for step in steps[::every]], len(steps), labels_of([step["observation"] for step in steps])
+        wrong = str(error)
+    return f"{path.name}: {wrong}", [], 0, set()
 
 
 def grade_faults(fight: Episode) -> str | None:
@@ -51,7 +55,7 @@ def grade_faults(fight: Episode) -> str | None:
     if not fight.metadata.get("simulated"):
         return None
     if fight.bad_value_steps:
-        return f"{fight.bad_value_steps} moments have NaN or infinite values"
+        return f"{fight.bad_value_steps} moments have {BROKEN}"
     for step in fight.steps:
         odds = [float(value) for value in step.get("move_odds", ())]
         if not (len(odds) == 9 and abs(sum(odds) - 1) <= 0.003 and min(odds) >= 0):  # or "NaN"
@@ -181,7 +185,7 @@ def move_faults(steps: list[dict], ticks: np.ndarray) -> list[str]:
         wrong.append("the moves don't fit the ticks")
     # The speed after four moves to one side, and not its change: someone who already runs at full speed gets no faster.
     left, right = ([after for step, after in zip(steps, speed[1:]) if {move % 3 for move in step["moves"]} == {side}] for side in (1, 2))
-    if min(len(left), len(right)) >= FEW and np.median(left) >= np.median(right):
+    if min(len(left), len(right)) >= FEW and np.median(left) > np.median(right):  # both are 0 for a student that only runs into walls
         wrong.append("moves to the left push to the right")
     return wrong
 

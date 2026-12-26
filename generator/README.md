@@ -331,7 +331,7 @@ The student reads everything except the fields marked "not read". Those are only
 `check.py` stops the run if one of these is not true:
 
 - Every line is there, in this order, and the ticks go up by 12.
-- No field that the student reads is missing or not a number.
+- No field that the student reads is missing or not a number. The game itself can break a number, for example when Skeletron Prime spins to exactly where the player is and it divides by 0. Then the fight is thrown away and another one is played: its file gets the ending `.broken`, which no training reads. The run stops if a dataset loses more fights that way than a tenth of one batch.
 - The 9 odds are there in every moment, none is below 0, and they add up to 1.
 - In a teacher's fight, the move that was played has at least 80% of the best move's odds.
 - `moves` fits `action_executed` and the ticks.
@@ -523,7 +523,7 @@ python generator/generate.py eater-of-worlds                                    
 python model/train_behavioral_cloning.py --recordings data-generated/eater-of-worlds data-generated/eye-of-cthulhu --all-fights --output model/checkpoints/NAME.pt
 ```
 
-Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Run one command at a time, because they share that folder.
+Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Only one command can run at a time, because they share that folder. A second one stops right away.
 
 If a run of `generate.py` stops, the same command picks up where it left off, as long as the mod, the trainer, the world and tModLoader are the same as before. `data-generated/<boss>/run/run.json` records the settings, code version, recordings, and the wins and hits per minute of each batch. Two full runs differ a little, because GPU training isn't exactly repeatable.
 
