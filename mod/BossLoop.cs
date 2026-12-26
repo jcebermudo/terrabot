@@ -139,7 +139,9 @@ namespace TerrabotStateTracker
 			Enabled = false;
 			preset = null;
 			pause = 0;
-			endTick = -AftermathTicks; // the tick counter can start over with the next world
+			// The tick counter starts over with the next world.
+			endTick = -AftermathTicks;
+			BossKills.LastKillTick = BossKills.Never;
 		}
 	}
 }

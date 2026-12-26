@@ -91,7 +91,7 @@ The dataset only counts as finished if it passes these checks. The first one als
 
 1. Nothing in it may be impossible in a real fight. Every saved moment is compared with the ones around it. For example, everything must move as far as its speed says, the boss's health must go from full to nothing in a won fight, the player must stand on something when it is on the ground, and moves to the left must push to the left. All the rules are in `check.py`. No value that every fight changes may be stuck.
 2. The first fight of each batch is played again with the same moves, but without the teacher. Every saved number must be what the game has at that moment. This shows that the teacher's playing ahead didn't change the fight or what was saved.
-3. If there are recordings of a human in `data/<boss>/`, the dataset must look like them. They aren't used for training. The Corruption flag is left out: Corruption had spread into the Eye of Cthulhu's arena when it was recorded, and the dataset's world is as it was built.
+3. If there are recordings of a human in `data/<boss>/`, the dataset must look like them. They aren't used for training. A recording with an impossible value is left out, with a warning. The Corruption flag is left out: Corruption had spread into the Eye of Cthulhu's arena when it was recorded, and the dataset's world is as it was built.
 
 The body and tail of worms, the Wall of Flesh's eyes and the Moon Lord's head are saved with a speed of 0, because the game moves them without one. A few others move differently from their speed at times, such as the Moon Lord's hands (`OWN_WAY` in `check.py`). All positions are right.
 

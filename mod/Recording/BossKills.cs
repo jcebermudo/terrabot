@@ -27,7 +27,8 @@ namespace TerrabotStateTracker
 		};
 
 		/// <summary>The game tick when an NPC from any boss's list was last killed (not despawned).</summary>
-		public static long LastKillTick { get; private set; } = -1000;
+		public static long LastKillTick { get; internal set; } = Never;
+		internal const long Never = -1000;
 
 		public static bool IsKnown(string boss) => MustDie.ContainsKey(boss);
 

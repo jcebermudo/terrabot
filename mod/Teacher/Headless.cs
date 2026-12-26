@@ -105,7 +105,6 @@ namespace TerrabotStateTracker
 		static void Start()
 		{
 			(Move, Repeatable, Teacher.LastPlan, AutoCombat.Target, AutoCombat.Enabled) = (0, false, null, null, false); // from the last fight
-			TickCount += 3600 - TickCount % 3600; // things are remembered by tick, so it never goes back; a whole minute, so that every fight starts the same
 			ResetWorldDice();
 			updateWorld = typeof(Main).GetMethod("DoUpdateInWorld", BindingFlags.NonPublic | BindingFlags.Instance)
 				.CreateDelegate<Action<Stopwatch>>(Main.instance);

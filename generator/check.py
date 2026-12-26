@@ -191,6 +191,8 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
         made = pool.map(read_moments, [(path, 40) for path in sorted(folder.glob("*.jsonl.gz"))], chunksize=4)
         real = pool.map(read_moments, [(path, 40) for path in recordings], chunksize=1)
     problems = [error for error, *_ in made if error]
+    for error in (error for error, *_ in real if error):
+        print(f"  WARNING this recording is left out: {error}")
     print(f"  {len(made)} fights, {sum(count for _, _, count, _ in made):,} moments")
     generated, recorded = ([o for _, some, *_ in part for o in some] for part in (made, real))
     if generated:
@@ -199,7 +201,7 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
         changing = {name for name, std in stds if np.isfinite(std)}
         problems += [f"{name} never changes or isn't there" for name in sorted(ALIVE - changing)]
     if not recorded or not generated:
-        print("  No recordings of this boss, so the dataset isn't compared with a human's fights")
+        print("  No usable recordings of this boss, so the dataset isn't compared with a human's fights")
         return problems
 
     # The student scales each number by its spread in the training data and reads a number that never changes as 0. So a

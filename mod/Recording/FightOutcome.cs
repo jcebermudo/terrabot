@@ -26,8 +26,7 @@ namespace TerrabotStateTracker
 				return Main.GameUpdateCount - startTick > BossWaitTicks ? Stopped : null;
 
 			bool bossAlive = BossKills.AnyAlive(boss);
-			long sinceKill = Main.GameUpdateCount - BossKills.LastKillTick;
-			bool justKilled = sinceKill >= 0 && sinceKill <= KillWindowTicks; // negative: a kill in a world loaded earlier, as the counter restarts
+			bool justKilled = Main.GameUpdateCount - BossKills.LastKillTick <= KillWindowTicks;
 			if (!bossAlive && justKilled)
 				return Victory; // also when the player died on the same tick: player_died in the summary says so
 			if (player.dead)

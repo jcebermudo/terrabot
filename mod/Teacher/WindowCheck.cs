@@ -110,6 +110,8 @@ namespace TerrabotStateTracker
 			if (!Fighting || trace == null)
 				return;
 			trace.Add(Main.LocalPlayer);
+			if (Window && trace.Ticks % 3600 == 0)
+				Say($"{preset.Name}: {trace.Ticks} ticks played"); // headless.py closes a window that says nothing for 3 minutes
 			trace.Outcome = FightOutcome.Check(BossSeen(), start + FastCheck.SettleTicks, Recorder.BossId(preset), Main.LocalPlayer);
 			if (trace.Outcome == null && trace.Ticks >= LongestFight)
 				trace.Outcome = Evaluation.Timeout;

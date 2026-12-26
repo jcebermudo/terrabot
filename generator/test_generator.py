@@ -67,6 +67,11 @@ def test_dataset_check(observations, folder):
     assert any(problem.startswith("entity.npc:13: 0 in") for problem in problems(renamed)), "the dataset has no heads"
     assert "entity.entity_subtype: the dataset never has npc:13" in problems(renamed)
 
+    broken = lambda job: (None, observations, 1, set()) if job[0].parent == folder else ("recording: impossible", [], 0, set())
+    with patch.object(check, "Pool", OneProcess), patch.object(check, "read_moments", broken), contextlib.redirect_stdout(io.StringIO()) as said:
+        check.check_dataset(folder, [Path("recording")], 1)
+    assert "left out: recording: impossible" in said.getvalue(), "a recording must not go missing without a word"
+
     with patch.object(check, "Pool", OneProcess):  # the empty file can't be read, also when there is nothing to compare it with
         assert len(check.check_dataset(folder, [], 1)) == 1
     for odds in (["NaN"] * 9, [0.5] * 9, [1.0]):
