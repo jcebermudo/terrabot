@@ -33,10 +33,7 @@ from recordings import read_episode
 
 # fights: per batch. Batch 0 is the teacher's. Then each round trains a student, for so many epochs, and lets it play one more.
 # wins: the part of batch 0 that the teacher must win, or it isn't good enough to learn from.
-RECIPE = {"fights": 40, "wins": 0.5, "rounds": 4, "epochs": 12, "seed": 0}
-# Shorter fights, so it takes more of them to make as many moments: about 40,000 per batch.
-FIGHTS = {"eye-of-cthulhu": 80, "skeletron": 100, "wall-of-flesh": 140, "the-twins": 50, "the-destroyer": 60, "skeletron-prime": 50,
-          "plantera": 50, "golem": 80, "lunatic-cultist": 60, "moon-lord": 50}
+RECIPE = {"fights": 80, "wins": 0.5, "rounds": 4, "epochs": 12, "seed": 0}
 QUICK = {"fights": 8, "wins": 0, "rounds": 1, "epochs": 1}  # 8 fights are too few to judge the teacher by
 MODEL_FILES = ("ai_server.py", "encoder.py", "policy.py", "recordings.py", "train_behavioral_cloning.py")
 
@@ -206,14 +203,13 @@ def main() -> None:
     args = parser.parse_args()
     headless.claim()
     headless.make_world()
-    recipe = {**RECIPE, "fights": FIGHTS.get(args.boss, RECIPE["fights"])}
     recordings = sorted((ROOT / "data" / args.boss).glob("*.jsonl.gz"))
     if args.quick:
         with tempfile.TemporaryDirectory() as temporary:
-            generate(args.boss, {**recipe, **QUICK}, recordings, Path(temporary) / args.boss, args.workers)
+            generate(args.boss, {**RECIPE, **QUICK}, recordings, Path(temporary) / args.boss, args.workers)
         return
     folder = args.output.resolve() / args.boss
-    generate(args.boss, recipe, recordings, folder, args.workers)
+    generate(args.boss, RECIPE, recordings, folder, args.workers)
     print(f"\nTrain on it, with other bosses' folders added as you like:\n  python model/train_behavioral_cloning.py "
           f"--recordings {folder} --all-fights --output model/checkpoints/NAME.pt")
 

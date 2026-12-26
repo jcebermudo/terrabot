@@ -182,7 +182,7 @@ When the boss is underground and no move can change that, every plan loses the s
 
 ## How the pipeline works
 
-`generate.py` makes the dataset for one boss, in 5 batches of fights. With the Eye of Cthulhu as an example:
+`generate.py` makes the dataset for one boss, in 5 batches of 80 fights:
 
 | Batch | Who plays | Fights | Fights in the dataset afterwards |
 |---|---|---|---|
@@ -257,23 +257,23 @@ The fights start at any time of day, unless the boss needs the night. The first 
 
 ### How many fights, and how long
 
-A boss with short fights gets more of them, so that every dataset has 100,000 to 250,000 moments (`FIGHTS` in `generate.py`):
+Every boss gets 400 fights, 80 per batch (`RECIPE` in `generate.py`). A boss with longer fights gets more moments from them:
 
-| Boss | Teacher's fights | Students' fights | All fights | Saved moments | Time |
-|---|---|---|---|---|---|
-| Eye of Cthulhu | 80 | 4 x 80 | 400 | 170,000 | 20 minutes |
-| Skeletron | 100 | 4 x 100 | 500 | 190,000 | 25 minutes |
-| Plantera | 50 | 4 x 50 | 250 | 160,000 | 45 minutes |
-| Golem | 80 | 4 x 80 | 400 | 190,000 | 55 minutes |
-| The Twins | 50 | 4 x 50 | 250 | 120,000 | 1 h 5 min |
-| Lunatic Cultist | 60 | 4 x 60 | 300 | 120,000 | 1 h 5 min |
-| Wall of Flesh | 140 | 4 x 140 | 700 | 210,000 | 1 h 15 min |
-| Skeletron Prime | 50 | 4 x 50 | 250 | 210,000 | 1 h 20 min |
-| Eater of Worlds | 40 | 4 x 40 | 200 | 220,000 | 1 h 30 min |
-| Moon Lord | 50 | 4 x 50 | 250 | 160,000 | 2 h 20 min |
-| The Destroyer | 60 | 4 x 60 | 300 | 190,000 | 4 h 10 min |
+| Boss | Saved moments | Time |
+|---|---|---|
+| Eye of Cthulhu | 160,000 | 20 minutes |
+| Skeletron | 160,000 | 20 minutes |
+| Wall of Flesh | 120,000 | 45 minutes |
+| Golem | 190,000 | 55 minutes |
+| Plantera | 260,000 | 1 h 10 min |
+| Lunatic Cultist | 160,000 | 1 h 25 min |
+| The Twins | 190,000 | 1 h 45 min |
+| Skeletron Prime | 340,000 | 2 h 10 min |
+| Eater of Worlds | 440,000 | 3 hours |
+| Moon Lord | 260,000 | 3 h 45 min |
+| The Destroyer | 250,000 | 5 h 35 min |
 
-The moments and times are estimates from the test fights under "Results", on an M5 Mac with 8 games at once. No whole run has been done yet. Training the 4 students comes on top; it took 13 and 23 minutes with the earlier pipeline.
+The moments and times are estimates from test fights, on an M5 Mac with 8 games at once. Training the 4 students comes on top; it took 13 and 23 minutes with the earlier pipeline.
 
 The Destroyer is slow because the game moves its 82 parts and their probes one by one. If nobody needs the Mac meanwhile, `--workers 10` plays about 10% faster. More than that is slower.
 
