@@ -23,6 +23,9 @@ OWN_WAY = {*(f"npc:{kind}" for kind in (14, 15, 118, 119, 135, 136, 455, 456, 45
 # Parts that needn't die, so they don't count in the boss's health: Skeletron's hands, The Hungry, Skeletron Prime's arms, Golem's
 # fists and free head, Plantera's hooks and tentacles, the Cultist's clones, the Moon Lord's free eyes.
 OPTIONAL = {f"npc:{kind}" for kind in (36, 115, 116, 128, 129, 130, 131, 247, 248, 249, 263, 264, 440, 400)}
+# At night stars fall from the sky, and one does up to 1,150 damage to a boss. For these two that is this share of their full health
+# (4,400 and 2,800), so a star can kill them while they still have that much left. The others have more health, or no sky above them.
+STAR = {"skeletron": 0.26, "eye-of-cthulhu": 0.41}
 # Some recordings of arena A were made after Corruption had spread to it. The dataset's world is as it was built.
 SPREAD = "environment.active_biome_flags=ZoneCorrupt"
 # What no fight can go without. If one of these never changes in a dataset, it is stuck.
@@ -121,7 +124,7 @@ def boss_faults(seen: list[dict], boss: str, won: bool) -> list[str]:
             wrong.append("the target isn't where the enemy aimed at is")
             break
     health = column(seen, "encounter", "encounter_hp_fraction")
-    if health[0] < 0.9 or won and health[-1] > 0.1 or np.diff(health).max(initial=0) > 0.05:
+    if health[0] < 0.9 or won and health[-1] > max(0.1, STAR.get(boss, 0)) or np.diff(health).max(initial=0) > 0.05:
         wrong.append(f"the boss's health starts at {health[0]:.0%}, ends at {health[-1]:.0%} and rises by up to {np.diff(health).max(initial=0):.0%}")
     # Each time a part that must die lost health: did the boss's fall too? The mod adds it up a tick before the last shots land,
     # so it may show one moment later.

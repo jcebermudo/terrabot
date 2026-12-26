@@ -251,6 +251,11 @@ def test_impossible(fight):
             (tiles(np.transpose), "of the tiles change"), (tiles(np.fliplr), "of the tiles change"),
             (tiles(lambda grid: np.roll(grid, -5, axis=0)), "a tile that is saved as empty")):
         assert any(words in wrong for wrong in found(change)), f"not found: {words}, but {found(change)}"
+    # A falling star may kill the Eye of Cthulhu when it has up to 41% left. A win with more left is no win.
+    seen = [step["observation"] for step in steps]
+    until = lambda left: [o for o in seen if o["encounter"]["encounter_hp_fraction"] > left]
+    assert check.boss_faults(until(0.35), fight.metadata["boss"], True) == []
+    assert "ends at 4" in check.boss_faults(until(0.45), fight.metadata["boss"], True)[0]
     assert "the moves don't fit the ticks" in found(moves=lambda moves: moves[:3])
     assert "the moves don't fit the ticks" in found(played=lambda moves: (moves[0] + 1) % 9)
     assert "moves to the left push to the right" in found(moves=lambda moves: [MIRROR_ACTION[move] for move in moves])
