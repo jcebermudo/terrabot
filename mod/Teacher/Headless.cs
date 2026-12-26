@@ -128,9 +128,10 @@ namespace TerrabotStateTracker
 		internal static void ResetWorldDice()
 		{
 			WorldGen._genRand = null; // the dice of plants and tiles: starts again from the world's seed
-			// Left over from the last fight, these two would roll the dice at other moments.
+			// Left over from the last fight, these would roll the dice at other moments.
 			NoSpawnCycle(null) = false;
 			Main.checkForSpawns = 0;
+			Star.starfallBoost = 1f; // how many falling stars; the game draws it again at every nightfall
 		}
 
 		internal static Player NewPlayer() => new() { name = "Teacher", whoAmI = 0, active = true,

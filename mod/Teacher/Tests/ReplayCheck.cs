@@ -7,7 +7,7 @@ using static TerrabotStateTracker.HeadlessJobs;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>Is a saved fight what really happened? generate.py runs this at the end, for the last fight of each batch.</summary>
+	/// <summary>Is a saved fight what really happened? generate.py runs this at the end, for every fight.</summary>
 	static class ReplayCheck
 	{
 		/// <summary>Plays a saved fight again with the same moves and dice, but without the teacher or a student. Every saved number

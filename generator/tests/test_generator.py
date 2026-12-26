@@ -372,7 +372,7 @@ def test_stops(folder):
             return {"wins": 0 if student else wins, "fights": 4}
 
         def run_all(jobs, workers, quiet):
-            assert [(job, seed) for job, _, seed, _ in jobs] == [("replay", 3), ("replay", 10003)], "the last fight of each batch"
+            assert [(job, seed) for job, _, seed, _ in jobs] == [("replay", seed) for seed in (10003, 10002, 10001, 10000, 3, 2, 1, 0)], "every fight, the last one first"
             return same
 
         with patch.multiple(generate, fingerprint=lambda *_: code[0], make_batch=make_batch, check_dataset=lambda *_: list(problems),
