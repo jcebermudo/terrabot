@@ -1,39 +1,31 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.IO;
-using System.IO.Compression;
 using System.Linq;
-using System.Reflection;
-using System.Text.Json;
 using Microsoft.Xna.Framework;
-using MonoMod.Cil;
-using MonoMod.RuntimeDetour;
 using Terraria;
 using Terraria.ID;
-using Terraria.Utilities;
 
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// What a run without a window can do (generator/headless.py starts them):
+	/// What a run without a window can do (generator/headless.py starts them). The tests are in Tests/:
 	///   fight BOSS SEED               the teacher plays a fight
 	///   mistakes BOSS SEED            the same with mistakes on purpose: can the teacher get out of trouble, as it tells students to?
 	///   make BOSS SEED FOLDER [PT]    a fight for a dataset, with the teacher's grades: the teacher plays, or the student in PT
-	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number
+	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number (ReplayCheck)
 	///   window BOSS SEED FILE         the teacher plays a fight that a game with a window then plays again (WindowCheck)
 	///   evaluate BOSS PT              the panel's Evaluate button with the student in PT, and its report
-	///   same, exact, leaks BOSS [N]   checks that playing ahead is right
-	///   grading BOSS                  checks the points of the penalties
+	///   same, exact, leaks BOSS [N]   checks that playing ahead is right (TeacherChecks)
+	///   grading BOSS                  checks the points of the penalties (TeacherChecks)
 	/// </summary>
 	static class HeadlessJobs
 	{
-		static Player player => Main.LocalPlayer;
-		static bool BossAlive => Main.npc.Any(n => n.active && TargetPicker.IsBossPart(n));
-		static int BossHealth => Main.npc.Where(n => n.active && TargetPicker.IsBossPart(n)).Sum(n => n.life);
-		static readonly Random pick = new(1);
+		internal static Player player => Main.LocalPlayer;
+		internal static bool BossAlive => Main.npc.Any(n => n.active && TargetPicker.IsBossPart(n));
+		internal static int BossHealth => Main.npc.Where(n => n.active && TargetPicker.IsBossPart(n)).Sum(n => n.life);
 
-		static void Say(string text) => Console.WriteLine("T " + text);
+		internal static void Say(string text) => Console.WriteLine("T " + text);
 
 		public static void Run(string[] job)
 		{
@@ -48,7 +40,7 @@ namespace TerrabotStateTracker
 				return;
 			}
 			if (job[0] == "replay") {
-				Replay(preset, number, job[3]);
+				ReplayCheck.Replay(preset, number, job[3]);
 				return;
 			}
 			if (job[0] == "window") {
@@ -62,10 +54,10 @@ namespace TerrabotStateTracker
 			BossLoadouts.Apply(preset);
 			for (int i = 0; i < 180; i++) Headless.Tick();
 			switch (job[0]) {
-				case "same": Same(number); break;
-				case "exact": Exact(number); break;
-				case "leaks": Leaks(); break;
-				case "grading": Grading(); break;
+				case "same": TeacherChecks.Same(number, job[1]); break;
+				case "exact": TeacherChecks.Exact(number); break;
+				case "leaks": TeacherChecks.Leaks(); break;
+				case "grading": TeacherChecks.Grading(); break;
 				default: throw new Exception($"no job called {job[0]}");
 			}
 		}
@@ -157,7 +149,7 @@ namespace TerrabotStateTracker
 				}
 				if (observation != null) {
 					if (step != null) file.WriteLine(step);
-					step = Episode.Step(Main.GameUpdateCount, observation, move, "teacher");
+					step = Episode.Step(Main.GameUpdateCount, observation, move, student == null ? "teacher" : "student");
 					step["move_odds"] = Odds(costs);
 					step["moves"] = moves = new();
 					moments++;
@@ -181,7 +173,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Brings the boss, and returns the tick.</summary>
-		static uint StartFight(BossLoadouts.Preset preset, Random dice)
+		internal static uint StartFight(BossLoadouts.Preset preset, Random dice)
 		{
 			// Any time of day, as in the recordings. A boss that needs the night sets it in BossLoadouts.Apply.
 			double hour = dice.NextDouble() * (Main.dayLength + Main.nightLength);
@@ -196,7 +188,7 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>Presses the move for one decision. Returns how the fight ended, or null.</summary>
-		static string Play(int move, uint start, string boss, ref int hits, ref int damage)
+		internal static string Play(int move, uint start, string boss, ref int hits, ref int damage)
 		{
 			Headless.Move = move;
 			string outcome = null;
@@ -209,42 +201,6 @@ namespace TerrabotStateTracker
 			return outcome;
 		}
 
-		/// <summary>Plays a saved fight again with the same moves and dice, but without the teacher or a student. Every saved number
-		/// must be what the game has at that moment, or the teacher's thinking has changed the fight or what is saved of it.</summary>
-		static void Replay(BossLoadouts.Preset preset, int seed, string path)
-		{
-			using var file = new StreamReader(new GZipStream(File.OpenRead(path), CompressionMode.Decompress));
-			uint start = StartFight(preset, new Random(seed));
-			int moments = 0, hits = 0, damage = 0;
-			string outcome = null, name = Path.GetFileName(path);
-			while (file.ReadLine() is { } line) {
-				JsonElement saved = JsonDocument.Parse(line).RootElement;
-				if (saved.TryGetProperty("observation", out JsonElement observation)) {
-					string now = JsonSerializer.Serialize(Observation.Read(player), EpisodeFile.Json);
-					if (now != observation.GetRawText())
-						throw new Exception($"{name}, moment {moments}: {Difference("", observation, JsonDocument.Parse(now).RootElement)}");
-					moments++;
-					foreach (JsonElement move in saved.GetProperty("moves").EnumerateArray())
-						outcome = Play(move.GetInt32(), start, Recorder.BossId(preset), ref hits, ref damage);
-				}
-				else if (saved.TryGetProperty("outcome", out JsonElement end) && (end.GetString() != (outcome ?? "timeout") || saved.GetProperty("hits").GetInt32() != hits))
-					throw new Exception($"{name} ended with {end.GetString()} and {saved.GetProperty("hits")} hits, but now with {outcome ?? "timeout"} and {hits}");
-			}
-			Say($"replay: {name}, all {moments} moments are the same, {outcome ?? "timeout"}");
-		}
-
-		/// <summary>The first value that isn't the same.</summary>
-		static string Difference(string path, JsonElement saved, JsonElement now)
-		{
-			if (saved.ValueKind == JsonValueKind.Object && now.ValueKind == JsonValueKind.Object)
-				return saved.EnumerateObject().Zip(now.EnumerateObject()).Where(p => p.First.Value.GetRawText() != p.Second.Value.GetRawText())
-					.Select(p => Difference($"{path}.{p.First.Name}", p.First.Value, p.Second.Value)).FirstOrDefault() ?? path;
-			if (saved.ValueKind == JsonValueKind.Array && now.ValueKind == JsonValueKind.Array && saved.GetArrayLength() == now.GetArrayLength())
-				return Enumerable.Range(0, saved.GetArrayLength()).Where(i => saved[i].GetRawText() != now[i].GetRawText())
-					.Select(i => Difference($"{path}[{i}]", saved[i], now[i])).FirstOrDefault() ?? path;
-			return $"{path[1..]} is saved as {saved.GetRawText()}, but in the game it is {now.GetRawText()}";
-		}
-
 		static void StartStudent(string checkpoint, int seed)
 		{
 			if (!AiPlay.Enabled) { // it stays on for this game's next fights
@@ -253,168 +209,6 @@ namespace TerrabotStateTracker
 			}
 			AiPlay.Send(player); // the first observation, which starts the model
 			if (!AiPlay.Reseed(seed, 60_000)) throw new Exception("the student didn't start: " + AiPlay.Status);
-		}
-
-		/// <summary>Plays the same 2 seconds with <see cref="Teacher.Step"/> and with the whole game, all through a fight. The
-		/// player starts each time with full health and the boss with a little less, so that all its phases come by.</summary>
-		static void Same(int count)
-		{
-			int same = 0, done = 0;
-			var start = new Snapshot();
-			Headless.Repeatable = true;
-			// What a play-ahead leaves out, on purpose, must not make the rest differ: falling stars, the town's NPCs, and the dice
-			// of the work it skips.
-			foreach (NPC npc in Main.npc) npc.active &= !npc.townNPC;
-			SkippedWorkRollsItsOwnDice();
-			int deaths = player.numberOfDeathsPVE;
-			for (; done < count && BossAlive; done++) {
-				player.statLife = player.statLifeMax2;
-				foreach (NPC npc in Main.npc)
-					if (npc.active && !npc.friendly && !npc.dontTakeDamage)
-						npc.life = Math.Min(npc.life, Math.Max(1, npc.lifeMax * (count - done) / count));
-				int[] moves = Enumerable.Range(0, 12).Select(_ => pick.Next(9)).ToArray();
-				FightTrace a = new(), b = new();
-				start.Save();
-				Headless.Thinking = true; // with the shortcuts
-				for (int t = 0; t < 120; t++) { Teacher.Step(moves[t / 10]); a.Add(player); }
-				Headless.Thinking = false;
-				start.Restore();
-				for (int t = 0; t < 120; t++) { Star.starfallBoost = 0; Headless.Move = moves[t / 10]; Headless.Tick(); b.Add(player); }
-				if (player.numberOfDeathsPVE > deaths)
-					break; // playing ahead goes on past a death, on purpose
-				if (FightTrace.FirstDifference(a, b) is { } difference)
-					Say($"  window {done}: tick {difference.Tick}, {difference.What}");
-				else same++;
-			}
-			Say($"same: {same} of {done}, hp {player.statLife}, boss {BossHealth}");
-			if (done < count / 3) throw new Exception("the fight was over too soon to say much");
-			if (done - same > done / 10) throw new Exception("playing ahead isn't like the game");
-		}
-
-		static void SkippedWorkRollsItsOwnDice()
-		{
-			var dice = new Stack<UnifiedRandom>();
-			foreach (var (type, names) in new[] {
-				(typeof(WorldGen), new[] { "KillTile", "TileFrame", "PlaceTile" }), (typeof(Item), new[] { "NewItem_Inner" }), (typeof(NPC), new[] { "NPCLoot" }),
-				(typeof(Projectile), new[] { "UpdateEnchantmentVisuals" }),
-				(typeof(Player), new[] { "GrabItems", "PlayerFrame", "UpdateDyes", "UpdateVisibleAccessories", "UpdateSocialShadow", "UpdatePet",
-					"UpdatePetLight", "UpdateBiomes", "UpdateLuck", "PurgeDD2EnergyCrystals" }) })
-				foreach (MethodInfo method in type.GetMethods((BindingFlags)60).Where(m => names.Contains(m.Name) && m.DeclaringType == type))
-					hooks.Add(new ILHook(method, il => {
-						var code = new ILCursor(il);
-						code.EmitDelegate(() => { dice.Push(Main.rand); if (Headless.Repeatable) Main.rand = new UnifiedRandom(1); });
-						while (code.TryGotoNext(MoveType.AfterLabel, i => i.MatchRet())) {
-							code.EmitDelegate(() => { Main.rand = dice.Pop(); });
-							code.Index++;
-						}
-					}));
-		}
-		static readonly List<ILHook> hooks = new(); // a hook that nothing holds is removed
-
-		/// <summary>Shared beginnings and early stops must give the grades of playing every plan to its end.</summary>
-		static void Exact(int count)
-		{
-			int wrong = 0, done = 0;
-			double fast = 0, slow = 0;
-			for (; done < count && !player.dead && BossAlive; done++) {
-				byte[] before = Teacher.LastPlan;
-				int seed = pick.Next();
-				var clock = Stopwatch.StartNew();
-				float[] costs = Teacher.Costs(seed);
-				fast += clock.Elapsed.TotalMilliseconds;
-				clock.Restart();
-				float[] all = Teacher.CostsTheLongWay(seed, before);
-				slow += clock.Elapsed.TotalMilliseconds;
-				float limit = all.Min() + Teacher.Cutoff;
-				if (Enumerable.Range(0, 9).Any(m => Math.Abs(costs[m] - Math.Min(all[m], limit)) > 1e-3)) {
-					wrong++;
-					Say($"  {done}: {string.Join(" ", costs.Select(c => c.ToString("0.000")))} | {string.Join(" ", all.Select(c => c.ToString("0.000")))}");
-				}
-				Headless.Move = pick.Next(3) == 0 ? pick.Next(9) : Teacher.Choose(costs, Headless.Move); // some bad moves, for harder moments
-				for (int t = 0; t < 30; t++) Headless.Tick();
-			}
-			Say($"exact: {wrong} of {done} wrong, {Teacher.PlanCount} plans, {fast / done:0} ms per decision against {slow / done:0} the long way");
-			if (done < count / 3) throw new Exception("the fight was over too soon to say much");
-			if (wrong > 0) throw new Exception("the fast grades are wrong");
-			if (Teacher.PlanCount != 200) throw new Exception("the README says 200 plans");
-		}
-
-		/// <summary>The points must be as in generator/README.md, "How a move is graded": for distance, when the boss can't be shot,
-		/// for falls, and for burning.</summary>
-		static void Grading()
-		{
-			NPC boss = Main.npc.First(n => n.active && TargetPicker.IsBossPart(n));
-			foreach (NPC npc in Main.npc) npc.active = npc == boss;
-			foreach (Projectile shot in Main.projectile) shot.active = false;
-			boss.active = false;
-			player.AddBuff(BuffID.CursedInferno, 120);
-			(int full, float lost) = (player.statLife, 0);
-			Headless.Thinking = true;
-			for (int t = 0; t < 120; t++) {
-				TeacherPlayer.Damage = 0;
-				Teacher.Step(0);
-				lost += Teacher.HealthLost(player);
-			}
-			Headless.Thinking = false;
-			if (lost < 20 || Math.Abs(full - player.statLife - lost) > 1.1f) throw new Exception($"burning took {full - player.statLife} health and counts as {lost:0.0}");
-			boss.active = true;
-			player.immuneTime = 0;
-			boss.damage = 1; // the Moon Lord's body does none
-			void Check(string what, float tiles, float left, float points)
-			{
-				boss.position = new Vector2(left, player.Center.Y - boss.height / 2f);
-				float got = Teacher.PositionPenalty(player);
-				if (Math.Abs(got - points) > 0.03f) throw new Exception($"{what} {tiles} tiles costs {got:0.00}, not {points}");
-			}
-			foreach (var (gap, points) in new[] { (10f, 0f), (7.5f, 0.6f), (5f, 2.5f), (2.5f, 5.6f), (0f, 10f) })
-				Check("a gap of", gap, player.position.X + player.width + gap * 16, points);
-			foreach (var (sideways, points) in new[] { (30f, 0f), (37.5f, 0.6f), (45f, 2.5f), (52.5f, 5.6f), (60f, 10f), (75f, 22.5f) })
-				Check("being away", sideways, player.Center.X + sideways * 16 - boss.width / 2f, points);
-			void Shot(string what, float right, float up, bool can)
-			{
-				boss.Center = player.Center + new Vector2(right, -up) * 16;
-				if (Teacher.CanShoot(player) != can) throw new Exception($"a boss {what} counts as {(can ? "impossible" : "possible")} to shoot");
-			}
-			(int x, int y) = ((int)player.Center.X / 16, (int)player.Center.Y / 16);
-			for (int i = 0; i < 40 * 30; i++) // a wall right next to the player also blocks the line of sight, as beside Golem's start
-				Main.tile[x - 5 + i % 40, y - 20 + i / 40].ClearTile();
-			Shot("in the open", 20, 5, true);
-			Shot("beside the screen", 65, 5, false);
-			Shot("above the screen", 20, 40, false);
-			for (int i = -20; i < 10; i++) {
-				Tile wall = Main.tile[x + 10, y + i];
-				(wall.HasTile, wall.TileType) = (true, TileID.Stone);
-			}
-			Shot("behind a wall", 20, 5, false);
-			(player.velocity.Y, player.fallStart, player.noFallDmg) = (1, (int)(player.position.Y / 16) - 40 - player.extraFall, false);
-			foreach (var (wings, health) in new[] { ((Item)null, 150 - player.statDefense / 2), (new Item(), 0) }) {
-				player.equippedWings = wings;
-				if (Teacher.UnfinishedFall(player) != health) throw new Exception($"a fall of 40 tiles costs {Teacher.UnfinishedFall(player)} health, not {health}");
-			}
-			Say("grading: the points are those in the README");
-		}
-
-		static void Leaks()
-		{
-			var start = new Snapshot();
-			void Ahead(int move)
-			{
-				Headless.Thinking = true;
-				start.Save();
-				for (int t = 0; t < 120; t++) Teacher.Step(move);
-				start.Restore();
-				Headless.Thinking = false;
-			}
-			Ahead(4);
-			Ahead(4);
-			// Fallen stars: one to pick up, one about to land. They come at night, and a play-ahead must not keep them.
-			Item.NewItem(player.GetSource_FromThis(), player.Hitbox, ItemID.FallenStar, noGrabDelay: true);
-			Projectile.NewProjectile(player.GetSource_FromThis(), player.Center - new Vector2(160, 160), new Vector2(0, 10), ProjectileID.FallingStar, 1000, 10, player.whoAmI);
-			var before = LeakCheck.Fingerprint();
-			Ahead(5);
-			var leaks = LeakCheck.Differences(before, LeakCheck.Fingerprint()).ToList();
-			Say($"leaks: {leaks.Count} of {before.Count}");
-			foreach (string leak in leaks) Say("  " + leak);
 		}
 	}
 }

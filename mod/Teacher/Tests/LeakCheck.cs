@@ -16,6 +16,21 @@ namespace TerrabotStateTracker
 	{
 		const int MaxDepth = 6;
 
+		/// <summary>What planning may leave behind, because the game sets it again before it uses it, or only shows it.</summary>
+		static readonly string[] Harmless = {
+			// Filled again before each use, or a count of the changes to a list
+			"Collision._cacheForConveyorBelts", "EnemyFilter.checkedTick", "Shortcuts.enemies", "Shortcuts.slots", "Shortcuts.before", "Shortcuts.ShotsEnd",
+			"DelegateMethods.tilecut_0", "DelegateMethods.tileCutIgnore", "TileCutIgnore.None", "Main.projectileIdentity",
+			"Main.player[0]._projectilesToInteractWith._version", "Main.player[0].TouchedTiles._version", "LockOnHelper._targets._version",
+			// The mouse and what it holds. Nobody uses it here
+			"Player.tileTargetX", "Player.tileTargetY", "Player.FlexibleWandCycleOffset", "Main.player[0].inventory[58]", "PlayerInput.MouseInModdedUI._version",
+			// Only to look at: dust, the crafting menu, a costume's glow, the panel
+			"Main.dust[6000]", "Main.gore[600]", "Recipe._ownedItems", "Main.player[0].modPlayers[1].ShaderStrength", "Main.player[0].modPlayers[1]._auraTime",
+			"AutoCombat.Status",
+			// Pressure plates, which no arena has, and playing online
+			"PressurePlateHelper.PlayerLastPosition", "NetMessage._lastLegacyStrike",
+		};
+
 		public static Dictionary<string, long> Fingerprint()
 		{
 			var found = new Dictionary<string, long>();
@@ -37,6 +52,10 @@ namespace TerrabotStateTracker
 					else if (array.Rank == 1)
 						for (int i = 0; i < array.Length; i++)
 							Add(array.GetValue(i), $"{path}[{i}]", depth);
+					continue;
+				}
+				if (value is Projectile { active: false } or NPC { active: false }) { // the game fills an empty slot anew, except for the direction
+					(found[path + ".active"], found[path + ".direction"]) = (0, ((Entity)value).direction);
 					continue;
 				}
 				foreach (FieldInfo field in Snapshot.FieldsOf(value.GetType()))
@@ -83,7 +102,7 @@ namespace TerrabotStateTracker
 		}
 
 		public static IEnumerable<string> Differences(Dictionary<string, long> before, Dictionary<string, long> after) =>
-			before.Where(b => !after.TryGetValue(b.Key, out long now) || now != b.Value).Select(b => b.Key)
-				.Concat(after.Keys.Where(k => !before.ContainsKey(k)).Select(k => "new: " + k));
+			before.Keys.Union(after.Keys).Where(key => !(before.TryGetValue(key, out long old) && after.TryGetValue(key, out long now) && old == now)
+				&& !Harmless.Any(key.StartsWith));
 	}
 }

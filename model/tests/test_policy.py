@@ -1,13 +1,18 @@
 """Checks for policy and the training labels: mirroring, bad values, encoding, soft targets and hits.
-Run: .venv/bin/python test_policy.py"""
+Run: .venv/bin/python tests/test_policy.py"""
 import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
+import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from encoder import TERRAIN_SIZE, ObservationEncoder, has_bad_value, mirror_observation
 from recordings import ACTION_LABELS, MIRROR_ACTION, Episode
 from ai_server import hold_or_pick, pick_move
-from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, soft_targets
+from train_behavioral_cloning import encode, find_hits, hit_soon, keep_human_steps, run_epoch, soft_targets
 
 obs = {
     "player": {"vel_x": 0.25, "vel_y": -0.1, "frac_tile_x": 0.2, "hp_fraction": 0.9},
@@ -92,6 +97,37 @@ assert [s["step"] for s in samples] == [2, 3], "only the human steps become samp
 assert samples[0]["action_changed"], "taking over from the AI's Left with Right is a change"
 assert samples[0]["target"][2] == 1, "the correction doesn't borrow from the AI's move it corrects"
 assert [s["hit_soon"] for s in samples] == [True, True], "a hit during AI steps still counts"
+
+# A fight from generator/: the student learns the teacher's grades, and not the move that was played (a mistake here).
+odds = np.exp(-np.array([5, 0, 0.05, 5, 0.1, 0.25, 5, 5, 5]) / 0.25)  # how much worse than the best move each one is, in points
+odds = [round(float(share), 4) for share in odds / odds.sum()]
+graded = Episode(None, {"auto_combat": True}, [
+    {"observation": obs, "action_executed": 8, "action_source": "student", "auto_combat": True, "move_odds": odds}], {})
+keep_human_steps([graded])
+samples = encode([graded], labels, hit_window=2, mirror=True, softness=0.3)
+assert len(samples) == 2 and all(s["taught"] for s in samples), "a graded step is learned from, whoever played it"
+assert samples[0]["action"] == 1 and np.allclose(samples[0]["target"], odds)
+assert samples[1]["action"] == 2 and np.allclose(samples[1]["target"], np.array(odds)[list(MIRROR_ACTION)])
+
+
+class OnlyScores(torch.nn.Module):
+    """The simplest student: the same 9 scores for every moment."""
+    def __init__(self):
+        super().__init__()
+        self.scores = torch.nn.Parameter(torch.zeros(9))
+
+    def forward(self, **inputs):
+        return self.scores.expand(len(inputs["fixed"]), 9), torch.zeros(len(inputs["fixed"]))
+
+
+student = OnlyScores()
+args = SimpleNamespace(batch_size=1, change_weight=8.0, hit_weight=3.0, motion_dropout=0.0, hit_loss=0.0)
+optimizer = torch.optim.Adam(student.parameters(), lr=0.1)
+for _ in range(1500):
+    run_epoch(student, samples[:1], args, "cpu", [], optimizer)
+learned = torch.softmax(student.scores, 0).detach().numpy()
+# The table in generator/README.md, "What happens to one moment".
+assert np.allclose(learned[[2, 4, 5]] / learned[1], [0.20, 0.04, 0.0003], atol=0.005), learned[[2, 4, 5]] / learned[1]
 
 # Move picking in play (ai_server.py).
 rng = np.random.default_rng(0)

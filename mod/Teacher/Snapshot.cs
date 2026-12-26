@@ -21,6 +21,7 @@ namespace TerrabotStateTracker
 		readonly int[] directions = new int[Main.maxProjectiles]; // a new shot starts with that of the last one in its slot
 		readonly Saved<Item>[] items = Make<Item>(20);
 		readonly Saved<UnifiedRandom> random = new();
+		Microsoft.Xna.Framework.Point[] touched; // the tiles the player touches. Some hurt, and the game looks at them before it fills the list again
 		int itemCount, shotsEnd;
 		NPC aimedAt;
 		uint tick;
@@ -34,6 +35,7 @@ namespace TerrabotStateTracker
 		public void Save()
 		{
 			player.Save(Main.LocalPlayer);
+			touched = Main.LocalPlayer.TouchedTiles.ToArray();
 			for (int i = 0; i < npcs.Length; i++)
 				npcs[i].SaveIf(Main.npc[i], Main.npc[i].active);
 			while (Shortcuts.ShotsEnd > 0 && !Main.projectile[Shortcuts.ShotsEnd - 1].active)
@@ -56,6 +58,8 @@ namespace TerrabotStateTracker
 		public void Restore()
 		{
 			player.Restore();
+			Main.LocalPlayer.TouchedTiles.Clear();
+			Main.LocalPlayer.TouchedTiles.AddRange(touched);
 			for (int i = 0; i < npcs.Length; i++) {
 				Main.npc[i] = npcs[i].Live;
 				if (npcs[i].Full) npcs[i].Restore();

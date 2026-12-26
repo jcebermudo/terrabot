@@ -2,6 +2,7 @@
 look like the recordings."""
 from __future__ import annotations
 
+import json
 import sys
 from collections.abc import Iterator
 from multiprocessing import Pool
@@ -11,7 +12,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "model"))
 from encoder import ENTITY_CATEGORIES, ObservationEncoder  # noqa: E402
-from recordings import read_episode  # noqa: E402
+from recordings import Episode, read_episode  # noqa: E402
 
 FEW = 34  # a type of enemy seen fewer times gets a warning: that says little about it
 # The game itself moves these in another way than their speed says, and the mod saves what the game has. Without any speed: the body
@@ -22,7 +23,7 @@ OWN_WAY = {*(f"npc:{kind}" for kind in (14, 15, 118, 119, 135, 136, 455, 456, 45
 # Parts that needn't die, so they don't count in the boss's health: Skeletron's hands, The Hungry, Skeletron Prime's arms, Golem's
 # fists and free head, Plantera's hooks and tentacles, the Cultist's clones, the Moon Lord's free eyes.
 OPTIONAL = {f"npc:{kind}" for kind in (36, 115, 116, 128, 129, 130, 131, 247, 248, 249, 263, 264, 440, 400)}
-# The recordings of arena A were made after Corruption had spread to it. The dataset's world is as it was built.
+# Some recordings of arena A were made after Corruption had spread to it. The dataset's world is as it was built.
 SPREAD = "environment.active_biome_flags=ZoneCorrupt"
 # What no fight can go without. If one of these never changes in a dataset, it is stuck.
 ALIVE = {f"player.{key}" for key in ("vel_x", "vel_y", "frac_tile_x", "frac_tile_y", "is_grounded", "hp_fraction", "immunity_time_remaining")} | {
@@ -38,13 +39,27 @@ def read_moments(job: tuple[Path, int]) -> tuple[str | None, list[dict], int, se
         steps = fight.steps
     except Exception as error:
         return f"{path.name}: {error}", [], 0, set()
-    for step in steps:
-        odds = step.get("move_odds")
-        if odds is not None and not (len(odds) == 9 and abs(sum(map(float, odds)) - 1) <= 0.003 and min(map(float, odds)) >= 0):  # or "NaN"
-            return f"{path.name}: bad move_odds", [], 0, set()
+    if wrong := grade_faults(fight):
+        return f"{path.name}: {wrong}", [], 0, set()
     if wrong := impossible(steps, fight.metadata["boss"], fight.summary["outcome"] == "victory"):
         return f"{path.name}: {'; '.join(wrong)}", [], 0, set()
     return None, [step["observation"] for step in steps[::every]], len(steps), labels_of([step["observation"] for step in steps])
+
+
+def grade_faults(fight: Episode) -> str | None:
+    """Only fights from generator/ have grades. There every moment must have them, and no number may be broken."""
+    if not fight.metadata.get("simulated"):
+        return None
+    if fight.bad_value_steps:
+        return f"{fight.bad_value_steps} moments have NaN or infinite values"
+    for step in fight.steps:
+        odds = [float(value) for value in step.get("move_odds", ())]
+        if not (len(odds) == 9 and abs(sum(odds) - 1) <= 0.003 and min(odds) >= 0):  # or "NaN"
+            return "bad move_odds"
+        # The teacher plays its best move, or keeps the one it holds if that is at most 0.05 points worse: e ** (-0.05 / 0.25) = 82%.
+        if step["action_source"] == "teacher" and odds[step["action_executed"]] < 0.8 * max(odds):
+            return "the teacher played a move that it graded as bad"
+    return None
 
 
 def labels_of(observations: list[dict]) -> set[tuple[str, str]]:
@@ -188,9 +203,13 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
     """What is wrong, as a list. Real fights must look like the generated ones to the student. Without recordings of the boss, that
     part is left out."""
     with Pool(workers) as pool:
-        made = pool.map(read_moments, [(path, 40) for path in sorted(folder.glob("*.jsonl.gz"))], chunksize=4)
+        paths = sorted(folder.glob("*.jsonl.gz"))
+        made = pool.map(read_moments, [(path, 40) for path in paths], chunksize=4)
         real = pool.map(read_moments, [(path, 40) for path in recordings], chunksize=1)
     problems = [error for error, *_ in made if error]
+    known = {}  # the same fight twice teaches nothing new. Every 40th moment is enough to tell
+    problems += [f"{path.name} is the same fight as {first.name}" for path, (_, some, *_) in zip(paths, made)
+                 if some and (first := known.setdefault(json.dumps(some), path)) != path]
     for error in (error for error, *_ in real if error):
         print(f"  WARNING this recording is left out: {error}")
     print(f"  {len(made)} fights, {sum(count for _, _, count, _ in made):,} moments")
@@ -230,11 +249,15 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
              dict(zip(reference.entity_numeric_keys, reference.entity_std)))):
         problems += [f"{part}{name}: the dataset doesn't have it" for name in spread if name not in names and "=" not in name]
         for column, (name, width) in enumerate(zip(names, std)):
-            if name == SPREAD:
-                continue
             if np.isinf(width):  # the encoder's mark for a number that never changes
                 if np.isfinite(spread.get(name, np.inf)):
+                    if name == SPREAD:
+                        continue
                     problems.append(f"{part}{name} never changes in the dataset, but does in the recordings")
+                elif name in spread:
+                    always = [np.nanmedian(rows[:, column]) for rows in tables[0][1]]
+                    if not np.isclose(*always, rtol=0.01):
+                        problems.append(f"{part}{name} is always {always[0]:g} in the dataset, but {always[1]:g} in the recordings")
                 continue
             problems += [f"{label}{name}: {share:.0%} of the recorded values are outside the dataset's range or very rare in it"
                          for label, (made_rows, real_rows) in tables

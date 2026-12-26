@@ -98,9 +98,9 @@ def make_batch(boss: str, recipe: dict, folder: Path, batch: int, student: Path 
 
 
 def replay(boss: str, recipe: dict, folder: Path, workers: int) -> None:
-    """Play the first fight of each batch again with the same moves, but without the teacher. Every saved number must be what the
-    game has at that moment."""
-    jobs = [("replay", boss, *next(iter(fight_files(boss, recipe, folder, batch).items()))) for batch in range(recipe["rounds"] + 1)]
+    """Play the last fight of each batch again with the same moves, but without the teacher. Every saved number must be what the
+    game has at that moment. The last, because a game plays many fights in a row, and something may stay behind from the ones before."""
+    jobs = [("replay", boss, *list(fight_files(boss, recipe, folder, batch).items())[-1]) for batch in range(recipe["rounds"] + 1)]
     if not headless.run_all(jobs, workers, quiet=True):
         raise SystemExit("FAILED, a fight isn't the same without the teacher, see above.")
 

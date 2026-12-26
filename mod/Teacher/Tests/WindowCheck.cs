@@ -130,6 +130,8 @@ namespace TerrabotStateTracker
 
 		static void Save()
 		{
+			if (trace.Outcome is FightOutcome.Stopped or FightOutcome.BossDespawn) // two empty arenas are always the same
+				throw new Exception($"{preset.Name} didn't come or didn't stay, so there is no fight to compare");
 			using (var file = new BinaryWriter(File.Create(path))) {
 				file.Write(Recorder.BossId(preset));
 				file.Write(seed);

@@ -79,7 +79,7 @@ The teacher still has to know the way out of a bad situation, because the studen
 
 ### What is saved
 
-Each saved moment has what the player could see (health, speed, enemies, projectiles, the tiles around it), the move that was played, and the 9 odds (`move_odds`). The student learns the odds, not the move that was played. The files have the same format as the mod's recordings.
+Each saved moment has what the player could see (health, speed, enemies, projectiles, the tiles around it), the move that was played, and the 9 odds (`move_odds`). The student learns the odds, not the move that was played. "The format of the dataset" has every field.
 
 A decision is made every 3 ticks, 20 times per second. Only every 4th one is graded and saved, because neighbouring ones are nearly the same. The moves of all 4 are saved (`moves`), so that a fight can be played again.
 
@@ -89,11 +89,254 @@ The fights start at any time of day, unless the boss needs the night. The first 
 
 The dataset only counts as finished if it passes these checks. The first one also runs after every batch of fights, before a student trains on it:
 
-1. Nothing in it may be impossible in a real fight. Every saved moment is compared with the ones around it. For example, everything must move as far as its speed says, the boss's health must go from full to nothing in a won fight, the player must stand on something when it is on the ground, and moves to the left must push to the left. All the rules are in `check.py`. No value that every fight changes may be stuck.
-2. The first fight of each batch is played again with the same moves, but without the teacher. Every saved number must be what the game has at that moment. This shows that the teacher's playing ahead didn't change the fight or what was saved.
-3. If there are recordings of a human in `data/<boss>/`, the dataset must look like them. They aren't used for training. A recording with an impossible value is left out, with a warning. The Corruption flag is left out: Corruption had spread into the Eye of Cthulhu's arena when it was recorded, and the dataset's world is as it was built.
+1. Nothing in it may be impossible in a real fight. Every saved moment is compared with the ones around it. For example, everything must move as far as its speed says, the boss's health must go from full to nothing in a won fight, the player must stand on something when it is on the ground, and moves to the left must push to the left. Every moment must have its 9 odds, and the teacher must play a move that it graded as good. All the rules are in `check.py`. No value that every fight changes may be stuck, and no fight may be in the dataset twice.
+2. The last fight of each batch is played again with the same moves, but without the teacher. Every saved number must be what the game has at that moment. This shows that the teacher's playing ahead didn't change the fight or what was saved.
+3. If there are recordings of a human in `data/<boss>/`, the dataset must look like them. They aren't used for training. A recording with an impossible value is left out, with a warning. The Corruption flag may differ in the Eye of Cthulhu's arena: Corruption had spread into it when some fights were recorded, and the dataset's world is as it was built.
 
 The body and tail of worms, the Wall of Flesh's eyes and the Moon Lord's head are saved with a speed of 0, because the game moves them without one. A few others move differently from their speed at times, such as the Moon Lord's hands (`OWN_WAY` in `check.py`). All positions are right.
+
+## The format of the dataset
+
+This section says what a dataset must look like. If the code and this section differ, one of them is wrong. `generator/tests/test_generator.py` fails if a field is added, removed or renamed without changing it here.
+
+A dataset is a folder with one file per fight:
+
+```
+data-generated/
+  eye-of-cthulhu/
+    eye-of-cthulhu_teacher_0000.jsonl.gz     a fight that the teacher played, with its seed
+    eye-of-cthulhu_student_10000.jsonl.gz    a fight that student 1 played. Student 2's start at 20000, and so on
+    run/                                     how the dataset was made: run.json, the students and their training logs
+```
+
+A file is text, compressed with gzip. Every line is one JSON object. The first line describes the fight, the last one says how it ended, and each line in between is one saved moment:
+
+```
+episode_meta
+step
+step
+...
+episode_summary
+```
+
+The examples are from a real fight, with line breaks added. Distances are in tiles, speeds in tiles per tick, and times in seconds unless it says ticks. There are 60 ticks in a second. x goes to the right and y goes down.
+
+### First line: the fight
+
+```json
+{
+  "record_type": "episode_meta", "schema_version": "v1.0", "episode_id": "eye-of-cthulhu_teacher_0001", "boss": "eye-of-cthulhu",
+  "player_id": "player", "mod_version": "1.0", "world_id": "fb96a5e5-b6d5-435d-911b-e060c06d9d89",
+  "world_seed": "terrabot_v1_seed001", "screen_width": 1920, "screen_height": 1080, "zoom": 1, "difficulty": "classic",
+  "arena_id": "A", "auto_combat": true, "decision_cadence_ticks": 12, "loadout_id": "eye-of-cthulhu", "ai_play": false,
+  "simulated": true,
+  "grading": {"steps": 40, "half_life": 120, "too_close": 10, "too_far": 30, "distance": 10, "no_shot": 10, "change": 0.05}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `record_type` | Which of the three kinds of line this is. Every line has it |
+| `schema_version` | Version of this format |
+| `episode_id` | The file's name: boss, who played, seed |
+| `boss` | The boss |
+| `player_id` | Always `player` |
+| `mod_version` | Version of the mod |
+| `world_id`, `world_seed` | The world the fight was in |
+| `screen_width`, `screen_height`, `zoom` | How much of the world the screen would show |
+| `difficulty` | Always `classic` |
+| `arena_id` | The arena |
+| `auto_combat` | Whether the mod aimed and shot. Always `true` |
+| `decision_cadence_ticks` | Ticks between two saved moments. Always 12 |
+| `loadout_id` | The boss whose loadout the player had |
+| `ai_play` | Whether a student played |
+| `policy_checkpoint`, `policy_sha256`, `policy_temperature` | Only in a student's fight: its file; the start of the file's hash; how freely it draws its moves from its odds |
+| `simulated` | Always `true`. Recordings of a human don't have it |
+| `grading` | The numbers the teacher graded with ("How a move is graded") |
+
+### Lines in between: one saved moment
+
+```json
+{
+  "record_type": "step",
+  "tick": 2598,
+  "observation": {
+    "player": {
+      "vel_x": -0.25900146, "vel_y": 0, "frac_tile_x": 0.3857422, "frac_tile_y": 0.6875, "hitbox_width": 1.25,
+      "hitbox_height": 2.625, "is_grounded": true, "is_on_platform": false, "jump_time_remaining": 0, "prev_jump_held": false,
+      "extra_jumps_available": 1, "has_aerial_flight": true, "flight_time_fraction": 1, "max_flight_time": 0.11666667,
+      "max_move_speed": 0.375, "move_acceleration": 0.0055, "jump_capability": 4.696875, "gravity_modifier": 1, "hp_fraction": 1,
+      "max_hp": 100, "defense": 14, "damage_reduction": 0, "has_knockback_immunity": false, "immunity_time_remaining": 0,
+      "healing_cooldown": 0, "potion_healing_amount": 50, "net_regen_rate": 3, "dot_dps": 0, "dot_time_remaining": 0,
+      "is_immobilized": false, "is_pulled": false, "controls_reversed": false, "lava_immunity_time": 0, "abs_x": 2233.3857,
+      "abs_y": 204.6875, "raw_buff_ids": [87, 89], "raw_buff_times": [1, 1]
+    },
+    "combat": {
+      "attack_damage": 11, "projectile_speed": 0.63125, "attack_cooldown": 0.41666666, "ready_to_attack": false,
+      "selected_target_rel_x": 16.417236, "selected_target_rel_y": -12.3962555, "has_valid_target": true,
+      "line_of_sight_to_target": true, "knockback": 2
+    },
+    "encounter": {
+      "boss_encounter_type": "eye-of-cthulhu", "time_since_fight_started": 42.283333, "encounter_hp_fraction": 0.5928571,
+      "has_encounter_hp": true
+    },
+    "environment": {
+      "active_biome_flags": ["ZoneOverworldHeight"], "world_depth_layer": "surface", "is_daytime": false,
+      "time_to_day_night_transition": 497.7
+    },
+    "entities": [
+      {
+        "rel_x": 16.417236, "rel_y": -12.3962555, "vel_x": -0.3148219, "vel_y": 3.7252903e-09, "hitbox_width": 6.25,
+        "hitbox_height": 6.875, "damage": 15, "rotation": 0.9227944, "is_hostile": true, "is_selected_target": true,
+        "entity_category": "boss", "entity_subtype": "npc:4", "hp_fraction": 0.5928571, "is_damageable": true,
+        "individual_phase": "phase_1", "attack_state": "p1_hover", "attack_state_timer": 7.2, "entity_id": 2,
+        "name": "Eye of Cthulhu", "raw_ai": [0, 0, 432, 109]
+      }
+    ],
+    "terrain_33x33": "2222...1111"
+  },
+  "action_executed": 1,
+  "action_source": "teacher",
+  "auto_combat": true,
+  "terminated": false,
+  "truncated": false,
+  "move_odds": [0.1037, 0.176, 0.0671, 0.0782, 0.176, 0.0524, 0.1037, 0.176, 0.0671],
+  "moves": [1, 1, 1, 1]
+}
+```
+
+`terrain_33x33` is shortened here. It really has 1,089 digits.
+
+The Eye of Cthulhu is above the player, 16 tiles to the right, and the player runs left. Left, Left + Jump and Left + Drop got the best grade, 17.6% each.
+
+| Field | Meaning |
+|---|---|
+| `tick` | The game's tick |
+| `observation` | What the player could see at that tick, before it moved. See below |
+| `action_executed` | The move that was played, 0 to 8 |
+| `action_source` | Who played it: `teacher` or `student` |
+| `auto_combat` | Always `true` |
+| `terminated` | `true` only in the last moment, if the fight ended with a win or a death |
+| `truncated` | `true` only in the last moment, if the fight ended in another way |
+| `move_odds` | The teacher's grades of the 9 moves as odds, in the order of the table below. They add up to 1, except for rounding. This is what the student learns |
+| `moves` | The moves of this decision and the next three, which weren't graded. The first one is `action_executed`. The last moment may have fewer |
+
+| Number | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
+|---|---|---|---|---|---|---|---|---|---|
+| Move | Idle | Left | Right | Jump | Left + Jump | Right + Jump | Drop | Left + Drop | Right + Drop |
+
+### The observation
+
+The student reads everything except the fields marked "not read". Those are only for checking, or would let it learn the fight by the clock.
+
+`player`:
+
+| Field | Meaning |
+|---|---|
+| `vel_x`, `vel_y` | Speed |
+| `frac_tile_x`, `frac_tile_y` | Where in its tile the player's center is, 0 to 1 |
+| `hitbox_width`, `hitbox_height` | Size |
+| `is_grounded`, `is_on_platform` | Stands on something; stands on a platform |
+| `jump_time_remaining` | How long the jump can still rise |
+| `prev_jump_held` | Jump was held on the tick before |
+| `extra_jumps_available` | Jumps in the air that are left |
+| `has_aerial_flight`, `flight_time_fraction`, `max_flight_time` | Has wings or rocket boots; part of the flight time that is left, 0 to 1; flight time when full |
+| `max_move_speed`, `move_acceleration` | Top speed; speed gained per tick |
+| `jump_capability` | Height of a jump |
+| `gravity_modifier` | 1 is normal gravity |
+| `hp_fraction`, `max_hp` | Health left, 0 to 1; maximum health |
+| `defense`, `damage_reduction` | Armor's defense; part of the damage that is taken off, 0 to 1 |
+| `has_knockback_immunity`, `immunity_time_remaining` | Can't be pushed; how long the player can't be hit after a hit |
+| `healing_cooldown`, `potion_healing_amount` | Time until the next potion; health a potion gives |
+| `net_regen_rate` | Health regained per second |
+| `dot_dps`, `dot_time_remaining` | Health lost per second to burning or poison; how long it lasts |
+| `is_immobilized`, `is_pulled`, `controls_reversed` | Frozen or webbed; caught by the Wall of Flesh's tongue; confused |
+| `lava_immunity_time` | How long lava does no harm |
+| `abs_x`, `abs_y` | Position in the world. Not read |
+| `raw_buff_ids`, `raw_buff_times` | The game's numbers of the active buffs; ticks left on each. Not read |
+
+`combat`:
+
+| Field | Meaning |
+|---|---|
+| `attack_damage`, `knockback` | Damage of a shot; how far it pushes |
+| `projectile_speed` | Speed of a shot |
+| `attack_cooldown`, `ready_to_attack` | Time until the next shot; whether it can shoot now |
+| `selected_target_rel_x`, `selected_target_rel_y` | Where the enemy that auto-combat aims at is, from the player. 0 without one |
+| `has_valid_target`, `line_of_sight_to_target` | Whether there is one; whether nothing is in between |
+
+`encounter`:
+
+| Field | Meaning |
+|---|---|
+| `boss_encounter_type` | The boss |
+| `time_since_fight_started` | Not read |
+| `encounter_hp_fraction` | Health left of the whole boss, 0 to 1 |
+| `has_encounter_hp` | Whether that is known |
+
+`environment`:
+
+| Field | Meaning |
+|---|---|
+| `active_biome_flags` | The game's names of the biomes the player is in |
+| `world_depth_layer` | `space`, `surface`, `underground`, `cavern` or `underworld` |
+| `is_daytime` | Whether it is day |
+| `time_to_day_night_transition` | Time until sunrise or sunset. Not read |
+
+`entities` has every boss, part of a boss, minion and hostile shot, the nearest first:
+
+| Field | Who has it | Meaning |
+|---|---|---|
+| `rel_x`, `rel_y` | All | Position of its center, from the player's |
+| `vel_x`, `vel_y` | All | Speed |
+| `hitbox_width`, `hitbox_height` | All | Size |
+| `damage` | All | The game's number for its damage, before the player's defense |
+| `rotation` | All | Angle in radians |
+| `is_hostile` | All | Whether touching it hurts |
+| `is_selected_target` | All | Whether auto-combat aims at it |
+| `entity_category` | All | `boss`, `boss_part`, `minion`, `projectile` or `hazard` (a beam) |
+| `entity_subtype` | All | `npc:` or `proj:` and the game's number for its type |
+| `entity_id`, `name` | All | The game's slot; its name. Not read |
+| `hp_fraction`, `is_damageable` | Bosses, parts, minions | Health left, 0 to 1; whether it can be hurt now |
+| `raw_ai` | Bosses, parts, minions | The game's own 4 numbers for what it is doing. Not read |
+| `individual_phase`, `attack_state`, `attack_state_timer` | Bosses, parts | Its phase; what it is doing; for how long already |
+| `remaining_lifetime` | Shots | Time until it disappears |
+| `collision_shape`, `beam_length`, `beam_thickness` | The Moon Lord's beam | Always `beam`; length; thickness |
+
+`terrain_33x33` has the 33 x 33 tiles around the player, row by row from the top left. The player's center is in the middle tile. Each digit is one tile:
+
+| Digit | 1 | 2 | 3 | 4 | 5 | 6 |
+|---|---|---|---|---|---|---|
+| Tile | Block | Empty | Platform | Water or honey | Block that hurts | Lava |
+
+### Last line: how it ended
+
+```json
+{
+  "record_type": "episode_summary", "outcome": "victory", "total_steps": 397, "duration_sec": 79.35, "player_died": false,
+  "hits": 0
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `outcome` | `victory`, `player_death`, `boss_despawn` (the boss left) or `timeout` |
+| `total_steps` | Number of saved moments |
+| `duration_sec` | Length of the fight |
+| `player_died` | Whether the player died, also if the boss died on the same tick |
+| `hits` | Hits the player took |
+
+### What must be true
+
+`check.py` stops the run if one of these is not true:
+
+- Every line is there, in this order, and the ticks go up by 12.
+- No field that the student reads is missing or not a number.
+- The 9 odds are there in every moment, none is below 0, and they add up to 1.
+- In a teacher's fight, the move that was played has at least 80% of the best move's odds.
+- `moves` fits `action_executed` and the ticks.
+- No two fights are the same.
+- The numbers fit each other and the moment after ("How the dataset is checked").
 
 ## How a move is graded
 
@@ -183,7 +426,7 @@ If another plan with the same first move gets -1.3, the move's grade is -1.3.
 
 ### Changing the standard
 
-- Change the numbers in `mod/Teacher/Teacher.cs` and this section together, for every boss at once. `headless.py check` fails if the tables for distance or the rule for shooting don't fit the code.
+- Change the numbers in `mod/Teacher/Teacher.cs` and this section together, for every boss at once. `headless.py check` fails if the formula, the tables for distance or the rule for shooting don't fit the code.
 - Don't mix datasets made with different grading. Every fight has the numbers it was graded with under `grading`, in its first line. Datasets from before 2026-12-25 don't have that, and their grades have no penalty for not being able to shoot.
 
 ## How the teacher plays ahead
@@ -194,20 +437,35 @@ If another plan with the same first move gets -1.3, the move's grade is -1.3.
 - `Teacher.cs` has the plans and the grading. It only updates those three while it plays ahead, which takes 15 to 100 microseconds per tick. A whole game tick takes 300 to 500.
 - `Headless.cs` runs the game without a window. During a plan, nothing else in the world may change: tiles, items, switches, deaths and loot are switched off.
 - `Shortcuts.cs` skips work that can't change a grade, such as the player's looks and loops over empty slots.
-- `HeadlessJobs.cs` has the fights and the checks below, and `LeakCheck.cs` belongs to one of them.
+- `HeadlessJobs.cs` has the fights. The tests are in `Tests/` (see "Tests").
 
 Plans that begin the same way share that part, and a plan stops as soon as it can't win any more. That skips about three quarters of the work and doesn't change a grade.
 
 The teacher can't see the fight's future dice. It rolls its own. It doesn't foresee what is switched off, such as traps, or new falling stars.
 
-`headless.py check` tests all this after a change in `mod/Teacher/`:
+## Tests
 
-- `same` compares play-aheads with the whole game value by value, all through a fight. It fails if more than 1 in 10 differ. The known differences are the Wall of Flesh's death and a moment of the Moon Lord's arrival. Falling stars and the town's NPCs are left out.
-- `exact` compares the grades with playing every plan to its end. It fails if one is wrong, or if there aren't exactly 200 plans. Like `same`, it also fails if the fight was over too soon to compare much.
-- `leaks` lists everything in the game that a play-ahead didn't put back. The counters, dust and health bars in that list are harmless.
-- `grading` compares the points for distance with the tables above. It also tests when the boss counts as impossible to shoot, and the health lost to falls and burning. It fails if one is wrong.
+The code for them is in three folders:
 
-`headless.py window` tests whether a fight without a window is the same as in the normal game. The teacher plays one fight per boss without a window. Then the normal game opens and plays the same moves, and the player, the enemies and all shots must be the same on every tick. At the end it plays a fight with one wrong move in it, which must be noticed. On 2026-12-26 all 11 fights were the same, 80,188 ticks in total. The test gives both sides the same dice, a fresh copy of the world and no town NPCs at the start. It also turns off the explosions around a beaten Moon Lord, which only a window shows.
+| File | Question | Run it with |
+|---|---|---|
+| `mod/Teacher/Tests/TeacherChecks.cs` | Are the teacher's grades right? | `headless.py check <boss>` |
+| `mod/Teacher/Tests/LeakCheck.cs` | Does playing ahead leave something behind? Used by the check `leaks` | `headless.py check <boss>` |
+| `mod/Teacher/Tests/WindowCheck.cs` | Is a fight without a window the same as in the normal game? | `headless.py window all` |
+| `mod/Teacher/Tests/ReplayCheck.cs` | Is a saved fight what really happened? | Runs by itself at the end of `generate.py` |
+| `generator/tests/test_generator.py` | Does each check of the dataset catch the fault it is there for? Is the format still the one in this README? Does a run stop when it should, and go on correctly? | `python generator/tests/test_generator.py` |
+| `model/tests/test_policy.py` | Does the student read its inputs correctly, and does it learn the teacher's grades? | `python model/tests/test_policy.py` |
+
+Two more need no code of their own. `headless.py fight <boss> --mistakes` counts how often the teacher wins when things go wrong, and `generate.py <boss> --quick` runs the whole pipeline in small. What `generate.py` checks in every run is under "How the dataset is checked".
+
+Run `headless.py check` after a change in `mod/Teacher/`. It has four parts:
+
+- `same` compares play-aheads with the whole game value by value, all through a fight. It fails if one differs. Only the Wall of Flesh and the Moon Lord may differ in 1 of 10, because of two known differences: the Wall of Flesh's death and a moment of the Moon Lord's arrival. Falling stars and the town's NPCs are left out.
+- `exact` compares the grades with playing every plan to its end, all through a fight. It fails if one is wrong, or if there aren't exactly 200 plans. Like `same`, it also fails if the fight was over too soon to compare much.
+- `leaks` compares the whole game before and after the teacher plans a move, in three phases of the fight. It fails if anything is left behind that isn't in the short list of harmless things in `LeakCheck.cs`, such as counters and dust.
+- `grading` works out the grade of a whole plan with the formula above and compares it with the teacher's. It also compares the points for distance with the tables, and tests when the boss counts as impossible to shoot, and the health lost to falls and burning. It fails if one is wrong.
+
+`headless.py window` tests whether a fight without a window is the same as in the normal game. The teacher plays one fight per boss without a window. Then the normal game opens and plays the same moves, and the player, the enemies and all shots must be the same on every tick. At the end it plays a fight with one wrong move in it, which must be noticed. It also fails if the boss doesn't come or doesn't stay. On 2026-12-26 all 11 fights were the same, 80,188 ticks in total. The test gives both sides the same dice, a fresh copy of the world and no town NPCs at the start. It also turns off the explosions around a beaten Moon Lord, which only a window shows.
 
 ## Results
 
@@ -286,7 +544,7 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 | `generate.py` | Makes a dataset |
 | `headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation"). `window` compares it with the normal game |
 | `check.py` | Looks for impossible values in the finished dataset, and compares it with the recordings |
-| `test_generator.py` | Tests that each check catches the fault it is there for. Run it after a change here |
+| `tests/` | Tests for the files above (see "Tests"). Run them after a change here |
 | `mod/Teacher/` | The teacher, and the game's side of `headless.py` |
 
 ## When it stops

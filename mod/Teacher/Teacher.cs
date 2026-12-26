@@ -169,7 +169,7 @@ namespace TerrabotStateTracker
 		static int stoppedAt;
 
 		/// <summary>Every plan gets the same dice, so that luck doesn't decide between two plans.</summary>
-		static void Roll(int seed)
+		internal static void Roll(int seed)
 		{
 			random.SetSeed(seed);
 			Main.rand = random;
@@ -180,18 +180,25 @@ namespace TerrabotStateTracker
 		{
 			var best = new float[Moves];
 			Array.Fill(best, float.PositiveInfinity);
+			foreach (byte[] plan in plans.Concat(Continued(before, 1))) {
+				float cost = Cost(plan, seed);
+				if (cost < best[plan[0]]) best[plan[0]] = cost;
+			}
+			return best;
+		}
+
+		/// <summary>What one plan costs when it is played from now to its end. The fight is put back afterwards.</summary>
+		internal static float Cost(byte[] plan, int seed)
+		{
 			(int move, int damage) = (Headless.Move, TeacherPlayer.Damage);
 			now.Save();
 			Headless.Thinking = true;
-			foreach (byte[] plan in plans.Concat(Continued(before, 1))) {
-				Roll(seed);
-				float cost = Play(plan, 0, 0, float.PositiveInfinity, null) + ChangeCost * Changes(plan);
-				if (cost < best[plan[0]]) best[plan[0]] = cost;
-				now.Restore();
-			}
+			Roll(seed);
+			float cost = Play(plan, 0, 0, float.PositiveInfinity, null) + ChangeCost * Changes(plan);
+			now.Restore();
 			Headless.Thinking = false;
 			(Headless.Move, TeacherPlayer.Damage) = (move, damage);
-			return best;
+			return cost;
 		}
 
 		/// <summary>What is left of the last best plan, behind each of the 9 moves. Its own next move comes first. A fight starts with standing still.</summary>

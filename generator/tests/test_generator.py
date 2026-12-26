@@ -1,9 +1,11 @@
 """Each check must catch the fault it is there for. Needs the recordings in data/, but not the game.
-Run: model/.venv/bin/python generator/test_generator.py"""
+Run: model/.venv/bin/python generator/tests/test_generator.py"""
 import contextlib
 import copy
 import io
+import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -14,6 +16,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import check
 import generate
 import headless
@@ -42,8 +45,10 @@ def changed(observations, change):
 def test_dataset_check(observations, folder):
     (folder / "fight.jsonl.gz").touch()
 
-    def problems(change, recordings=(Path("recording"),)):
+    def problems(change, recordings=(Path("recording"),), whole=lambda o: None):
         made = changed(observations, change)
+        for observation in made:
+            whole(observation)
         read = lambda job: (None, made if job[0].parent == folder else observations, len(made), check.labels_of(made))
         with patch.object(check, "Pool", OneProcess), patch.object(check, "read_moments", read):
             return check.check_dataset(folder, recordings, 1)
@@ -63,6 +68,17 @@ def test_dataset_check(observations, folder):
         found = problems(lambda e: e.update({field: e[field] * factor}) if e["entity_subtype"] == "npc:13" else None)
         assert any(problem.startswith(f"entity.npc:13.{field}") for problem in found), f"a wrong {field} on the head: {found}"
 
+    nothing = lambda e: None
+    for whole, words in ((lambda o: o["player"].update(vel_x=o["player"]["vel_x"] / 20), "player.vel_x: "),
+                         (lambda o: o["encounter"].update(encounter_hp_fraction=0.5), "encounter.encounter_hp_fraction never changes"),
+                         (lambda o: o["environment"].update(active_biome_flags=[]), "ZoneCorrupt is always 0 in the dataset, but 1"),
+                         (lambda o: o["environment"].update(world_depth_layer="space"), "world_depth_layer=cavern is always 0 in the dataset, but 1"),
+                         (lambda o: o["player"].update(defense=99), "player.defense is always 99 in the dataset")):
+        assert any(words in problem for problem in problems(nothing, whole=whole)), (words, problems(nothing, whole=whole))
+    (folder / "same.jsonl.gz").touch()
+    assert problems(nothing) == ["same.jsonl.gz is the same fight as fight.jsonl.gz"]
+    (folder / "same.jsonl.gz").unlink()
+
     renamed = lambda e: e.update(entity_subtype="npc:14") if e["entity_subtype"] == "npc:13" else None
     assert any(problem.startswith("entity.npc:13: 0 in") for problem in problems(renamed)), "the dataset has no heads"
     assert "entity.entity_subtype: the dataset never has npc:13" in problems(renamed)
@@ -74,9 +90,21 @@ def test_dataset_check(observations, folder):
 
     with patch.object(check, "Pool", OneProcess):  # the empty file can't be read, also when there is nothing to compare it with
         assert len(check.check_dataset(folder, [], 1)) == 1
-    for odds in (["NaN"] * 9, [0.5] * 9, [1.0]):
-        with patch.object(check, "read_episode", lambda path: SimpleNamespace(steps=[{"move_odds": odds}])):
-            assert "bad move_odds" in check.read_moments((Path("fight"), 1))[0], odds
+
+
+def test_grades():
+    """Every moment of a generated fight must have good grades, and the teacher must play what it graded as good."""
+    good = [0.6, 0.4, *[0] * 7]
+
+    def fight(odds=good, move=0, player="teacher", broken=0):
+        step = {"action_executed": move, "action_source": player, "move_odds": odds}
+        return SimpleNamespace(metadata={"simulated": True}, bad_value_steps=broken, steps=[step])
+
+    assert check.grade_faults(fight()) is None and check.grade_faults(fight(move=1, player="student")) is None
+    for bad, words in ((fight(["NaN"] * 9), "bad move_odds"), (fight([0.5] * 9), "bad move_odds"), (fight([1.0]), "bad move_odds"), (fight([]), "bad move_odds"),
+                       (fight(move=1), "graded as bad"), (fight(broken=1), "1 moments have NaN")):
+        with patch.object(check, "read_episode", lambda path: bad):
+            assert words in check.read_moments((Path("fight"), 1))[0], words
 
 
 def test_impossible(fight):
@@ -84,11 +112,11 @@ def test_impossible(fight):
     actions = [step["action_executed"] for step in fight.steps]
     steps = [{**step, "moves": actions[4 * i:4 * i + 4]} for i, step in enumerate(fight.steps[::4])]  # as generator/ saves them
 
-    def found(change=lambda o, i: None, moves=lambda moves: moves):
+    def found(change=lambda o, i: None, moves=lambda moves: moves, played=lambda moves: moves[0]):
         broken = [{**step, "observation": copy.deepcopy(step["observation"]), "moves": moves(step["moves"])} for step in steps]
         for i, step in enumerate(broken):
             change(step["observation"], i)
-            step["action_executed"] = step["moves"][0]
+            step["action_executed"] = played(step["moves"])
         return check.impossible(broken, fight.metadata["boss"], True)
 
     def scale(kind, key, factor):
@@ -112,7 +140,11 @@ def test_impossible(fight):
             (lambda o, i: o["player"].update(vel_x=-o["player"]["vel_x"]), "the player moves -1.0 times as far sideways"),
             (lambda o, i: o["player"].update(vel_y=o["player"]["vel_x"], vel_x=o["player"]["vel_y"]), "the player moves"),
             (lambda o, i: o["player"].update(flight_time_fraction=1.24), "player.flight_time_fraction goes from 1.24"),  # as it was with wings
+            (lambda o, i: o["encounter"].update(encounter_hp_fraction=o["encounter"]["encounter_hp_fraction"] + 0.2) if i == 300 else None, "rises by up to "),
             (lambda o, i: o["player"].pop("defense") if i == 50 else None, "all the fields of player"),
+            (lambda o, i: o["combat"].pop("knockback") if i == 50 else None, "all the fields of combat"),
+            (lambda o, i: o["encounter"].pop("has_encounter_hp") if i == 50 else None, "all the fields of encounter"),
+            (lambda o, i: o["environment"].pop("is_daytime") if i == 50 else None, "all the fields of environment"),
             (lambda o, i: o["encounter"].update(boss_encounter_type="none") if i == 50 else None, "the boss isn't always"),
             (lambda o, i: o.update(entities=[]) if i == 50 else None, "no boss in"),
             (lambda o, i: o["entities"][0].update(attack_state="unknown") if i == 50 else None, "an unknown phase or attack"),
@@ -122,6 +154,7 @@ def test_impossible(fight):
             (tiles(lambda grid: np.roll(grid, -5, axis=0)), "a tile that is saved as empty")):
         assert any(words in wrong for wrong in found(change)), f"not found: {words}, but {found(change)}"
     assert "the moves don't fit the ticks" in found(moves=lambda moves: moves[:3])
+    assert "the moves don't fit the ticks" in found(played=lambda moves: (moves[0] + 1) % 9)
     assert "moves to the left push to the right" in found(moves=lambda moves: [MIRROR_ACTION[move] for move in moves])
 
 
@@ -177,6 +210,27 @@ def test_world_copy(folder):
             assert (folder / "home/Worlds/a.wld").read_text() == (folder / "home/Worlds/a.twld").read_text() == text
 
 
+def test_format(fight):
+    """The README says what a dataset looks like. Its tables must have the fields that the mod writes, and its examples those of a real fight."""
+    text = (generate.ROOT / "generator/README.md").read_text().split("## The format of the dataset")[1].split("\n## ")[0]
+    explained = {name for line in text.splitlines() if line.startswith("| `") for name in re.findall(r"`(\w+)`", line.split("|")[1])}
+    mod = generate.ROOT / "mod"
+    code = "".join(path.read_text() for path in (*sorted((mod / "State/Features").glob("[1-6]_*.cs")), mod / "Recording/Episode.cs",
+                                                 mod / "Teacher/HeadlessJobs.cs", mod / "AutoCombat/AiPlay.cs"))
+    written = set(re.findall(r'(?:\{ |f\.Add\(|\[)"(\w+)"', code)) | {"abs_x", "abs_y", "raw_buff_ids", "raw_buff_times", "knockback"}  # of 8_DebugFeatures.cs
+    written -= {"action_from_tick", "agent_action", "timing_errors", "weapons_used"}  # only in recordings
+    assert explained == written, f"only in the README or only in the mod's code: {explained ^ written}"
+
+    first, moment, last = (json.loads(block) for block in re.findall(r"```json\n(.*?)```", text, re.S))
+    seen, real = moment["observation"], fight.steps[len(fight.steps) // 2]
+    fields = lambda o: [o.keys(), *(o[part].keys() for part in ("player", "combat", "encounter", "environment"))]
+    assert fields(seen) == fields(real["observation"])
+    assert seen["entities"][0].keys() == next(e for e in real["observation"]["entities"] if e["entity_category"] == "boss").keys()
+    assert moment.keys() - real.keys() <= {"auto_combat", "move_odds", "moves"} and real.keys() - {"train"} <= moment.keys()
+    assert first.keys() | moment.keys() | last.keys() <= explained
+    assert check.grade_faults(SimpleNamespace(metadata=first, bad_value_steps=0, steps=[moment])) is None
+
+
 def test_fingerprint(folder):
     """A change to the mod, the game or the world counts. What an IDE's build writes into mod/obj/ doesn't."""
     for name in ("mod/Teacher.cs", "mod/obj/Debug/AssemblyInfo.cs", "mod/bin/A.cs", "game/tModLoader.dll", "a.wld", "a.twld",
@@ -194,9 +248,9 @@ def test_fingerprint(folder):
 
 def test_stops(folder):
     """What stops a run, and what it leaves behind for the next one."""
-    def run(name, edit_during=None, wins=2):
+    def run(name, edit_during=None, wins=2, problems=(), same=True):
         """A run with a fake trainer, and a fake teacher that wins so many of 4 fights. edit_during: the batch or training during
-        which the code changes."""
+        which the code changes. problems: with the dataset. same: whether the fights are the same when they are played again."""
         code, output = ["old"], folder / name
 
         def work(step, path):
@@ -208,12 +262,18 @@ def test_stops(folder):
             work(f"batch {batch}", output / f"{batch}.jsonl.gz")
             return {"wins": 0 if student else wins, "fights": 4}
 
-        with patch.multiple(generate, fingerprint=lambda *_: code[0], make_batch=make_batch, check_dataset=lambda *_: [], replay=lambda *_: None, train=lambda data, model, epochs: work("training", model)):
+        def run_all(jobs, workers, quiet):
+            assert [(job, seed) for job, _, seed, _ in jobs] == [("replay", 3), ("replay", 10003)], "the last fight of each batch"
+            return same
+
+        with patch.multiple(generate, fingerprint=lambda *_: code[0], make_batch=make_batch, check_dataset=lambda *_: list(problems),
+                            train=lambda data, model, epochs: work("training", model)), patch.object(headless, "run_all", run_all):
             try:
-                generate.generate(BOSS, {"rounds": 1, "epochs": 1, "fights": 4, "wins": 0.5}, [], output, 2)
+                generate.generate(BOSS, {"rounds": 1, "epochs": 1, "fights": 4, "wins": 0.5, "seed": 0}, [], output, 2)
                 message = "finished"
             except SystemExit as stop:
                 message = str(stop)
+        assert json.loads((output / "run/run.json").read_text())["finished"] == (message == "finished")
         return message, sorted(path.name for path in output.rglob("*") if path.is_file() and path.name != "run.json")
 
     everything = ["0.jsonl.gz", "1.jsonl.gz", "student1.pt"]
@@ -225,12 +285,24 @@ def test_stops(folder):
 
     message, files = run("bad teacher", wins=1)
     assert "won only 1 of 4" in message and files == ["0.jsonl.gz"], "no student learns from a teacher that loses"
+    assert "a stuck value" in run("bad dataset", problems=["a stuck value"])[0]
+    assert "isn't the same" in run("bad replay", same=False)[0]
+
+    with patch.multiple(generate, Pool=OneProcess, play_fights=lambda *_: [Path("fight")], read_result=lambda path: None,
+                        read_moments=lambda job: ("impossible health", [], 0, set())):
+        try:
+            generate.make_batch(BOSS, {}, folder, 0, None, 1)
+            raise AssertionError("a batch with a broken fight must stop the run")
+        except SystemExit as stop:
+            assert "impossible health" in str(stop)
 
 
 if __name__ == "__main__":
     recording = lambda boss: read_episode(sorted((generate.ROOT / "data" / boss).glob("*.jsonl.gz"))[0])
     moments = [step["observation"] for step in recording(BOSS).steps[1::40]]
     test_impossible(recording("eye-of-cthulhu"))
+    test_grades()
+    test_format(recording("eye-of-cthulhu"))
     for test in (lambda folder: test_dataset_check(moments, folder), test_game, test_world_copy, test_fingerprint, test_stops):
         with tempfile.TemporaryDirectory() as temporary:
             test(Path(temporary))

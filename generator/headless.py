@@ -46,7 +46,7 @@ def game(*arguments: str, play: bool = False) -> subprocess.Popen:
 
 
 def play_with_window(fights: Path, normal_speed: bool) -> bool:
-    """The normal game, as Steam starts it, plays the fights in a folder again (mod/Teacher/WindowCheck.cs). Steam must be running."""
+    """The normal game, as Steam starts it, plays the fights in a folder again (mod/Teacher/Tests/WindowCheck.cs). Steam must be running."""
     folder = find_tml()
     app_id = folder / "steam_appid.txt"  # the game writes it when Steam didn't start it
     remove = not app_id.exists()
@@ -68,9 +68,11 @@ def play_with_window(fights: Path, normal_speed: bool) -> bool:
                     silent.cancel()
                     silent = threading.Timer(START_LIMIT, process.kill)
                     silent.start()
-                if line.startswith("HEADLESS") or "Fatal Error" in line:  # after a crash it would show a message and wait for a click
+                if line.startswith("HEADLESS"):
                     return line.startswith("HEADLESS DONE")
-        print(f"[window] FAILED: the game stopped. See {log.name} and the newest client log in {folder / 'tModLoader-Logs'}", flush=True)
+                if "Fatal Error" in line:  # it would show a message and wait for a click
+                    break
+        print(f"[window] FAILED: the game stopped. Is Steam running? See {log.name} and the newest client log in {folder / 'tModLoader-Logs'}", flush=True)
         return False
     finally:
         silent.cancel()
