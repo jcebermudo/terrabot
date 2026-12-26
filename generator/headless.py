@@ -1,8 +1,10 @@
 """Run the real game without a window: the teacher's fights, its checks and evaluations, from the shell. generate.py plays its fights here.
 
     python generator/headless.py fight eater-of-worlds --fights 8      the teacher plays; nothing is saved
+    python generator/headless.py fight eater-of-worlds --mistakes      the same, with a random move for a quarter second about once per second
     python generator/headless.py check eater-of-worlds                 is the teacher right? Run it after a change in mod/Teacher/
     python generator/headless.py evaluate all --model NAME.pt          the mod's Evaluate button: 15 fights per boss, reports in evals/
+    python generator/headless.py window all                            is a fight without a window the same as in the normal game? Opens one
 
 It builds the mod and starts tModLoader's server mode, where mod/Teacher/Headless.cs takes over. Several games run at a
 time, each with about 1 GB of memory, and each plays one fight after another. Everything lives in .headless/: your saves,
@@ -30,6 +32,7 @@ from generate_benchmark_world import MOD_NAME, find_sdk, find_tml  # noqa: E402
 HOME = ROOT / ".headless"
 WORLD = ROOT / "worlds" / "classic" / "terrabot_v1_seed001_classic.wld"
 CHECKS = {"same": 40, "exact": 12, "leaks": 1, "grading": 1}
+YOURS = Path.home() / "Library/Application Support/Terraria/tModLoader/config.json"  # only read: the video settings of your own game
 START_LIMIT = 180  # seconds until the mod must have taken over the game; it takes about 10
 
 
@@ -40,6 +43,40 @@ def game(*arguments: str, play: bool = False) -> subprocess.Popen:
                    "TERRABOT_HEADLESS": "1" if play else ""}
     return subprocess.Popen([str(find_sdk()), "tModLoader.dll", "-server", *arguments, "-tmlsavedirectory", str(HOME)], cwd=folder,
                             env=environment, stdin=subprocess.PIPE if play else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+
+def play_with_window(fights: Path, normal_speed: bool) -> bool:
+    """The normal game, as Steam starts it, plays the fights in a folder again (mod/Teacher/WindowCheck.cs). Steam must be running."""
+    folder = find_tml()
+    app_id = folder / "steam_appid.txt"  # the game writes it when Steam didn't start it
+    remove = not app_id.exists()
+    settings = json.loads(YOURS.read_text()) | {"VolumeSound": 0, "VolumeAmbient": 0, "VolumeMusic": 0}  # without music, there is no long intro
+    (HOME / "config.json").write_text(json.dumps(settings))
+    environment = {**os.environ, "DYLD_LIBRARY_PATH": str(folder / "Libraries/Native/OSX"), "TERRABOT_WINDOW": str(fights),
+                   "TERRABOT_NORMAL_SPEED": "1" if normal_speed else ""}
+    process = subprocess.Popen([str(folder / "dotnet/dotnet"), "tModLoader.dll", "-tmlsavedirectory", str(HOME), "-savedirectory", str(HOME)], cwd=folder,
+                               env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    subprocess.Popen(["caffeinate", "-du", "-w", str(process.pid)])  # macOS draws nothing while the screen is off, and then the game doesn't start
+    silent = threading.Timer(START_LIMIT, process.kill)  # so a window that hangs never stays open
+    silent.start()
+    try:
+        with (HOME / "window.log").open("w", buffering=1) as log:
+            for line in process.stdout:
+                log.write(line)
+                if line.startswith(("T ", "HEADLESS")):
+                    print(f"[window] {line.partition(' ')[2].rstrip()}", flush=True)
+                    silent.cancel()
+                    silent = threading.Timer(START_LIMIT, process.kill)
+                    silent.start()
+                if line.startswith("HEADLESS") or "Fatal Error" in line:  # after a crash it would show a message and wait for a click
+                    return line.startswith("HEADLESS DONE")
+        print(f"[window] FAILED: the game stopped. See {log.name} and the newest client log in {folder / 'tModLoader-Logs'}", flush=True)
+        return False
+    finally:
+        silent.cancel()
+        process.kill()
+        if remove:
+            app_id.unlink(missing_ok=True)
 
 
 def build() -> None:
@@ -95,7 +132,7 @@ def run(jobs: deque[tuple], slot: int, quiet: bool = False) -> bool:
 
 def run_all(jobs: list[tuple], at_once: int, quiet: bool = False) -> bool:
     """Build the mod and run the jobs. After one fails, no new ones start."""
-    if games := subprocess.run(["pgrep", "-f", f"tmlsavedirectory {HOME}"], capture_output=True, text=True).stdout.split():
+    if games := subprocess.run(["pgrep", "-f", f"tModLoader.dll .*-tmlsavedirectory {HOME}"], capture_output=True, text=True).stdout.split():
         raise SystemExit(f"Another command is still running games in {HOME}. Wait for it, or stop its games: kill -9 {' '.join(games)}")
     build()
     games, left = min(at_once, len(jobs)), deque(jobs)
@@ -105,11 +142,13 @@ def run_all(jobs: list[tuple], at_once: int, quiet: bool = False) -> bool:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the real game without a window.")
-    parser.add_argument("what", choices=["fight", "check", "evaluate"])
+    parser.add_argument("what", choices=["fight", "check", "evaluate", "window"])
     parser.add_argument("boss", nargs="+", help="e.g. eater-of-worlds, or all")
     parser.add_argument("--model", type=Path, help="evaluate: the student's .pt file")
     parser.add_argument("--fights", type=int, default=4, help="fight: how many, each with its own dice")
+    parser.add_argument("--mistakes", action="store_true", help="fight: the teacher makes mistakes on purpose and has to get out of them")
     parser.add_argument("--at-once", type=int, default=min(8, max(1, os.cpu_count() - 2)), help="games running at the same time")
+    parser.add_argument("--normal-speed", action="store_true", help="window: not as fast as it can")
     args = parser.parse_args()
     if args.what == "evaluate" and not (args.model and args.model.is_file()):
         parser.error("evaluate needs --model and the student's .pt file")
@@ -119,11 +158,16 @@ def main() -> None:
     for boss in every if args.boss == ["all"] else args.boss:
         if args.what == "check":
             jobs += [(check, boss, number) for check, number in CHECKS.items()]
+        elif args.what == "window":
+            jobs.append(("window", boss, 1, HOME / "window" / f"{boss}.fight"))
         elif args.what == "evaluate":
             jobs.append(("evaluate", boss, args.model.resolve()))
         else:
-            jobs += [("fight", boss, seed) for seed in range(1, args.fights + 1)]
-    if not run_all(jobs, args.at_once):
+            jobs += [("mistakes" if args.mistakes else "fight", boss, seed) for seed in range(1, args.fights + 1)]
+    if args.what == "window":
+        shutil.rmtree(HOME / "window", ignore_errors=True)
+        (HOME / "window").mkdir(parents=True)
+    if not run_all(jobs, args.at_once) or (args.what == "window" and not play_with_window(HOME / "window", args.normal_speed)):
         raise SystemExit(1)
 
 

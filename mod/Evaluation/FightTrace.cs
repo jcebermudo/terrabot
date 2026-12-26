@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
+using System.Runtime.InteropServices;
 using Terraria;
 using Terraria.ID;
 
@@ -46,6 +48,23 @@ namespace TerrabotStateTracker
 				}
 		}
 
+		public void Write(BinaryWriter file)
+		{
+			file.Write(Outcome);
+			foreach (List<int> list in new[] { starts, values }) {
+				file.Write(list.Count);
+				file.Write(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(list)));
+			}
+		}
+
+		public static FightTrace Read(BinaryReader file)
+		{
+			var trace = new FightTrace { Outcome = file.ReadString() };
+			foreach (List<int> list in new[] { trace.starts, trace.values })
+				list.AddRange(MemoryMarshal.Cast<byte, int>(file.ReadBytes(file.ReadInt32() * sizeof(int))));
+			return trace;
+		}
+
 		void Put(params float[] row)
 		{
 			foreach (float value in row)
@@ -53,7 +72,7 @@ namespace TerrabotStateTracker
 		}
 
 		ReadOnlySpan<int> Tick(int tick) =>
-			System.Runtime.InteropServices.CollectionsMarshal.AsSpan(values)[starts[tick]..(tick + 1 < Ticks ? starts[tick + 1] : values.Count)];
+			CollectionsMarshal.AsSpan(values)[starts[tick]..(tick + 1 < Ticks ? starts[tick + 1] : values.Count)];
 
 		/// <summary>The first tick where the fights differ and what differed, or null when they are identical.</summary>
 		public static (int Tick, string What)? FirstDifference(FightTrace a, FightTrace b)

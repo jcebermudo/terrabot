@@ -148,7 +148,7 @@ for line in sys.stdin:
     good, text = result("pass", 1, start="print('Server started', flush=True); time.sleep(60)")
     assert not good and "the mod didn't start within 1 seconds" in text
     assert not result("pass", 1, start="print('Server started'); sys.exit(0)")[0], "a game that ends without the mod did nothing"
-    left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "-tmlsavedirectory", str(folder)])
+    left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)", "tModLoader.dll", "-tmlsavedirectory", str(folder)])
     try:
         result("pass", 1)
         raise AssertionError("two commands must not play in one folder")

@@ -6,7 +6,7 @@ The game plays the fights by itself, without a window. No human plays, and nobod
 
 ## Teacher and student
 
-- The teacher is an algorithm. Before each move it tries about 200 plans in the game, 2 seconds ahead, and grades the 9 moves by how the plans turn out. It never trains.
+- The teacher is an algorithm. It tries exactly 200 plans in the game, 2 seconds ahead, and grades the 9 moves by how the plans turn out. It never trains.
 - The student is a neural network (`model/`). It looks at the fight once and predicts the teacher's grades. It is what plays in the end.
 
 The teacher needs to save, play ahead and rewind the game, which only works in the game without a window. The student doesn't, so it can play the normal game, and also bosses and arenas it has never seen.
@@ -73,7 +73,9 @@ In step 5 the trainer first raises the odds to the power of 8 (`TEACHER_SHARPNES
 
 A student makes mistakes that the teacher doesn't, and gets into situations that the teacher's fights never show. When the student plays, those situations end up in the dataset, together with the teacher's grades for getting out of them. Its mistakes change as it improves, so one student isn't enough.
 
-For the same reason the teacher makes mistakes on purpose in its own fights: about once per second it plays a random move for a quarter of a second. The grades of those moments are still the right ones, so a student doesn't learn the mistake, only the way out of it.
+The teacher's own fights are as clean as it can play them. Showing what goes wrong is the students' job.
+
+The teacher still has to know the way out of a bad situation, because the students learn it from its grades. `headless.py fight <boss> --mistakes` tests that: about once per second the teacher has to play a random move for a quarter of a second. Nothing is saved from these fights.
 
 ### What is saved
 
@@ -97,9 +99,9 @@ The body and tail of worms, the Wall of Flesh's eyes and the Moon Lord's head ar
 
 Every boss is graded the same way, with the same numbers. They are at the top of `mod/Teacher/Teacher.cs`.
 
-1. The teacher takes every plan that starts with the move. A plan is what to do for the next 2 seconds: 40 decisions, or 120 ticks.
+1. The teacher makes 200 plans. A plan is what to do for the next 2 seconds: 40 decisions, or 120 ticks. 191 plans are always the same, such as "left for about half a second, then jump to the right". The other 9 go on with its last plan, one after each of the 9 moves.
 2. It plays each plan ahead in the game and adds up the penalties.
-3. The move gets the grade of its best plan.
+3. A move gets the grade of the best plan that starts with it.
 
 **0 is a perfect grade, and lower is worse. 1 point is a hit right now that takes 1% of max health.**
 
@@ -201,31 +203,33 @@ The teacher can't see the fight's future dice. It rolls its own. It doesn't fore
 `headless.py check` tests all this after a change in `mod/Teacher/`:
 
 - `same` compares play-aheads with the whole game value by value, all through a fight. It fails if more than 1 in 10 differ. The known differences are the Wall of Flesh's death and a moment of the Moon Lord's arrival. Falling stars and the town's NPCs are left out.
-- `exact` compares the grades with playing every plan to its end. It fails if one is wrong. Like `same`, it also fails if the fight was over too soon to compare much.
+- `exact` compares the grades with playing every plan to its end. It fails if one is wrong, or if there aren't exactly 200 plans. Like `same`, it also fails if the fight was over too soon to compare much.
 - `leaks` lists everything in the game that a play-ahead didn't put back. The counters, dust and health bars in that list are harmless.
 - `grading` compares the points for distance with the tables above. It also tests when the boss counts as impossible to shoot, and the health lost to falls and burning. It fails if one is wrong.
+
+`headless.py window` tests whether a fight without a window is the same as in the normal game. The teacher plays one fight per boss without a window. Then the normal game opens and plays the same moves, and the player, the enemies and all shots must be the same on every tick. At the end it plays a fight with one wrong move in it, which must be noticed. On 2026-12-26 all 11 fights were the same, 80,188 ticks in total. The test gives both sides the same dice, a fresh copy of the world and no town NPCs at the start. It also turns off the explosions around a beaten Moon Lord, which only a window shows.
 
 ## Results
 
 ### The teacher
 
-Test fights, once playing its best and once with the mistakes on purpose that it makes for a dataset. The fights with mistakes are from the rehearsals of 2026-12-26, which ran the whole pipeline in small. So few fights only give a rough idea:
+Test fights, once playing its best, as for a dataset, and once with mistakes on purpose. The fights with mistakes were played on 2026-12-26 with 207 plans instead of 200, which made no difference in 22 repeated ones. So few fights only give a rough idea:
 
 | Boss | Wins | Hits taken per minute | Wins with mistakes | Hits taken per minute with mistakes |
 |---|---|---|---|---|
 | Eye of Cthulhu | 2 of 2 | 0.0 | 8 of 8 | 1.1 |
-| Eater of Worlds | 2 of 2 | 0.5 | 8 of 8 | 2.6 |
-| Skeletron | 2 of 2 | 0.6 | 8 of 8 | 0.8 |
-| Wall of Flesh | 2 of 2 | 0.0 | 24 of 24 | 4.9 |
-| The Twins | 2 of 2 | 1.4 | 14 of 24 | 7.6 |
-| The Destroyer | 2 of 2 | 3.2 | 7 of 8 | 10.6 |
-| Skeletron Prime | 2 of 2 | 1.2 | 8 of 8 | 4.5 |
+| Eater of Worlds | 2 of 2 | 0.4 | 8 of 8 | 2.6 |
+| Skeletron | 2 of 2 | 0.0 | 8 of 8 | 0.8 |
+| Wall of Flesh | 2 of 2 | 0.5 | 24 of 24 | 4.9 |
+| The Twins | 2 of 2 | 1.5 | 14 of 24 | 7.6 |
+| The Destroyer | 2 of 2 | 6.8 | 7 of 8 | 10.6 |
+| Skeletron Prime | 2 of 2 | 0.7 | 8 of 8 | 4.5 |
 | Plantera | 2 of 2 | 0.0 | 8 of 8 | 3.3 |
-| Golem | 2 of 2 | 0.6 | 8 of 8 | 9.4 |
-| Lunatic Cultist | 2 of 2 | 1.4 | 24 of 24 | 4.9 |
-| Moon Lord | 2 of 2 | 3.7 | 2 of 8 | 11.4 |
+| Golem | 2 of 2 | 1.6 | 8 of 8 | 9.4 |
+| Lunatic Cultist | 2 of 2 | 1.6 | 24 of 24 | 4.9 |
+| Moon Lord | 2 of 2 | 4.2 | 2 of 8 | 11.4 |
 
-The Twins and the Moon Lord are the hardest. The penalty for not being able to shoot was added because of them: the teacher used to drift out of the arena, where hills blocked its shots. With mistakes on purpose it won 1 of 6 against The Twins and 0 of 6 against the Moon Lord before. The Moon Lord's teacher still wins less than half, so `generate.py` would stop after its first batch. The Twins' is not far above half.
+The Twins and the Moon Lord are the hardest. The penalty for not being able to shoot was added because of them: the teacher used to drift out of the arena, where hills blocked its shots. With mistakes on purpose it won 1 of 6 against The Twins and 0 of 6 against the Moon Lord before. Against the Moon Lord it still wins less than half, so its grades may not get a student out of trouble there. The Twins are not far above half. `generate.py` can't notice this, because it only sees the teacher's clean fights.
 
 ### The students
 
@@ -254,13 +258,14 @@ You need Python 3.11 or newer with `model/` installed (`model/README.md`, Instal
 ```
 python generator/headless.py fight eater-of-worlds --fights 4                     # the teacher plays, nothing is saved
 python generator/headless.py check eater-of-worlds                                # after a change in mod/Teacher/
+python generator/headless.py window all                                           # after a change in mod/: same fight with and without a window?
 python generator/headless.py evaluate all --model model/checkpoints/NAME.pt       # 15 fights per boss, reports in evals/
 python generator/generate.py eater-of-worlds --quick                              # small test of every step, keeps nothing
 python generator/generate.py eater-of-worlds                                      # the dataset, takes hours
 python model/train_behavioral_cloning.py --recordings data-generated/eater-of-worlds data-generated/eye-of-cthulhu --all-fights --output model/checkpoints/NAME.pt
 ```
 
-Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Run one command at a time, because they share that folder.
+Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Run one command at a time, because they share that folder.
 
 If a run of `generate.py` stops, the same command picks up where it left off, as long as the mod, the trainer, the world and tModLoader are the same as before. `data-generated/<boss>/run/run.json` records the settings, code version, recordings, and the wins and hits per minute of each batch. Two full runs differ a little, because GPU training isn't exactly repeatable.
 
@@ -279,7 +284,7 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 | File | What it does |
 |---|---|
 | `generate.py` | Makes a dataset |
-| `headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation") |
+| `headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation"). `window` compares it with the normal game |
 | `check.py` | Looks for impossible values in the finished dataset, and compares it with the recordings |
 | `test_generator.py` | Tests that each check catches the fault it is there for. Run it after a change here |
 | `mod/Teacher/` | The teacher, and the game's side of `headless.py` |

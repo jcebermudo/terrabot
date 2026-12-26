@@ -29,9 +29,9 @@ namespace TerrabotStateTracker
 		static readonly string[] BossNames = { "Eye of Cthulhu", "Eater of Worlds" };
 		const int Seeds = 3;
 		/// <summary>Fights start on a multiple of this, so "every Nth tick" rules line up between fights.</summary>
-		const int AlignTicks = 360;
+		internal const int AlignTicks = 360;
 		/// <summary>From the reset to the boss, for the camera to come to rest at the arena.</summary>
-		const int SettleTicks = 180;
+		internal const int SettleTicks = 180;
 		const int StartupLimitTicks = 60 * 60;
 		const int TimeLimitTicks = 6 * 60 * 60;
 		const int ReplyLimitMs = 5000;
@@ -44,6 +44,7 @@ namespace TerrabotStateTracker
 
 		static bool ready;   // the model has loaded
 		static bool inFight; // from the reset until the fight is over
+		static bool Seeded => Running && inFight || WindowCheck.Fighting;
 		static bool aiWasOn;
 		static bool bossSeen;
 		static uint startupTick, resetTick, fightTick;
@@ -64,8 +65,8 @@ namespace TerrabotStateTracker
 			: $"{BossNames[bossIndex]} {seed}/{Seeds}: {FastCheckReport.Name(mode)}";
 
 		/// <summary>
-		/// How many random numbers dust and gore draw depends on what is on screen and how much of it there already is, so
-		/// in a check they get their own generator. Otherwise they would change the dice of the boss that made them.
+		/// How many random numbers dust, gore and the numbers shown for a hit draw depends on what is on screen and how much of it
+		/// there already is (without a window there are no such numbers), so in a check they get their own generator. Otherwise they would change the dice of the boss that made them.
 		/// </summary>
 		public override void Load()
 		{
@@ -73,11 +74,13 @@ namespace TerrabotStateTracker
 				WithVisualRandom(() => orig(position, width, height, type, speedX, speedY, alpha, color, scale));
 			On_Gore.NewGore_IEntitySource_Vector2_Vector2_int_float += (orig, source, position, velocity, type, scale) =>
 				WithVisualRandom(() => orig(source, position, velocity, type, scale));
+			On_CombatText.NewText_Rectangle_Color_string_bool_bool += (orig, location, color, text, dramatic, dot) => // the numbers when something is hit
+				WithVisualRandom(() => orig(location, color, text, dramatic, dot));
 		}
 
 		static int WithVisualRandom(Func<int> make)
 		{
-			if (!Running || !inFight)
+			if (!Seeded)
 				return make();
 			UnifiedRandom fight = Main.rand;
 			Main.rand = visuals;
@@ -158,11 +161,25 @@ namespace TerrabotStateTracker
 			}
 		}
 
-		/// <summary>Puts everything a fight depends on back to the same start, then seeds the game and the policy.</summary>
 		static void Reset()
 		{
+			ResetFight(PresetOf(BossNames[bossIndex]), seed);
+			if (!AiPlay.Reseed(seed, ReplyLimitMs)) {
+				Finish($"the AI stopped answering ({AiPlay.Status})");
+				return;
+			}
+			trace = null;
+			inFight = true;
+			SeedRandom(0);
+		}
+
+		internal static void RestoreWeather() => restoreWeather();
+
+		/// <summary>Puts everything a fight depends on back to the same start.</summary>
+		internal static void ResetFight(BossLoadouts.Preset boss, int number)
+		{
 			Player player = Main.LocalPlayer;
-			preset = PresetOf(BossNames[bossIndex]);
+			(preset, seed, resetTick) = (boss, number, Main.GameUpdateCount);
 			BossLoop.ClearFight();
 			foreach (Item item in Main.item) // a heart left by the last fight would heal in this one
 				item.active = false;
@@ -182,22 +199,13 @@ namespace TerrabotStateTracker
 			ModContent.GetInstance<EncounterTracker>().ClearWorld();
 			ModContent.GetInstance<BossStateTracker>().ClearWorld();
 			BossLoadouts.GiveLoadout(player, preset); // now, so the ticks before the boss are the same in every fight too
-
-			if (!AiPlay.Reseed(seed, ReplyLimitMs)) {
-				Finish($"the AI stopped answering ({AiPlay.Status})");
-				return;
-			}
-			resetTick = Main.GameUpdateCount;
-			trace = null;
-			inFight = true;
-			SeedRandom(0);
 		}
 
 		/// <summary>
 		/// Copies every plain value on the player (numbers, flags, vectors, and arrays of them): velocity, regeneration
 		/// counters, cooldowns, jump state and so on. Items and other objects are left alone; Apply replaces the loadout.
 		/// </summary>
-		static void SaveStart(Player player)
+		internal static void SaveStart(Player player)
 		{
 			playerStart = new();
 			for (Type type = typeof(Player); type != typeof(object); type = type.BaseType)
@@ -225,7 +233,7 @@ namespace TerrabotStateTracker
 		/// <summary>Called by FastForward before every update, at both speeds.</summary>
 		internal static void BeforeUpdate()
 		{
-			if (!Running || !inFight)
+			if (!Seeded)
 				return;
 			Main.gfxQuality = 1f;
 			Star.starfallBoost = 0f;
@@ -242,7 +250,7 @@ namespace TerrabotStateTracker
 		/// </summary>
 		internal static void SeedRandom(int who)
 		{
-			if ((!Running || !inFight) && !Headless.Repeatable)
+			if (!Seeded && !Headless.Repeatable)
 				return;
 			uint h = unchecked((uint)seed * 73856093u ^ (Main.GameUpdateCount - resetTick) * 19349663u ^ (uint)who * 83492791u);
 			h = unchecked((h ^ h >> 16) * 0x85ebca6bu);

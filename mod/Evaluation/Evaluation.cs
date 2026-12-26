@@ -35,9 +35,9 @@ namespace TerrabotStateTracker
 		/// <summary>The Fast button. Can be switched during an evaluation, but then the report can't be called fast or normal.</summary>
 		public static bool Fast { get; private set; } = true;
 		/// <summary>True while the game should run as fast as it can.</summary>
-		public static bool FastNow => Fast && fighting || FastCheck.FastNow;
+		public static bool FastNow => Fast && fighting || FastCheck.FastNow || WindowCheck.FastNow;
 		/// <summary>An evaluation or a fast mode check is running: no keys, no recording, and the panel is mostly locked.</summary>
-		public static bool InControl => Running || FastCheck.Running;
+		public static bool InControl => Running || FastCheck.Running || WindowCheck.Running;
 
 		static BossLoadouts.Preset preset;
 		static ArenaRecord arena;

@@ -36,12 +36,14 @@ namespace TerrabotStateTracker
 		static readonly byte[][] bestPlans = new byte[Moves][];
 		static byte[] last;
 		internal static byte[] LastPlan { get => last; set => last = value; }
-		internal static int PlanCount => plans.Length;
+		internal static int PlanCount => plans.Length + Moves; // see Continued
 
 		// ---- Plans --------------------------------------------------------------------------
 
 		/// <summary>Every plan that holds one move, then another, plus double jumps and drops through platforms. Plans that begin
-		/// the same are next to each other, and of those, the one that keeps its move longest comes first.</summary>
+		/// the same are next to each other, and of those, the one that keeps its move longest comes first. With the 9 of
+		/// <see cref="Continued"/> they are exactly 200. Left out for that: dropping and then standing still, 7 plans that gave
+		/// 1 in 4,000 of the grades that matter in 44 fights against all 11 bosses.</summary>
 		static byte[][] Family()
 		{
 			var family = new List<byte[]>();
@@ -49,13 +51,13 @@ namespace TerrabotStateTracker
 				family.Add(start.Concat(Enumerable.Repeat(after, Decisions)).Take(Decisions).Select(move => (byte)move).ToArray());
 			for (int a = 0; a < Moves; a++)
 				for (int b = 0; b < Moves; b++)
-					foreach (int hold in a == b ? new[] { 0 } : new[] { 4, 11 })
+					foreach (int hold in a == b ? new[] { 0 } : (a, b) == (6, 0) ? new[] { 11 } : new[] { 4, 11 })
 						Add(Enumerable.Repeat(a, hold), b);
 			for (int side = 0; side < 3; side++) {
 				foreach (int wait in new[] { 0, 3, 6 })
 					for (int after = 0; after < 3; after++)
 						Add(Enumerable.Repeat(side, wait).Concat(Enumerable.Repeat(side + 3, 5)).Append(side).Concat(Enumerable.Repeat(side + 3, 4)), after);
-				foreach (int down in new[] { 1, 2, 4 })
+				foreach (int down in side == 0 ? new int[0] : new[] { 1, 2, 4 })
 					foreach (int between in new[] { 4, 8 })
 						Add(Enumerable.Repeat(Enumerable.Repeat(side + 6, down).Concat(Enumerable.Repeat(side, between)), 4).SelectMany(x => x), side);
 			}
@@ -192,10 +194,11 @@ namespace TerrabotStateTracker
 			return best;
 		}
 
-		/// <summary>What is left of the last best plan, behind each of the 9 moves. Its own next move comes first.</summary>
+		/// <summary>What is left of the last best plan, behind each of the 9 moves. Its own next move comes first. A fight starts with standing still.</summary>
 		static IEnumerable<byte[]> Continued(byte[] plan, int elapsed)
 		{
-			for (int k = 0; plan != null && k < Moves; k++) {
+			plan ??= new byte[Decisions];
+			for (int k = 0; k < Moves; k++) {
 				byte[] next = plan.Skip(elapsed).Concat(Enumerable.Repeat(plan[^1], elapsed)).ToArray();
 				next[0] = (byte)((next[0] + k) % Moves);
 				yield return next;

@@ -182,7 +182,7 @@ def generate(boss: str, recipe: dict, recordings: list[Path], folder: Path, work
     record["finished"] = True
     save()
     last = record["batches"][-1]
-    say(f"Done. The teacher, with mistakes on purpose, won {teacher['wins']} of {teacher['fights']} fights, the last student "
+    say(f"Done. The teacher won {teacher['wins']} of {teacher['fights']} fights, the last student "
         f"{last['wins']} of {last['fights']}.")
 
 

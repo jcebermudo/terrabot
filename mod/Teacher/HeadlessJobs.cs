@@ -18,8 +18,10 @@ namespace TerrabotStateTracker
 	/// <summary>
 	/// What a run without a window can do (generator/headless.py starts them):
 	///   fight BOSS SEED               the teacher plays a fight
+	///   mistakes BOSS SEED            the same with mistakes on purpose: can the teacher get out of trouble, as it tells students to?
 	///   make BOSS SEED FOLDER [PT]    a fight for a dataset, with the teacher's grades: the teacher plays, or the student in PT
 	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number
+	///   window BOSS SEED FILE         the teacher plays a fight that a game with a window then plays again (WindowCheck)
 	///   evaluate BOSS PT              the panel's Evaluate button with the student in PT, and its report
 	///   same, exact, leaks BOSS [N]   checks that playing ahead is right
 	///   grading BOSS                  checks the points of the penalties
@@ -41,12 +43,16 @@ namespace TerrabotStateTracker
 			var preset = BossLoadouts.Presets.FirstOrDefault(p => Recorder.BossId(p) == job[1])
 				?? throw new Exception($"no loadout for {job[1]}, only for {string.Join(", ", BossLoadouts.Presets.Select(Recorder.BossId))}");
 			AutoCombat.Enabled = true;
-			if (job[0] is "fight" or "make") {
-				Fight(preset, number, job.ElementAtOrDefault(3), job.ElementAtOrDefault(4));
+			if (job[0] is "fight" or "mistakes" or "make") {
+				Fight(preset, number, job.ElementAtOrDefault(3), job.ElementAtOrDefault(4), job[0] == "mistakes");
 				return;
 			}
 			if (job[0] == "replay") {
 				Replay(preset, number, job[3]);
+				return;
+			}
+			if (job[0] == "window") {
+				WindowCheck.Record(preset, number, job[3]);
 				return;
 			}
 			if (job[0] == "evaluate") {
@@ -98,10 +104,12 @@ namespace TerrabotStateTracker
 		}
 
 		// Neighbouring moments are nearly the same, so only every 4th decision is graded and saved. In between, the teacher
-		// follows its plan: 4 times less work, and it isn't hit more. When it plays for a dataset, it makes mistakes on purpose,
-		// a random move for a quarter second, so the data shows how to get out of trouble.
-		const int GradeEvery = 4, SlipDecisions = 5, LongestFight = 7200;
-		const double SlipChance = 0.05, Temperature = 0.25;
+		// follows its plan: 4 times less work, and it isn't hit more.
+		const int GradeEvery = 4, LongestFight = 7200;
+		const double Temperature = 0.25;
+		// A mistake on purpose: about once per second, a random move for a quarter second.
+		const int SlipDecisions = 5;
+		const double SlipChance = 0.05;
 
 		static double[] Odds(float[] costs)
 		{
@@ -111,7 +119,7 @@ namespace TerrabotStateTracker
 
 		/// <summary>One fight, played by the teacher or by a student. With a folder, it is saved in the recorder's format plus
 		/// "move_odds", the teacher's grades of all 9 moves as odds, and "moves", every move until the next saved moment.</summary>
-		static void Fight(BossLoadouts.Preset preset, int seed, string folder, string student)
+		static void Fight(BossLoadouts.Preset preset, int seed, string folder, string student, bool mistakes)
 		{
 			string boss = Recorder.BossId(preset), id = $"{boss}_{(student == null ? "teacher" : "student")}_{seed:0000}";
 			var dice = new Random(seed);
@@ -141,7 +149,7 @@ namespace TerrabotStateTracker
 					if (!AiPlay.WaitForReply(5000)) throw new Exception("the student stopped answering: " + AiPlay.Status);
 					move = AiPlay.CurrentAction;
 				}
-				else if (file != null) {
+				else if (mistakes) {
 					if (slip == 0 && dice.NextDouble() < SlipChance)
 						(slip, slipped) = (SlipDecisions, dice.Next(9));
 					if (slip > 0)
@@ -328,6 +336,7 @@ namespace TerrabotStateTracker
 			Say($"exact: {wrong} of {done} wrong, {Teacher.PlanCount} plans, {fast / done:0} ms per decision against {slow / done:0} the long way");
 			if (done < count / 3) throw new Exception("the fight was over too soon to say much");
 			if (wrong > 0) throw new Exception("the fast grades are wrong");
+			if (Teacher.PlanCount != 200) throw new Exception("the README says 200 plans");
 		}
 
 		/// <summary>The points must be as in generator/README.md, "How a move is graded": for distance, when the boss can't be shot,

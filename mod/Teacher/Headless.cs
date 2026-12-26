@@ -45,14 +45,15 @@ namespace TerrabotStateTracker
 
 		public override void Load()
 		{
+			if (Active || WindowCheck.Window) { // nothing is ever saved: not the player, not the world
+				On_WorldGen.saveToonWhilePlaying += _ => { };
+				On_WorldGen.SaveAndQuit += (_, _) => { };
+				On_WorldFile.SaveWorld += _ => { };
+			}
 			if (!Active)
 				return;
 			On_Netplay.StartServer += _ => Run();
 			On_Main.startDedInput += _ => { }; // the server's own reader would take the jobs
-			// Nothing is ever saved: not the player, not the world.
-			On_WorldGen.saveToonWhilePlaying += _ => { };
-			On_WorldGen.SaveAndQuit += (_, _) => { };
-			On_WorldFile.SaveWorld += _ => { };
 			// A play-ahead must not leave anything behind that Snapshot doesn't put back.
 			On_Main.NewText_string_byte_byte_byte += (_, text, _, _, _) => { if (!Thinking) Console.WriteLine("game: " + text); };
 			On_WorldGen.KillTile += (orig, i, j, fail, effectOnly, noItem) => { if (!Thinking) orig(i, j, fail, effectOnly, noItem); };
@@ -105,10 +106,7 @@ namespace TerrabotStateTracker
 		{
 			(Move, Repeatable, Teacher.LastPlan, AutoCombat.Target, AutoCombat.Enabled) = (0, false, null, null, false); // from the last fight
 			TickCount += 3600 - TickCount % 3600; // things are remembered by tick, so it never goes back; a whole minute, so that every fight starts the same
-			WorldGen._genRand = null; // the dice of plants and tiles: starts again from the world's seed
-			// Left over from the last fight, these two would roll the dice at other moments.
-			NoSpawnCycle(null) = false;
-			Main.checkForSpawns = 0;
+			ResetWorldDice();
 			updateWorld = typeof(Main).GetMethod("DoUpdateInWorld", BindingFlags.NonPublic | BindingFlags.Instance)
 				.CreateDelegate<Action<Stopwatch>>(Main.instance);
 			Main.netMode = NetmodeID.SinglePlayer;
@@ -123,24 +121,36 @@ namespace TerrabotStateTracker
 			Main.WaveQuality = 0;
 			foreach (string effect in new[] { "Graveyard", "Sepia", "WaterDistortion", "HeatDistortion", "Sandstorm", "Blizzard" })
 				Filters.Scene[effect] = new Filter(new ScreenShaderData("none")); // looked up by the player's zone checks, never drawn
-			Player player = Main.player[0] = new Player { name = "Teacher", whoAmI = 0, active = true,
-				savedPerPlayerFieldsThatArentInThePlayerClass = new Player.SavedPlayerDataWithAnnoyingRules() };
+			Player player = Main.player[0] = NewPlayer();
 			player.Spawn(PlayerSpawnContext.SpawningIntoWorld);
 			Camera(player);
 		}
+
+		internal static void ResetWorldDice()
+		{
+			WorldGen._genRand = null; // the dice of plants and tiles: starts again from the world's seed
+			// Left over from the last fight, these two would roll the dice at other moments.
+			NoSpawnCycle(null) = false;
+			Main.checkForSpawns = 0;
+		}
+
+		internal static Player NewPlayer() => new() { name = "Teacher", whoAmI = 0, active = true,
+			savedPerPlayerFieldsThatArentInThePlayerClass = new Player.SavedPlayerDataWithAnnoyingRules() };
 
 		/// <summary>One whole game update, as in DoUpdate, without menus, input and drawing.</summary>
 		public static void Tick()
 		{
 			SystemLoader.PreUpdateEntities();
 			updateWorld(unused);
-			Camera(Main.LocalPlayer);
+			FastForward.UpdateCamera();
 			if (Main.GameUpdateCount % 5 == 0)
 				Main.LocalPlayer.ForceUpdateBiomes(); // see FastForward.StandInForDraw
 		}
 
-		/// <summary>Aiming converts between world and screen positions, so the camera has to follow the player.</summary>
+		/// <summary>Aiming converts between world and screen positions, so the camera has to follow the player. The part of the game's
+		/// own camera (<see cref="FastForward.UpdateCamera"/>) that matters while playing ahead. gfxOffY: walking up a step or slope.</summary>
 		public static void Camera(Player player) =>
-			Main.screenPosition = (player.Center - new Vector2(Main.screenWidth, Main.screenHeight) / 2f).Floor();
+			Main.screenPosition = new Vector2(player.position.X + player.width * 0.5f - Main.screenWidth / 2,
+				player.position.Y + player.height - 21 - Main.screenHeight / 2 + player.gfxOffY).Floor();
 	}
 }

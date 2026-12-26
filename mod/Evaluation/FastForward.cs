@@ -23,12 +23,12 @@ namespace TerrabotStateTracker
 		/// <summary>The lighting engine rescans the surroundings every 5th drawn frame (LegacyLighting.RenderPhases + 1).</summary>
 		const int ScanEveryTicks = 5;
 
-		static Action updateCamera;
+		internal static Action UpdateCamera { get; private set; }
 		static int ticksSinceScan;
 
 		public override void Load()
 		{
-			updateCamera = typeof(Main).GetMethod("DoDraw_UpdateCameraPosition", BindingFlags.NonPublic | BindingFlags.Static)
+			UpdateCamera = typeof(Main).GetMethod("DoDraw_UpdateCameraPosition", BindingFlags.NonPublic | BindingFlags.Static)
 				.CreateDelegate<Action>();
 			On_Main.DoUpdate += Update;
 		}
@@ -67,13 +67,13 @@ namespace TerrabotStateTracker
 		/// <summary>What drawing would have refreshed that the fight depends on.</summary>
 		static void StandInForDraw()
 		{
-			updateCamera(); // aiming converts between world and screen positions
+			UpdateCamera(); // aiming converts between world and screen positions
 			if (++ticksSinceScan >= ScanEveryTicks) {
 				ticksSinceScan = 0;
 				Main.LocalPlayer.ForceUpdateBiomes(); // biomes, and the campfires and heart lanterns that heal
 			}
 		}
 
-		public override void Unload() => updateCamera = null;
+		public override void Unload() => UpdateCamera = null;
 	}
 }
