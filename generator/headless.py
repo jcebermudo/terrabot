@@ -82,6 +82,20 @@ def play_with_window(fights: Path, normal_speed: bool) -> bool:
             app_id.unlink(missing_ok=True)
 
 
+def make_world() -> None:
+    """Make the world with the arenas if there is none yet. The script checks it, and only puts it in place when it passes."""
+    if WORLD.exists():
+        return
+    print(f"There is no world in {WORLD.parent} yet. Making it and checking it first, which takes about a minute.", flush=True)
+    log = HOME / "world.log"
+    with log.open("w") as out:
+        made = subprocess.run([sys.executable, ROOT / "scripts/generate_benchmark_world.py", "--world-name", WORLD.stem, "--out-dir", WORLD.parent,
+                               "--workspace", HOME / "world"], stdout=out, stderr=subprocess.STDOUT)
+    if made.returncode or not WORLD.exists():
+        raise SystemExit(f"The world couldn't be made, or it didn't pass its checks. See {log}")
+    print("The world is ready and passed its checks.", flush=True)
+
+
 def build() -> None:
     for name in ("Mods", "ModSources", "Worlds"):
         (HOME / name).mkdir(parents=True, exist_ok=True)
@@ -175,6 +189,7 @@ def main() -> None:
     if args.what == "evaluate" and not (args.model and args.model.is_file()):
         parser.error("evaluate needs --model and the student's .pt file")
     claim()
+    make_world()
     arenas = json.loads((WORLD.parent / "arenas_manifest.json").read_text())["arenas"]
     every = [name.lower().replace(" ", "-") for arena in arenas for name in arena["bosses"]]
     jobs = []

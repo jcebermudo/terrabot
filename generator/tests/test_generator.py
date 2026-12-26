@@ -161,7 +161,7 @@ def test_broken_number(fight, folder):
 
 def test_one_command(folder):
     """A second command must stop before it deletes something of the first."""
-    with patch.object(headless, "HOME", folder / "home"), patch.object(generate, "generate", lambda *_: made.append("a dataset")), \
+    with patch.multiple(headless, HOME=folder / "home", make_world=lambda: None), patch.object(generate, "generate", lambda *_: made.append("a dataset")), \
             patch.object(headless, "run_all", lambda *_: made.append("a fight")), patch.object(headless, "play_with_window", lambda *_: True):
         made = []
         headless.claim()
@@ -179,6 +179,30 @@ def test_one_command(folder):
             generate.main()
         assert made == ["a dataset"], "after the first command ends, the next one runs"
         headless.lock.close()
+
+
+def test_no_world(folder):
+    """Without a world, it is made before anything else happens. One that fails its checks stops the command, and one that is there stays."""
+    world, happened = folder / "worlds/a.wld", []
+
+    def script(command, **_):
+        happened.append("a world")
+        if passes:
+            world.parent.mkdir()
+            world.touch()
+        return SimpleNamespace(returncode=0 if passes else 1)
+
+    with patch.multiple(headless, HOME=folder / "home", WORLD=world), patch.object(headless.subprocess, "run", script), \
+            patch.object(headless, "check_no_games", lambda: None), patch.object(generate, "generate", lambda *_: happened.append("a dataset")), \
+            patch.object(sys, "argv", ["program", BOSS]):
+        for passes, expected in ((False, ["a world"]), (True, ["a world", "a dataset"]), (True, ["a dataset"])):
+            happened.clear()
+            try:
+                generate.main()
+            except SystemExit as stop:
+                assert not passes and "couldn't be made" in str(stop)
+            headless.lock.close()
+            assert happened == expected
 
 
 def test_impossible(fight):
@@ -384,7 +408,7 @@ if __name__ == "__main__":
     test_unreadable(recording("eye-of-cthulhu"))
     test_grades()
     test_format(recording("eye-of-cthulhu"))
-    for test in (lambda folder: test_dataset_check(moments, folder), lambda folder: test_broken_number(recording(BOSS), folder), test_one_command, test_game, test_world_copy, test_fingerprint, test_stops):
+    for test in (lambda folder: test_dataset_check(moments, folder), lambda folder: test_broken_number(recording(BOSS), folder), test_one_command, test_no_world, test_game, test_world_copy, test_fingerprint, test_stops):
         with tempfile.TemporaryDirectory() as temporary:
             test(Path(temporary))
     print("generator ok")

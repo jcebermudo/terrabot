@@ -68,28 +68,19 @@ def find_sdk():
 # ---- Build ----------------------------------------------------------------------------------
 
 def build_mod(tml, sdk, workspace):
-    """Copies the mod to <workspace>/ModSources/<ModName>, points it straight at tModLoader's targets, and builds it."""
+    """Copies the mod to <workspace>/ModSources/<ModName> and builds it with tModLoader itself, as generator/headless.py does."""
     stage = workspace / "ModSources" / MOD_NAME
     if stage.exists():
         shutil.rmtree(stage)
     shutil.copytree(REPO / "mod", stage, ignore=shutil.ignore_patterns("bin", "obj", ".vs", "*.user"))
-
-    # The project imports tModLoader.targets from the user's ModSources folder. Import tModLoader's own file instead.
-    csproj = stage / f"{MOD_NAME}.csproj"
-    text = re.sub(r"[ \t]*<Import Project=\"[^\"]*tModLoader\.targets\"[^>]*/>\n?", "", csproj.read_text())
-    text = text.replace('<Project Sdk="Microsoft.NET.Sdk">', f'<Project Sdk="Microsoft.NET.Sdk">\n\t<Import Project="{tml / "tMLMod.targets"}" />', 1)
-    csproj.write_text(text)
-
     (workspace / "Mods").mkdir(parents=True, exist_ok=True)
-    env = {**os.environ, "PATH": f"{sdk.parent}{os.pathsep}{os.environ['PATH']}", "DOTNET_CLI_TELEMETRY_OPTOUT": "1"}
-    cmd = [str(sdk), "build", str(csproj), "-c", "Release", "-nologo", f"-p:ExtraBuildModFlags=-tmlsavedirectory {workspace}"]
-    proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
-    if proc.returncode != 0:
+    tmod = workspace / "Mods" / f"{MOD_NAME}.tmod"
+    tmod.unlink(missing_ok=True)
+    env = {**os.environ, "DYLD_LIBRARY_PATH": str(tml / "Libraries/Native/OSX")}  # only macOS reads it
+    proc = subprocess.run([str(sdk), "tModLoader.dll", "-server", "-build", str(stage), "-tmlsavedirectory", str(workspace)], cwd=tml, env=env, capture_output=True, text=True)
+    if proc.returncode != 0 or not tmod.exists():
         print(proc.stdout[-4000:], proc.stderr[-2000:])
         fail("mod build failed")
-    tmod = workspace / "Mods" / f"{MOD_NAME}.tmod"
-    if not tmod.exists():
-        fail(f"build finished but {tmod} is missing")
     (workspace / "Mods" / "enabled.json").write_text(json.dumps([MOD_NAME]))
     print(f"built {tmod.name} ({tmod.stat().st_size} bytes)")
 
@@ -241,12 +232,12 @@ def main():
 
     say(f"Copying to {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(snapshot / wld.name, out_dir / wld.name)
-    shutil.copy2(snapshot / twld.name, out_dir / twld.name)
     for name in ("arenas_manifest.json", "world_verify.json"):
         shutil.copy2(gen_out / name, out_dir / name)
     shutil.rmtree(out_dir / "artifacts", ignore_errors=True)
     shutil.copytree(gen_out / "artifacts", out_dir / "artifacts")
+    shutil.copy2(snapshot / twld.name, out_dir / twld.name)
+    shutil.copy2(snapshot / wld.name, out_dir / wld.name)  # last: when it is there, everything is (generator/headless.py looks for it)
     for p in sorted(out_dir.rglob("*")):
         if p.is_file():
             print(f"  {p}")

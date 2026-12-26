@@ -205,6 +205,7 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=max(1, os.cpu_count() - 2))
     args = parser.parse_args()
     headless.claim()
+    headless.make_world()
     recipe = {**RECIPE, "fights": FIGHTS.get(args.boss, RECIPE["fights"])}
     recordings = sorted((ROOT / "data" / args.boss).glob("*.jsonl.gz"))
     if args.quick:

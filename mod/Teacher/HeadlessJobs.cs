@@ -34,6 +34,7 @@ namespace TerrabotStateTracker
 			for (int i = 0; i < 60; i++) Headless.Tick(); // the player lands
 			var preset = BossLoadouts.Presets.FirstOrDefault(p => Recorder.BossId(p) == job[1])
 				?? throw new Exception($"no loadout for {job[1]}, only for {string.Join(", ", BossLoadouts.Presets.Select(Recorder.BossId))}");
+			CheckArena(preset);
 			AutoCombat.Enabled = true;
 			if (job[0] is "fight" or "mistakes" or "make") {
 				Fight(preset, number, job.ElementAtOrDefault(3), job.ElementAtOrDefault(4), job[0] == "mistakes");
@@ -81,6 +82,14 @@ namespace TerrabotStateTracker
 				}
 			}
 			if (Evaluation.Fought < Evaluation.Fights) throw new Exception($"only {Evaluation.Fought} of {Evaluation.Fights} fights were fought");
+		}
+
+		/// <summary>The boss's arena must be as it was built, or the fights would teach something wrong. The same checks as before a recording.</summary>
+		static void CheckArena(BossLoadouts.Preset preset)
+		{
+			ArenaRecord arena = ArenaSystem.ArenaOf(preset.Name) ?? throw new Exception($"the world has no arena for {preset.Name}");
+			var failed = StartChecks.FailedArenaChecks(arena);
+			if (failed.Count > 0) throw new Exception($"arena {arena.Id} isn't as it was built: {string.Join("; ", failed)}");
 		}
 
 		/// <summary>A fight must start at the arena's spawn point, with the boss's loadout.</summary>
