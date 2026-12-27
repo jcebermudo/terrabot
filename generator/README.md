@@ -83,7 +83,7 @@ The code is in `mod/Teacher/`, and only runs in the game without a window. The t
 
 - `Snapshot.cs` saves the player, the enemies and the projectiles, and puts them back.
 - `Teacher.cs` has the plans and the grading. It only updates those three while it plays ahead, which takes 15 to 100 microseconds per tick. A whole game tick takes 300 to 500.
-- `Headless.cs` runs the game without a window. During a plan, nothing else in the world may change: tiles, items, switches, deaths and loot are switched off.
+- `Headless.cs` runs the game without a window. During a plan, nothing else in the world may change: tiles, doors, items, switches, deaths and loot are switched off.
 - `Shortcuts.cs` skips work that can't change a grade, such as the player's looks and loops over empty slots.
 - `HeadlessJobs.cs` has the fights. The tests are in `Tests/` (see "Tests").
 

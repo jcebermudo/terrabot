@@ -61,6 +61,7 @@ namespace TerrabotStateTracker
 				if (Thinking) TeacherPlayer.Damage += Main.LocalPlayer.statLifeMax2;
 				else orig(i, j);
 			};
+			Terraria.GameContent.On_DoorOpeningHelper.Update += (orig, self, player) => { if (!Thinking) orig(self, player); }; // doors open and close by themselves
 			On_WorldGen.PlaceTile += (orig, i, j, type, mute, forced, plr, style) => !Thinking && orig(i, j, type, mute, forced, plr, style);
 			On_WorldGen.TileFrame += (orig, i, j, resetFrame, noBreak) => { // with KillTile off, an object that should fall apart would call this forever
 				if (!Thinking) orig(i, j, resetFrame, noBreak);
