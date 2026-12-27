@@ -251,6 +251,17 @@ def test_impossible(fight):
             (tiles(np.transpose), "of the tiles change"), (tiles(np.fliplr), "of the tiles change"),
             (tiles(lambda grid: np.roll(grid, -5, axis=0)), "a tile that is saved as empty")):
         assert any(words in wrong for wrong in found(change)), f"not found: {words}, but {found(change)}"
+
+    def hungry(speed):  # a slow one that dies halfway, and the next one takes its place 40 tiles away
+        def put(o, i):
+            if i < 64:
+                down = 1.2 * i + 40 * (i >= 32) - o["player"]["abs_y"]
+                o["entities"].append({**o["entities"][0], "entity_id": 99, "entity_subtype": "npc:116", "name": "The Hungry", "vel_x": 0,
+                                      "vel_y": speed, "rel_x": -o["player"]["abs_x"], "rel_y": down, "is_selected_target": False})
+        return put
+
+    assert found(hungry(0.1)) == [], "another enemy in a dead one's place is no fault"
+    assert any("npc:116 (The Hungry) moves 2.0 times as far up" in wrong for wrong in found(hungry(0.05)))
     # A falling star may kill the Eye of Cthulhu when it has up to 41% left. A win with more left is no win.
     seen = [step["observation"] for step in steps]
     until = lambda left: [o for o in seen if o["encounter"]["encounter_hp_fraction"] > left]

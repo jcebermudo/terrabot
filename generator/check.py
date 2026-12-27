@@ -155,8 +155,13 @@ def speed_faults(seen: list[dict], ticks: np.ndarray) -> list[str]:
         for way, moved, first, last in zip(("sideways", "up and down"), *np.array(rows).transpose(1, 2, 0)):
             expected = (first + last) / 2
             steady = (np.abs(last - first) <= 0.2 * np.abs(expected)) & (np.abs(moved) + np.abs(expected) > 0.5)
-            fit = (moved * expected)[steady].sum() / max((expected[steady] ** 2).sum(), 1e-9)
-            if steady.sum() >= FEW and not 0.75 < fit < 1.33:
+            rows = np.flatnonzero(steady)
+            if len(rows) < FEW:
+                continue
+            if name != "the player":  # without the 3 worst: now and then a new enemy takes a dead one's place, far from it
+                rows = rows[np.argsort(np.abs(moved - expected)[rows])[:-3]]
+            fit = (moved * expected)[rows].sum() / max((expected[rows] ** 2).sum(), 1e-9)
+            if not 0.75 < fit < 1.33:
                 wrong.append(f"{name} moves {fit:.1f} times as far {way} as its speed says")
     return wrong
 
