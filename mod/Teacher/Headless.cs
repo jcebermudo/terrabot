@@ -73,6 +73,7 @@ namespace TerrabotStateTracker
 			On_Player.KillMe += (orig, self, source, damage, direction, pvp) => { if (!Thinking) orig(self, source, damage, direction, pvp); };
 			// The average roll, so that luck doesn't decide between two plans.
 			On_Main.DamageVar_float_int_float += (orig, damage, percent, luck) => Thinking && !Repeatable ? (int)Math.Round(damage) : orig(damage, percent, luck);
+			Lighting.Mode = Terraria.Graphics.Light.LightMode.Color; // it's always dark, but gold critters look up the light to sparkle
 			Shortcuts.Load();
 		}
 
