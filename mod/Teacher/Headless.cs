@@ -19,7 +19,7 @@ namespace TerrabotStateTracker
 	/// <summary>
 	/// Runs single-player boss fights without a window, from the shell. tModLoader's server mode loads the mod and the world
 	/// without graphics or sound; where it would start listening for players, this takes over instead and never returns.
-	/// Only when the environment variable TERRABOT_HEADLESS is 1 (generator/headless.py sets it and sends the jobs).
+	/// Only when the environment variable TERRABOT_HEADLESS is 1 (headless/headless.py sets it and sends the jobs).
 	/// </summary>
 	public class Headless : ModSystem
 	{

@@ -26,6 +26,7 @@ from itertools import count, islice
 from multiprocessing import Pool
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "headless"))
 import headless
 from check import BROKEN, check_dataset, read_moments  # first: it makes the files in model/ importable
 from headless import ROOT
@@ -52,7 +53,7 @@ def fingerprint(recipe: dict) -> str:
     """Changes when anything that decides the dataset does: the game, the mod, the world, the trainer or the recipe."""
     digest = hashlib.sha256(json.dumps(recipe, sort_keys=True).encode())
     for path in [headless.find_tml() / "tModLoader.dll", headless.WORLD, headless.WORLD.with_suffix(".twld"), *mod_code(),
-                 *(ROOT / "generator" / name for name in ("generate.py", "headless.py")), *(ROOT / "model" / name for name in MODEL_FILES)]:
+                 *(ROOT / name for name in ("generator/generate.py", "headless/headless.py")), *(ROOT / "model" / name for name in MODEL_FILES)]:
         digest.update(path.name.encode() + path.read_bytes())
     return digest.hexdigest()[:16]
 
@@ -124,7 +125,7 @@ def train(folder: Path, checkpoint: Path, epochs: int) -> None:
     log = checkpoint.with_suffix(".log")
     with log.open("w") as stream:
         done = subprocess.run([sys.executable, str(ROOT / "model" / "train.py"), "--recordings", str(folder),
-                               "--all-fights", "--epochs", str(epochs), "--output", str(checkpoint)], stdout=stream, stderr=stream)
+                               "--epochs", str(epochs), "--output", str(checkpoint)], stdout=stream, stderr=stream)
     if done.returncode:
         raise SystemExit(f"Training failed, see {log}:\n{log.read_text()[-1500:]}")
 
@@ -211,7 +212,7 @@ def main() -> None:
     folder = args.output.resolve() / args.boss
     generate(args.boss, RECIPE, recordings, folder, args.workers)
     print(f"\nTrain on it, with other bosses' folders added as you like:\n  python model/train.py "
-          f"--recordings {folder} --all-fights --output model/checkpoints/NAME.pt")
+          f"--recordings {folder} --output model/checkpoints/NAME.pt")
 
 
 if __name__ == "__main__":

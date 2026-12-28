@@ -1,10 +1,10 @@
 """Run the real game without a window: the teacher's fights, its checks and evaluations, from the shell. generate.py plays its fights here.
 
-    python generator/headless.py fight eater-of-worlds --fights 8      the teacher plays; nothing is saved
-    python generator/headless.py fight eater-of-worlds --mistakes      the same, with a random move for a quarter second about once per second
-    python generator/headless.py check eater-of-worlds                 is the teacher right? Run it after a change in mod/Teacher/
-    python generator/headless.py evaluate all --model NAME.pt          the mod's Evaluate button: 15 fights per boss, reports in evals/
-    python generator/headless.py window all                            is a fight without a window the same as in the normal game? Opens one
+    python headless/headless.py fight eater-of-worlds --fights 8      the teacher plays; nothing is saved
+    python headless/headless.py fight eater-of-worlds --mistakes      the same, with a random move for a quarter second about once per second
+    python headless/headless.py check eater-of-worlds                 is the teacher right? Run it after a change in mod/Teacher/
+    python headless/headless.py evaluate all --model NAME.pt          the mod's Evaluate button: 15 fights per boss, reports in evals/
+    python headless/headless.py window all                            is a fight without a window the same as in the normal game? Opens one
 
 It builds the mod and starts tModLoader's server mode, where mod/Teacher/Headless.cs takes over. Several games run at a
 time, each with about 1 GB of memory, and each plays one fight after another. Everything lives in .headless/: your saves,

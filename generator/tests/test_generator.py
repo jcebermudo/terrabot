@@ -354,7 +354,7 @@ def test_format(fight):
 def test_fingerprint(folder):
     """A change to the mod, the game or the world counts. What an IDE's build writes into mod/obj/ doesn't."""
     for name in ("mod/Teacher.cs", "mod/build.txt", "mod/obj/Debug/AssemblyInfo.cs", "mod/bin/A.cs", "game/tModLoader.dll", "a.wld", "a.twld",
-                 "generator/generate.py", "generator/headless.py", *("model/" + name for name in generate.MODEL_FILES)):
+                 "generator/generate.py", "headless/headless.py", *("model/" + name for name in generate.MODEL_FILES)):
         (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_text("old")
     with patch.object(generate, "ROOT", folder), patch.multiple(headless, WORLD=folder / "a.wld", find_tml=lambda: folder / "game"):

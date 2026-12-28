@@ -297,13 +297,13 @@ The body and tail of worms, the Wall of Flesh's eyes and the Moon Lord's head ar
 You need Python 3.11 or newer with `model/` installed (`model/README.md`, Install), tModLoader and the .NET 8 SDK. The first command makes the world if there is none. All of this has only been tried on macOS. Run from the repo's root with the Python in `model/.venv`.
 
 ```
-python generator/headless.py fight eater-of-worlds --fights 4                     # the teacher plays, nothing is saved
-python generator/headless.py check eater-of-worlds                                # after a change in mod/Teacher/
-python generator/headless.py window all                                           # after a change in mod/: same fight with and without a window?
-python generator/headless.py evaluate all --model model/checkpoints/NAME.pt       # 15 fights per boss, reports in evals/
+python headless/headless.py fight eater-of-worlds --fights 4                      # the teacher plays, nothing is saved
+python headless/headless.py check eater-of-worlds                                 # after a change in mod/Teacher/
+python headless/headless.py window all                                            # after a change in mod/: same fight with and without a window?
+python headless/headless.py evaluate all --model model/checkpoints/NAME.pt        # 15 fights per boss, reports in evals/
 python generator/generate.py eater-of-worlds --quick                              # small test of every step, keeps nothing
 python generator/generate.py eater-of-worlds                                      # the dataset, takes hours
-python model/train.py --recordings data-generated/eater-of-worlds data-generated/eye-of-cthulhu --all-fights --output model/checkpoints/NAME.pt
+python model/train.py --output model/checkpoints/NAME.pt                          # the student of all bosses in data-generated/
 ```
 
 Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Only one command can run at a time, because they share that folder. A second one stops right away.
@@ -633,7 +633,7 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 | File | What it does |
 |---|---|
 | `generate.py` | Makes a dataset |
-| `headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation"). `window` compares it with the normal game |
+| `headless/headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation"). `window` compares it with the normal game |
 | `check.py` | Looks for impossible values in the finished dataset, and compares it with the recordings |
 | `tests/` | Tests for the files above (see "Tests"). Run them after a change here |
 | `mod/Teacher/` | The teacher, and the game's side of `headless.py` |

@@ -9,7 +9,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// The panel's Evaluate button: the AI fights one boss <see cref="Fights"/> times in a row, then the results are saved
-	/// as JSON and Markdown (<see cref="EvalReport"/>). Turn it on, then press a boss button.
+	/// as JSON (<see cref="EvalReport"/>). Turn it on, then press a boss button.
 	///
 	/// The fights run through <see cref="BossLoop"/>, so each starts exactly like a fight started by hand. Nothing is
 	/// recorded: it refuses to start while recording is on, and recording can't be turned on until it ends.

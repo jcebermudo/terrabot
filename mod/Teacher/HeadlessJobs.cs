@@ -9,7 +9,7 @@ using Terraria.ID;
 namespace TerrabotStateTracker
 {
 	/// <summary>
-	/// What a run without a window can do (generator/headless.py starts them). The tests are in Tests/:
+	/// What a run without a window can do (headless/headless.py starts them). The tests are in Tests/:
 	///   fight BOSS SEED               the teacher plays a fight
 	///   mistakes BOSS SEED            the same with mistakes on purpose: can the teacher get out of trouble, as it tells students to?
 	///   make BOSS SEED FOLDER [PT]    a fight for a dataset, with the teacher's grades: the teacher plays, or the student in PT

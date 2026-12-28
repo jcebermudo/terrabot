@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Text;
 using System.Text.Json;
 using Terraria;
 using Terraria.ModLoader;
@@ -10,8 +9,7 @@ using static TerrabotStateTracker.Units;
 
 namespace TerrabotStateTracker
 {
-	/// <summary>The results of one evaluation, saved to evals/ in the repo as .json (all of it) and .md (to read).
-	/// Times are game time.</summary>
+	/// <summary>The results of one evaluation, saved to evals/ in the repo as .json. Times are game time.</summary>
 	public sealed class EvalReport
 	{
 		public sealed class Fight
@@ -56,17 +54,16 @@ namespace TerrabotStateTracker
 			realSeconds += seconds;
 		}
 
-		/// <summary>Writes both files, replacing the ones from earlier in this evaluation. Returns the .md's path, or null
-		/// (after saying why in chat) if they can't be written. problem: why it isn't complete, or null.</summary>
+		/// <summary>Writes the file, replacing the one from earlier in this evaluation. Returns its path, or null
+		/// (after saying why in chat) if it can't be written. problem: why it isn't complete, or null.</summary>
 		public string Save(string problem)
 		{
 			try {
 				string folder = Path.Combine(AiPlay.FindRepositoryRoot(), "evals");
 				Directory.CreateDirectory(folder);
-				string path = Path.Combine(folder, name);
-				File.WriteAllText(path + ".json", JsonSerializer.Serialize(Json(problem), new JsonSerializerOptions { WriteIndented = true }));
-				File.WriteAllText(path + ".md", Markdown(problem));
-				return path + ".md";
+				string path = Path.Combine(folder, name + ".json");
+				File.WriteAllText(path, JsonSerializer.Serialize(Json(problem), new JsonSerializerOptions { WriteIndented = true }));
+				return path;
 			}
 			catch (Exception e) {
 				RecorderChat.Error($"Couldn't save the evaluation: {e.Message}");
@@ -93,7 +90,7 @@ namespace TerrabotStateTracker
 			return (Math.Max(0, middle - half), Math.Min(1, middle + half));
 		}
 
-		// ---- The files ----------------------------------------------------------------------------------------------
+		// ---- The file -----------------------------------------------------------------------------------------------
 
 		Dictionary<string, object> Json(string problem)
 		{
@@ -141,39 +138,6 @@ namespace TerrabotStateTracker
 				["outside_arena_sec"] = Math.Round(f.OutsideTicks / Tps, 2),
 			}).ToList();
 			return json;
-		}
-
-		string Markdown(string problem)
-		{
-			var (low, high) = WinRange();
-			var md = new StringBuilder();
-			md.AppendLine($"# {Boss}: {Wins} of {Results.Count} won").AppendLine();
-			if (problem != null)
-				md.AppendLine($"Not complete ({Results.Count} of {Evaluation.Fights} fights): {problem}.").AppendLine();
-			if (LateMoves > 0)
-				md.AppendLine($"Warning: {LateMoves} of {Decisions} moves answered an older observation. The AI may look worse than it is.").AppendLine();
-			md.AppendLine("| | |").AppendLine("|---|---|");
-			void Row(string label, string value) => md.AppendLine($"| {label} | {value} |");
-			Row("Model", $"`{Model}` ({policy["policy_sha256"]})");
-			Row("Move Randomness", $"{policy["policy_temperature"]:0.##}");
-			Row("Started (UTC)", $"{started:yyyy-MM-dd HH:mm}");
-			Row("Speed", $"{Speed:0.0}x ({SpeedMode})");
-			Row("Win rate", $"{(double)Wins / Results.Count:P0} (likely between {low:P0} and {high:P0})");
-			Row("Deaths, timeouts, boss left", $"{Count(FightOutcome.PlayerDeath)}, {Count(Evaluation.Timeout)}, {Count(FightOutcome.BossDespawn)}");
-			Row("Hits per minute", $"{HitsPerMinute:0.0}");
-			Row("Damage per minute", $"{DamagePerMinute:0}");
-			Row("Average fight", $"{AverageSeconds:0} s");
-			Row("Time outside the arena", $"{OutsideShare:P0}");
-			if (BossHpLeftWhenNotWon is double left)
-				Row("Boss health left when not won", $"{left:P0}");
-			md.AppendLine().AppendLine("Times are game time.").AppendLine();
-			md.AppendLine("| Fight | Result | Length | Hits | Damage | Lowest health | Boss health left | Outside arena |");
-			md.AppendLine("|---|---|---|---|---|---|---|---|");
-			for (int i = 0; i < Results.Count; i++) {
-				Fight f = Results[i];
-				md.AppendLine($"| {i + 1} | {f.Outcome} | {f.Ticks / Tps:0} s | {f.Hits} | {f.DamageTaken} | {f.LowestHp:P0} | {f.BossHpLeft:P0} | {f.OutsideTicks / Tps:0} s |");
-			}
-			return md.ToString();
 		}
 	}
 }

@@ -31,5 +31,5 @@ context/
 # Python
 __pycache__/
 
-# The game without a window (generator/headless.py)
+# The game without a window (headless/headless.py)
 .headless/

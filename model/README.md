@@ -1,6 +1,6 @@
 # Terrabot behavioral cloning
 
-This trains the movement policy from completed tModLoader recorder files (`.jsonl.gz`, schema `v1.0`). The model learns only the player's movement action. Target selection, aim, weapon fire, and healing stay in the deterministic C# controller.
+This trains the movement policy on the fights that `generator/` makes (`.jsonl.gz`, schema `v1.0`). The model learns only the player's movement action. Target selection, aim, weapon fire, and healing stay in the deterministic C# controller.
 
 ## Install
 
@@ -13,54 +13,41 @@ python -m pip install -e .
 
 ## Train
 
-Point the trainer at the `TerrabotRecordings` directory. It scans boss subfolders recursively and skips malformed or unsupported files with a message.
-
-```powershell
-python train.py `
-  --recordings "$env:USERPROFILE\OneDrive\Documents\My Games\Terraria\tModLoader\TerrabotRecordings" `
-  --output checkpoints\behavioral_cloning.pt
+```
+python train.py --output checkpoints/NAME.pt
 ```
 
-By default it trains for 30 epochs with batches of 256 and four CPU threads. It writes the best validation checkpoint to the requested output path and the final epoch to a sibling `_last.pt` file. Validation holds out whole fights when there are at least two recordings. With one fight, it reserves the final 20% of that episode and prints a warning because that validation segment is not an independent fight.
+This trains on all of `data-generated/`, subfolders included, and skips broken files with a message. For some bosses only, add their folders: `--recordings ../data-generated/golem ../data-generated/plantera`.
 
-`--all-fights` trains on every fight with no validation. It saves only the final epoch, to the output path, so there is no score on unseen fights: judge the model in game with the Evaluate button.
+Every step has `move_odds`, the teacher's odds for the 9 moves (`generator/README.md`). The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train.py`). Fights without them, such as recordings of a human, are skipped.
 
-With the five current recordings, the trainer holds one complete fight out for validation and uses the other four for training. It reports the action counts so sparse or missing movement actions are visible.
+By default it trains on every fight for 30 epochs with batches of 256, and saves the model after every epoch, over the one before. Each epoch's line shows the time left. There is no score on unseen fights, so judge the model by its fights in the game: `headless/headless.py evaluate`, or the mod's Evaluate button.
+
+The trainer prints how often each move is the best one, so a move with few or no examples is visible.
 
 ## Model
 
 - Fixed player, combat, encounter, and environment features are flattened, categorical fields are one-hot encoded, and numeric fields are standardized from training steps.
 - The ragged entity list uses a shared entity MLP and permutation-invariant DeepSets sum pooling. Numeric values include presence indicators; entity category, subtype, and collision shape use embeddings.
 - The 33 × 33 six-class terrain map is one-hot encoded and processed by a convolutional encoder.
-- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy. It also trains the critic output to predict whether the player is hit within the next second (`--hit-loss`), which makes the shared layers track threats. That output is not a PPO value yet.
+- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy. The critic isn't trained yet. It is there for PPO later.
 
 The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + Jump, Right + Jump, Drop, Left + Drop, Right + Drop. Missing action classes in the recordings are reported before training.
 
 ## Use the trained policy in Python
 
 ```python
-import torch
 from server import load_policy
 from helpers.policy import predict_action
 
-model, encoder = load_policy("checkpoints/behavioral_cloning.pt", torch.device("cpu"))
+model, encoder = load_policy("checkpoints/behavioral_cloning.pt")
 action_id, probabilities = predict_action(model, encoder, observation)
 ```
 
-The shared code is in `helpers/`: `recordings.py` reads and checks fight files, `encoder.py` turns an observation into arrays, and `policy.py` is the network, and `common.py` holds the small functions that several files use. `train.py` uses the first three; `server.py` uses the encoder, the network and `common.py`.
+The shared code is in `helpers/`: `recordings.py` reads and checks fight files, `encoder.py` turns an observation into arrays, `policy.py` is the network, and `common.py` holds the small functions that several files use. `train.py` uses the first three; `server.py` uses the encoder, the network and `common.py`.
 
 `observation` is one raw `step["observation"]` dictionary from a decoded recorder episode. The output action ID can be applied through the same 3-tick action mapping used by `ActionTracker`.
 
 ## Play in tModLoader
 
 The mod's **AI play** button starts `server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.
-
-## Training on generated fights
-
-`generator/` makes the dataset for a student: fights the game plays by itself against one boss, with the teacher's grades of all 9 moves (`generator/README.md`). `--recordings` takes several folders, so generated and recorded bosses can be mixed:
-
-```
-python train.py --recordings ../data-generated/eater-of-worlds ../data/eye-of-cthulhu --all-fights --output checkpoints/NAME.pt
-```
-
-Generated steps have `move_odds`, the teacher's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train.py`), and leaves out the settings made for copying a human.

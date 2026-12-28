@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import gzip
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -37,7 +37,6 @@ class Episode:
     steps: list[dict[str, Any]]
     summary: dict[str, Any]
     bad_value_steps: int = 0      # steps dropped for NaN or infinite values
-    part: slice = field(default_factory=lambda: slice(None))  # the steps to use, when training splits a fight in two (split_fights)
 
 
 def read_recordings(root: Path) -> Iterator[Episode]:

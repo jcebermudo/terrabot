@@ -296,7 +296,7 @@ Measures how well the AI model does against one boss.
 2. Press `Evaluate (15 fights)`, then a boss button. AI play and the loop turn on by themselves.
 3. Keep the game's window in front. The game pauses when it isn't, and carries on when you come back.
 
-The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. Press the button again to stop early. The report goes to `evals/` in the repo, as `.json` (everything) and `.md` (to read), and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
+The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. Press the button again to stop early. The report goes to `evals/` in the repo as `.json`, and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
 
 Every fight starts at the arena's spawn point with the boss's loadout.
 
@@ -305,8 +305,8 @@ Every fight starts at the arena's spawn point with the boss's loadout.
 The same evaluation without the game's window, always at full speed (macOS only so far):
 
 ```
-model/.venv/bin/python generator/headless.py evaluate wall-of-flesh golem --model model/checkpoints/NAME.pt
-model/.venv/bin/python generator/headless.py evaluate all --model model/checkpoints/NAME.pt
+model/.venv/bin/python headless/headless.py evaluate wall-of-flesh golem --model model/checkpoints/NAME.pt
+model/.venv/bin/python headless/headless.py evaluate all --model model/checkpoints/NAME.pt
 ```
 
 `all` is the 11 bosses, several at a time (`--at-once`). It runs the code of the button and writes the same reports to `evals/`. It also checks the start of every fight, and stops if the player isn't at the spawn point or doesn't have the loadout. Your own worlds, players and settings aren't used, so Move Randomness is 1, its default.

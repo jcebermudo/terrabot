@@ -1,14 +1,17 @@
-"""Inference process for the trained Terrabot movement policy. AI play in the mod starts it.
+"""Picks the player's moves during AI play. The mod starts it and talks to it over standard input and output.
 
-Protocol, over this process's standard input and output, one line per decision:
-    mod -> python   the observation as JSON (same shape as a recorded step's "observation")
-    mod -> python   {"seed": n} restarts the random choices from that seed; it gets no reply
-    python -> mod   {"action": 0..8, "confidence": the model's probability of that action}
-                    The action is the most likely move, or with --temperature above 0, a weighted random one that
-                    is held for a while (hold_or_pick). With NaN or infinity in the observation, it keeps its move.
-                    or {"error": "..."}, after which the mod goes idle until the next reply
-Standard output carries only those replies; log messages go to standard error, which the mod writes to its log.
-Combat, aiming and healing stay in the mod; this only picks the move.
+Every message is one line of JSON:
+    mod sends       an observation, for every decision
+    server replies  {"action": 0 to 8}
+                    or {"error": "..."}, and the player stands still until the next good reply
+    mod sends       {"seed": n} to restart the random choices. This gets no reply.
+
+What main() does
+    1. Load the model.
+    2. Pick a move for every observation, until the mod closes the input.
+
+Log messages go to standard error, because standard output is only for replies.
+Aiming, attacking and healing stay in the mod.
 """
 from __future__ import annotations
 
@@ -24,97 +27,90 @@ from helpers.common import has_bad_value
 from helpers.encoder import ObservationEncoder
 from helpers.policy import TerrabotPolicy, predict_action
 
-
 HERE = Path(__file__).resolve().parent
+
+# How long a move is held, with temperature above 0 (hold_or_pick).
+REDRAW = 0.125    # chance per decision of drawing a new move (1/8: about every 0.4 s)
+KEEP_RATIO = 0.4  # draw at once when the current move is less than this many times as likely as the top one
 
 
 def main():
     args = parse_args()
-    device = torch.device(args.device)
-    model, encoder = load_policy(args.checkpoint, device)
+
+    # 1. Load the model.
+    model, encoder = load_policy(args.checkpoint)
     print(f"Terrabot AI ready; checkpoint={args.checkpoint} temperature={args.temperature}", file=sys.stderr, flush=True)
 
+    # 2. Pick a move for every observation.
     rng = np.random.default_rng()
     current = None  # the move being held, with temperature above 0
     for line in sys.stdin.buffer:  # bytes, so the UTF-8 the mod sends decodes the same on every OS
-        if not line.strip():
-            continue
         try:
             message = json.loads(line)
             if "seed" in message:  # repeat the same random choices from here, as in a dataset's fights. No reply.
                 rng, current = np.random.default_rng(message["seed"]), None
                 continue
-            action, confidence = answer(message, model, encoder, device, args, current, rng)
-            current = action
-            reply = {"action": action, "confidence": confidence}
+            current = answer(message, model, encoder, args.temperature, current, rng)
+            reply = {"action": current}
         except Exception as error:
             reply = {"error": str(error)}
-        print(json.dumps(reply, separators=(",", ":")), flush=True)
+        print(json.dumps(reply), flush=True)
     # stdin closed: the mod stopped AI play or exited.
 
+
+# ---- Settings --------------------------------------------------------------
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Answer Terrabot observations on stdin with moves on stdout.")
     parser.add_argument("--checkpoint", type=Path, default=HERE / "checkpoints" / "behavioral_cloning.pt")
-    parser.add_argument("--device", default="cpu", help="cpu or a PyTorch device such as cuda")
     parser.add_argument("--temperature", type=float, default=0.0,
                         help="0: always the most likely move. Above 0: a random move, weighted by probability ** (1 / "
                              "temperature); 1 uses the model's odds as they are (the mod's 'Move Randomness' setting)")
-    parser.add_argument("--redraw", type=float, default=0.125,
-                        help="with temperature above 0: chance per decision of drawing a fresh move (1/8: about every 0.4 s)")
-    parser.add_argument("--keep-ratio", type=float, default=0.4,
-                        help="with temperature above 0: keep the current move while its probability is at least this "
-                             "share of the top move's")
-    args = parser.parse_args()
-    if args.temperature < 0 or not 0 < args.redraw <= 1 or not 0 <= args.keep_ratio <= 1:
-        parser.error("temperature must be 0 or more, redraw above 0 and at most 1, keep-ratio 0 to 1")
-    return args
+    return parser.parse_args()
 
 
-def load_policy(path: Path, device: torch.device) -> tuple[TerrabotPolicy, ObservationEncoder]:
-    """Rebuild the network and encoder exactly as train.py saved them."""
-    checkpoint = torch.load(path, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
+# ---- 1. Load the model -----------------------------------------------------
+
+def load_policy(path: Path) -> tuple[TerrabotPolicy, ObservationEncoder]:
+    """Rebuild the network and the encoder that train.py saved."""
+    checkpoint = torch.load(path, map_location="cpu", weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
         raise SystemExit(f"Unsupported policy checkpoint: {path}")
     encoder = ObservationEncoder(checkpoint["encoder"])
-    model = TerrabotPolicy(**checkpoint["model_config"]).to(device)
+    model = TerrabotPolicy(**checkpoint["model_config"])
     model.load_state_dict(checkpoint["model_state"])
-    model.eval()
     return model, encoder
 
 
-def answer(observation: dict, model, encoder, device, args, current: int | None,
-           rng: np.random.Generator) -> tuple[int, float]:
-    """One observation -> (move, the model's probability of that move). The most likely move, or with temperature
-    above 0, the held or freshly drawn move from hold_or_pick."""
+# ---- 2. Pick a move --------------------------------------------------------
+
+def answer(observation: dict, model, encoder, temperature: float, current: int | None, rng: np.random.Generator) -> int:
+    """Returns the move for one observation.
+    Temperature 0 takes the most likely move. Above 0, hold_or_pick decides."""
     if has_bad_value(observation):  # the game itself broke a number. Training never saw these, and the encoder would read them as 0
-        return current or 0, 0.0  # keep the move, so that the fight goes on. generate.py throws such a fight away
-    action, probabilities = predict_action(model, encoder, observation, device)
-    if args.temperature > 0:
-        action = hold_or_pick(probabilities, current, args.temperature, args.redraw, args.keep_ratio, rng)
-    return action, float(probabilities[action])
+        return current or 0  # keep the move, so that the fight goes on. generate.py throws such a fight away
+    action, probabilities = predict_action(model, encoder, observation)
+    if temperature > 0:
+        action = hold_or_pick(probabilities, current, temperature, rng)
+    return action
 
 
-def hold_or_pick(probabilities: np.ndarray, current: int | None, temperature: float, redraw: float,
-                 keep_ratio: float, rng: np.random.Generator) -> int:
-    """Keep the current move, or draw a fresh one with pick_move. Drawing every decision (1/20 s) makes the player
-    stutter: on the recorded Eye fights the move would change every 2.6 steps, against the human's 12. So a fresh
-    move is drawn only with chance `redraw`, or at once when the current move becomes unlikely (below keep_ratio
-    times the top move's probability), so a move the model now strongly prefers, such as a dodge, isn't delayed.
-    With redraw 1/8 and keep_ratio 0.4, replayed on the recorded Eye fights: a change every 12.4 steps, and when
-    the model gives one move 60% or more, a different move is held on 4% of steps."""
-    if current is None or probabilities[current] < keep_ratio * probabilities.max() or rng.random() < redraw:
+def hold_or_pick(probabilities: np.ndarray, current: int | None, temperature: float, rng: np.random.Generator) -> int:
+    """Keep the current move, or draw a new one. Drawing at every decision would make the player stutter.
+    A new move is drawn:
+        by chance    at a share of the decisions (REDRAW)
+        right away   when the current move is far less likely than the top one (KEEP_RATIO), so a dodge isn't late
+    A move lasts about 12 decisions, like a human's."""
+    if current is None or probabilities[current] < KEEP_RATIO * probabilities.max() or rng.random() < REDRAW:
         return pick_move(probabilities, temperature, rng)
     return current
 
 
 def pick_move(probabilities: np.ndarray, temperature: float, rng: np.random.Generator) -> int:
-    """A random move, weighted by probability ** (1 / temperature). Always taking the most likely move drops the
-    human's rarer choices: with "away" at 55% and "stop" or "turn back" at 45%, it runs away every time. Sampling
-    keeps that mix. Temperatures below 1 favour the top move. Done in log space so a small temperature can't
-    round every weight to 0."""
-    log_weights = np.log(np.maximum(probabilities.astype(np.float64), 1e-12)) / temperature
-    weights = np.exp(log_weights - log_weights.max())
+    """Draw a random move. Likely moves are drawn more often, and a lower temperature favours them more.
+    Always taking the top move would never play the others, even when they are almost as good.
+    Dividing by the top probability keeps a small temperature from rounding every weight to 0."""
+    weights = (probabilities / probabilities.max()).astype(np.float64) ** (1 / temperature)
     return int(rng.choice(len(weights), p=weights / weights.sum()))
 
 

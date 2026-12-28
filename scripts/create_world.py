@@ -68,7 +68,7 @@ def find_sdk():
 # ---- Build ----------------------------------------------------------------------------------
 
 def build_mod(tml, sdk, workspace):
-    """Copies the mod to <workspace>/ModSources/<ModName> and builds it with tModLoader itself, as generator/headless.py does."""
+    """Copies the mod to <workspace>/ModSources/<ModName> and builds it with tModLoader itself, as headless/headless.py does."""
     stage = workspace / "ModSources" / MOD_NAME
     if stage.exists():
         shutil.rmtree(stage)
@@ -237,7 +237,7 @@ def main():
     shutil.rmtree(out_dir / "artifacts", ignore_errors=True)
     shutil.copytree(gen_out / "artifacts", out_dir / "artifacts")
     shutil.copy2(snapshot / twld.name, out_dir / twld.name)
-    shutil.copy2(snapshot / wld.name, out_dir / wld.name)  # last: when it is there, everything is (generator/headless.py looks for it)
+    shutil.copy2(snapshot / wld.name, out_dir / wld.name)  # last: when it is there, everything is (headless/headless.py looks for it)
     for p in sorted(out_dir.rglob("*")):
         if p.is_file():
             print(f"  {p}")

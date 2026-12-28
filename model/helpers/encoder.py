@@ -51,10 +51,6 @@ ENTITY_CATEGORIES = {
     "attack_state": 8,
 }
 
-# The player's own motion. Mostly it shows what the last move was, so the policy can score well by repeating it
-# (the "copycat" shortcut) and then never starts moving from a standstill. Training hides these on some steps.
-SELF_MOTION_FIELDS = ("player.vel_x", "player.vel_y", "player.prev_jump_held", "player.jump_time_remaining")
-
 # The numbers that point left or right, and the value each one flips around: a flipped velocity is -v, and a flipped
 # position inside a tile (0 to 1) is 1 - x. A new horizontal field added to the mod must be added here too.
 # rotation_sin: turning a sprite's angle r into -r is exact for sprites drawn pointing up or down (most bosses and
