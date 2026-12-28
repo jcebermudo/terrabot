@@ -10,7 +10,8 @@ dependencies = [
 ]
 
 [tool.setuptools]
-py-modules = ["ai_server", "compare_evals", "encoder", "policy", "recordings", "train_behavioral_cloning"]
+py-modules = ["server", "train"]
+packages = ["helpers"]
 
 [build-system]
 requires = ["setuptools>=68"]

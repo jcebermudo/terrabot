@@ -118,16 +118,6 @@ namespace TerrabotStateTracker
 			return row[at] == 0 ? "none" : $"{row[at]} (types {string.Join(", ", types)})";
 		}
 
-		/// <summary>The first tick where the player's own values differ, or null. Later than the first difference, or never,
-		/// when what differed didn't reach the player.</summary>
-		public static int? PlayerDifference(FightTrace a, FightTrace b)
-		{
-			for (int tick = 0; tick < Math.Min(a.Ticks, b.Ticks); tick++)
-				if (!a.Tick(tick)[..PlayerFields.Length].SequenceEqual(b.Tick(tick)[..PlayerFields.Length]))
-					return tick;
-			return null;
-		}
-
 		static string Number(int bits) =>
 			BitConverter.Int32BitsToSingle(bits).ToString("R", System.Globalization.CultureInfo.InvariantCulture);
 	}

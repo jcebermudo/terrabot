@@ -17,7 +17,7 @@ namespace TerrabotStateTracker
 	///   2. In a normal game with its window, started by itself: the same moves, without the teacher. Every tick must be the same.
 	/// At the end the window plays one fight with a wrong move in it. That must be noticed, or the check says nothing.
 	///
-	/// Both sides run the code below, draw from the same seeds (<see cref="FastCheck.SeedRandom"/>) and start at the same time of
+	/// Both sides run the code below, draw from the same seeds (<see cref="RepeatableFight.SeedRandom"/>) and start at the same time of
 	/// day. The town's NPCs are taken out, because they wander around before the fight and take the first places in the list of NPCs.
 	/// Only when headless.py starts the game. In a game that a person starts, nothing here ever runs.
 	/// </summary>
@@ -52,7 +52,7 @@ namespace TerrabotStateTracker
 			(preset, seed, path, saved, wrongMove, dice, moves) = (boss, number, file, null, -1, new Random(number), new());
 			Running = AutoCombat.Enabled = true;
 			while (Running) {
-				FastCheck.BeforeUpdate();
+				RepeatableFight.BeforeUpdate();
 				Headless.Tick();
 			}
 		}
@@ -66,8 +66,8 @@ namespace TerrabotStateTracker
 			foreach (NPC npc in Main.npc) npc.active &= !npc.townNPC;
 			(Main.dayTime, Main.time, Main.raining, Main.windSpeedCurrent, Main.windSpeedTarget) = (true, 27000, false, 0, 0);
 			(Main.rainTime, Main.maxRaining, Main.cloudAlpha) = (0, 0, 0);
-			FastCheck.SaveStart(Headless.NewPlayer()); // after the world, because loading it clears this
-			FastCheck.ResetFight(preset, seed);
+			RepeatableFight.SaveStart(Headless.NewPlayer()); // after the world, because loading it clears this
+			RepeatableFight.ResetFight(preset, seed);
 		}
 
 		public override void PreUpdateEntities()
@@ -80,14 +80,14 @@ namespace TerrabotStateTracker
 			if (!Running)
 				return;
 			if (!Fighting) {
-				if (Main.GameUpdateCount % FastCheck.AlignTicks != 0 || Main.LocalPlayer.dead)
+				if (Main.GameUpdateCount % RepeatableFight.AlignTicks != 0 || Main.LocalPlayer.dead)
 					return;
 				StartOver();
 				(Fighting, trace, start, Headless.Move) = (true, null, Main.GameUpdateCount, 0); // the count starts again with the world
 			}
-			FastCheck.RestoreWeather();
-			FastCheck.SeedRandom(6);
-			if (Main.GameUpdateCount - start == FastCheck.SettleTicks) {
+			RepeatableFight.RestoreWeather();
+			RepeatableFight.SeedRandom(6);
+			if (Main.GameUpdateCount - start == RepeatableFight.SettleTicks) {
 				trace = new FightTrace();
 				BossLoadouts.Apply(preset);
 			}
@@ -112,7 +112,7 @@ namespace TerrabotStateTracker
 			trace.Add(Main.LocalPlayer);
 			if (Window && trace.Ticks % 3600 == 0)
 				Say($"{preset.Name}: {trace.Ticks} ticks played"); // headless.py closes a window that says nothing for 3 minutes
-			trace.Outcome = FightOutcome.Check(BossSeen(), start + FastCheck.SettleTicks, Recorder.BossId(preset), Main.LocalPlayer);
+			trace.Outcome = FightOutcome.Check(BossSeen(), start + RepeatableFight.SettleTicks, Recorder.BossId(preset), Main.LocalPlayer);
 			if (trace.Outcome == null && trace.Ticks >= LongestFight)
 				trace.Outcome = Evaluation.Timeout;
 			if (trace.Outcome == null)

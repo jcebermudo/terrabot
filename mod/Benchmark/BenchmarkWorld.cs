@@ -13,7 +13,7 @@ namespace TerrabotStateTracker
 	/// <summary>
 	/// Builds the five benchmark arenas when a new world is generated, checks them, and saves the layout with the world.
 	///
-	/// This only runs when the environment variable TERRABOT_OUT_DIR is set (scripts/generate_benchmark_world.py
+	/// This only runs when the environment variable TERRABOT_OUT_DIR is set (scripts/create_world.py
 	/// sets it). Normal worlds you create with the mod enabled are left alone.
 	/// </summary>
 	public class BenchmarkWorld : ModSystem

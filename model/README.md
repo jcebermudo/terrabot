@@ -16,7 +16,7 @@ python -m pip install -e .
 Point the trainer at the `TerrabotRecordings` directory. It scans boss subfolders recursively and skips malformed or unsupported files with a message.
 
 ```powershell
-python train_behavioral_cloning.py `
+python train.py `
   --recordings "$env:USERPROFILE\OneDrive\Documents\My Games\Terraria\tModLoader\TerrabotRecordings" `
   --output checkpoints\behavioral_cloning.pt
 ```
@@ -40,37 +40,27 @@ The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + J
 
 ```python
 import torch
-from ai_server import load_policy
-from policy import predict_action
+from server import load_policy
+from helpers.policy import predict_action
 
 model, encoder = load_policy("checkpoints/behavioral_cloning.pt", torch.device("cpu"))
 action_id, probabilities = predict_action(model, encoder, observation)
 ```
 
-The shared code is in three files: `recordings.py` reads and checks fight files, `encoder.py` turns an observation into arrays, and `policy.py` is the network. `train_behavioral_cloning.py` uses all three; `ai_server.py` uses the encoder and the network.
+The shared code is in `helpers/`: `recordings.py` reads and checks fight files, `encoder.py` turns an observation into arrays, and `policy.py` is the network, and `common.py` holds the small functions that several files use. `train.py` uses the first three; `server.py` uses the encoder, the network and `common.py`.
 
 `observation` is one raw `step["observation"]` dictionary from a decoded recorder episode. The output action ID can be applied through the same 3-tick action mapping used by `ActionTracker`.
 
 ## Play in tModLoader
 
-The mod's **AI play** button starts `ai_server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.
+The mod's **AI play** button starts `server.py` as a child process, which loads `checkpoints/behavioral_cloning.pt`. Every three ticks the mod writes one observation as a JSON line to the process's standard input and reads the move back from its standard output; there is no network port. The local `.venv` Python is used when present; otherwise the mod tries `python` (Windows) or `python3` from `PATH`. Set the Python executable, server path, or checkpoint path under **Settings → Mod Configuration → AI Play Config** if the defaults do not match your setup. AI play controls movement; the mod's target selection, firing, and healing remain active.
 
 ## Training on generated fights
 
 `generator/` makes the dataset for a student: fights the game plays by itself against one boss, with the teacher's grades of all 9 moves (`generator/README.md`). `--recordings` takes several folders, so generated and recorded bosses can be mixed:
 
 ```
-python train_behavioral_cloning.py --recordings ../data-generated/eater-of-worlds ../data/eye-of-cthulhu --all-fights --output checkpoints/NAME.pt
+python train.py --recordings ../data-generated/eater-of-worlds ../data/eye-of-cthulhu --all-fights --output checkpoints/NAME.pt
 ```
 
-Generated steps have `move_odds`, the teacher's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train_behavioral_cloning.py`), and leaves out the settings made for copying a human.
-
-## Comparing evaluations
-
-The mod's Evaluate button saves a report to `evals/` (`mod/README.md`, "Evaluation"). To compare two of them:
-
-```
-.venv/bin/python compare_evals.py ../evals/A.json ../evals/B.json
-```
-
-It prints both averages for wins, fight length, hits and damage, and how likely each gap is to be chance.
+Generated steps have `move_odds`, the teacher's odds for the 9 moves. The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train.py`), and leaves out the settings made for copying a human.

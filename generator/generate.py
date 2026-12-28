@@ -29,13 +29,13 @@ from pathlib import Path
 import headless
 from check import BROKEN, check_dataset, read_moments  # first: it makes the files in model/ importable
 from headless import ROOT
-from recordings import read_episode
+from helpers.recordings import read_episode
 
 # fights: per batch. Batch 0 is the teacher's. Then each round trains a student, for so many epochs, and lets it play one more.
 # wins: the part of batch 0 that the teacher must win, or it isn't good enough to learn from.
 RECIPE = {"fights": 80, "wins": 0.5, "rounds": 4, "epochs": 12, "seed": 0}
 QUICK = {"fights": 8, "wins": 0, "rounds": 1, "epochs": 1}  # 8 fights are too few to judge the teacher by
-MODEL_FILES = ("ai_server.py", "encoder.py", "policy.py", "recordings.py", "train_behavioral_cloning.py")
+MODEL_FILES = ("server.py", "helpers/common.py", "helpers/encoder.py", "helpers/policy.py", "helpers/recordings.py", "train.py")
 
 
 def say(text: str) -> None:
@@ -120,10 +120,10 @@ def read_result(path: Path) -> dict:
 
 
 def train(folder: Path, checkpoint: Path, epochs: int) -> None:
-    """Train a student on the whole folder with model/train_behavioral_cloning.py."""
+    """Train a student on the whole folder with model/train.py."""
     log = checkpoint.with_suffix(".log")
     with log.open("w") as stream:
-        done = subprocess.run([sys.executable, str(ROOT / "model" / "train_behavioral_cloning.py"), "--recordings", str(folder),
+        done = subprocess.run([sys.executable, str(ROOT / "model" / "train.py"), "--recordings", str(folder),
                                "--all-fights", "--epochs", str(epochs), "--output", str(checkpoint)], stdout=stream, stderr=stream)
     if done.returncode:
         raise SystemExit(f"Training failed, see {log}:\n{log.read_text()[-1500:]}")
@@ -210,7 +210,7 @@ def main() -> None:
         return
     folder = args.output.resolve() / args.boss
     generate(args.boss, RECIPE, recordings, folder, args.workers)
-    print(f"\nTrain on it, with other bosses' folders added as you like:\n  python model/train_behavioral_cloning.py "
+    print(f"\nTrain on it, with other bosses' folders added as you like:\n  python model/train.py "
           f"--recordings {folder} --all-fights --output model/checkpoints/NAME.pt")
 
 

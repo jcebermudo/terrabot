@@ -1,7 +1,7 @@
 """Train Terrabot's movement policy by copying recorded human play (behavioral cloning).
 
 Usage:
-    python train_behavioral_cloning.py --recordings <folder of recorded .jsonl.gz fights>
+    python train.py --recordings <folder of recorded .jsonl.gz fights>
 
 The idea
     The mod records boss fights played by a human. Every 3 game ticks (1/20 s) it saves one step: an observation
@@ -43,7 +43,7 @@ Training choices
       makes the shared layers track threats, which dodging needs too.
     Validation always uses the plain labels and no hit weights, so its numbers stay comparable between runs.
 
-Shared with AI play: recordings.py reads the fights, encoder.py turns observations into arrays, policy.py is
+Shared code in helpers/: recordings.py reads the fights, encoder.py turns observations into arrays, policy.py is
 the network.
 """
 from __future__ import annotations
@@ -59,9 +59,9 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from encoder import SELF_MOTION_FIELDS, ObservationEncoder
-from policy import TerrabotPolicy, batch_samples
-from recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_episode, read_recordings
+from helpers.encoder import SELF_MOTION_FIELDS, ObservationEncoder
+from helpers.policy import TerrabotPolicy, batch_samples
+from helpers.recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_episode, read_recordings
 
 # A run only mixes fights recorded with the same file format, mod version, world and auto-combat setting
 # (notes/DATA_PIPELINE.md §5).
@@ -470,7 +470,7 @@ def near_change_accuracy(samples: list[dict], predictions: list[int]) -> float:
 
 
 def save_checkpoint(path: Path, model, encoder, model_config, epoch, val_loss, trained_on: dict) -> None:
-    """Save everything ai_server.py needs to rebuild the policy, plus a record of what it was trained on."""
+    """Save everything server.py needs to rebuild the policy, plus a record of what it was trained on."""
     path.parent.mkdir(parents=True, exist_ok=True)
     torch.save({
         "format": "terrabot_behavioral_cloning_v1",

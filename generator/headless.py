@@ -28,7 +28,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
-from generate_benchmark_world import MOD_NAME, find_sdk, find_tml  # noqa: E402
+from create_world import MOD_NAME, find_sdk, find_tml  # noqa: E402
 
 HOME = ROOT / ".headless"
 WORLD = ROOT / "worlds" / "classic" / "terrabot_v1_seed001_classic.wld"
@@ -89,7 +89,7 @@ def make_world() -> None:
     print(f"There is no world in {WORLD.parent} yet. Making it and checking it first, which takes about a minute.", flush=True)
     log = HOME / "world.log"
     with log.open("w") as out:
-        made = subprocess.run([sys.executable, ROOT / "scripts/generate_benchmark_world.py", "--world-name", WORLD.stem, "--out-dir", WORLD.parent,
+        made = subprocess.run([sys.executable, ROOT / "scripts/create_world.py", "--world-name", WORLD.stem, "--out-dir", WORLD.parent,
                                "--workspace", HOME / "world"], stdout=out, stderr=subprocess.STDOUT)
     if made.returncode or not WORLD.exists():
         raise SystemExit(f"The world couldn't be made, or it didn't pass its checks. See {log}")

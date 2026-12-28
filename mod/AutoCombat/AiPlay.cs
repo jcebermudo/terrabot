@@ -28,7 +28,7 @@ namespace TerrabotStateTracker
 	}
 
 	/// <summary>
-	/// Runs the trained movement policy in a Python process (model/ai_server.py). Every decision, the observation goes
+	/// Runs the trained movement policy in a Python process (model/server.py). Every decision, the observation goes
 	/// to the process's standard input as one JSON line, and the move comes back as one line on its standard output.
 	/// One request is in flight at a time, so the pipe never holds more than one observation.
 	/// </summary>
@@ -102,7 +102,7 @@ namespace TerrabotStateTracker
 
 			AiPlayConfig config = AiPlayConfig.Instance;
 			string script = ExpandPath(string.IsNullOrWhiteSpace(config.ServerScriptPath)
-				? Path.Combine(FindRepositoryRoot(), "model", "ai_server.py") : config.ServerScriptPath);
+				? Path.Combine(FindRepositoryRoot(), "model", "server.py") : config.ServerScriptPath);
 			string checkpoint = CheckpointPath;
 			if (!File.Exists(script)) {
 				Volatile.Write(ref status, "server script missing");
@@ -178,7 +178,7 @@ namespace TerrabotStateTracker
 			lastWrite = WriteLine(process, observation);
 		}
 
-		/// <summary>Restarts the policy's random choices from a seed, so a fight can be repeated (<see cref="FastCheck"/>).
+		/// <summary>Restarts the policy's random choices from a seed, so a student's fight can be repeated (<see cref="HeadlessJobs"/>).
 		/// Waits for the reply in flight first. False if Python isn't answering.</summary>
 		internal static bool Reseed(int seed, int limitMs)
 		{
@@ -394,7 +394,7 @@ namespace TerrabotStateTracker
 			candidates.Add(Environment.CurrentDirectory);
 			foreach (string candidate in candidates) {
 				for (DirectoryInfo directory = new(candidate); directory != null; directory = directory.Parent) {
-					if (File.Exists(Path.Combine(directory.FullName, "model", "ai_server.py")))
+					if (File.Exists(Path.Combine(directory.FullName, "model", "server.py")))
 						return directory.FullName;
 				}
 			}

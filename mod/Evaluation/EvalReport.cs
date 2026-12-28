@@ -11,7 +11,7 @@ using static TerrabotStateTracker.Units;
 namespace TerrabotStateTracker
 {
 	/// <summary>The results of one evaluation, saved to evals/ in the repo as .json (all of it) and .md (to read).
-	/// Times are game time. compare_evals.py in model/ compares two of these.</summary>
+	/// Times are game time.</summary>
 	public sealed class EvalReport
 	{
 		public sealed class Fight

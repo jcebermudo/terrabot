@@ -210,7 +210,7 @@ All fights are in one world that was made for this project: `worlds/classic/terr
 | D, underground jungle | Plantera | 120 x 100 | 3 |
 | E, jungle temple | Golem | 60 x 40 | 2 |
 
-If that file isn't there, the first command makes it, which takes about a minute. `scripts/generate_benchmark_world.py` generates the world, builds the arenas into it and runs 115 checks. Then it loads the saved world and runs them again. The world is only put in place if everything passes. Otherwise the command stops before any fight.
+If that file isn't there, the first command makes it, which takes about a minute. `scripts/create_world.py` generates the world, builds the arenas into it and runs 115 checks. Then it loads the saved world and runs them again. The world is only put in place if everything passes. Otherwise the command stops before any fight.
 
 Then, for the fights:
 
@@ -303,7 +303,7 @@ python generator/headless.py window all                                         
 python generator/headless.py evaluate all --model model/checkpoints/NAME.pt       # 15 fights per boss, reports in evals/
 python generator/generate.py eater-of-worlds --quick                              # small test of every step, keeps nothing
 python generator/generate.py eater-of-worlds                                      # the dataset, takes hours
-python model/train_behavioral_cloning.py --recordings data-generated/eater-of-worlds data-generated/eye-of-cthulhu --all-fights --output model/checkpoints/NAME.pt
+python model/train.py --recordings data-generated/eater-of-worlds data-generated/eye-of-cthulhu --all-fights --output model/checkpoints/NAME.pt
 ```
 
 Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Only one command can run at a time, because they share that folder. A second one stops right away.
@@ -597,7 +597,7 @@ The student reads everything except the fields marked "not read". Those are only
 
 ## Tests
 
-The code for them is in three folders:
+The code for them is in two folders:
 
 | File | Question | Run it with |
 |---|---|---|
@@ -606,7 +606,6 @@ The code for them is in three folders:
 | `mod/Teacher/Tests/WindowCheck.cs` | Is a fight without a window the same as in the normal game? | `headless.py window all` |
 | `mod/Teacher/Tests/ReplayCheck.cs` | Is a saved fight what really happened? | Runs by itself at the end of `generate.py` |
 | `generator/tests/test_generator.py` | Does each check of the dataset catch the fault it is there for? Is the format still the one in this README? Does a run stop when it should, and go on correctly? | `python generator/tests/test_generator.py` |
-| `model/tests/test_policy.py` | Does the student read its inputs correctly, and does it learn the teacher's grades? | `python model/tests/test_policy.py` |
 
 Two more need no code of their own. `headless.py fight <boss> --mistakes` counts how often the teacher wins when things go wrong, and `generate.py <boss> --quick` runs the whole pipeline in small. What `generate.py` checks in every run is under "How the dataset is checked".
 

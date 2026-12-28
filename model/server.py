@@ -20,8 +20,9 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from encoder import ObservationEncoder, has_bad_value
-from policy import TerrabotPolicy, predict_action
+from helpers.common import has_bad_value
+from helpers.encoder import ObservationEncoder
+from helpers.policy import TerrabotPolicy, predict_action
 
 
 HERE = Path(__file__).resolve().parent
@@ -40,7 +41,7 @@ def main():
             continue
         try:
             message = json.loads(line)
-            if "seed" in message:  # the mod's fast mode check: repeat the same random choices from here. No reply.
+            if "seed" in message:  # repeat the same random choices from here, as in a dataset's fights. No reply.
                 rng, current = np.random.default_rng(message["seed"]), None
                 continue
             action, confidence = answer(message, model, encoder, device, args, current, rng)
@@ -71,7 +72,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def load_policy(path: Path, device: torch.device) -> tuple[TerrabotPolicy, ObservationEncoder]:
-    """Rebuild the network and encoder exactly as train_behavioral_cloning.py saved them."""
+    """Rebuild the network and encoder exactly as train.py saved them."""
     checkpoint = torch.load(path, map_location=device, weights_only=True)  # a checkpoint is data; never run code hidden in one
     if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
         raise SystemExit(f"Unsupported policy checkpoint: {path}")

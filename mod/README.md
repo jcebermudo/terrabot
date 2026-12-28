@@ -123,11 +123,11 @@ Turn it on with the Auto-combat button on the panel. It starts off. While it is 
 
 ### AI play
 
-Train the movement policy using `model/train_behavioral_cloning.py`. The AI play panel button starts `model/ai_server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
+Train the movement policy using `model/train.py`. The AI play panel button starts `model/server.py` as a child Python process, talks to it over its standard input and output, and applies its nine-way movement action every three ticks. It also turns auto-combat on, so targeting, firing and healing keep running independently. To use custom paths or a different Python installation, edit `AI Play Config` under Settings → Mod Configuration. Press the button again to stop AI movement and restore the previous auto-combat setting.
 
 The `AI model` button below it shows which `.pt` file AI play loads (by default `model/checkpoints/behavioral_cloning.pt`). Click it to choose another one in the system file picker (Finder on a Mac). The choice is saved to `AI Play Config`. If AI play is running, turn it off and on to load the new model.
 
-`Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`model/ai_server.py`, `hold_or_pick`).
+`Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`model/server.py`, `hold_or_pick`).
 
 Takeover (Phase 2): while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play (you're in control)", green and checked, while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
 
@@ -317,18 +317,6 @@ model/.venv/bin/python generator/headless.py evaluate all --model model/checkpoi
 - Drawing refreshes a few things the fight depends on: the camera position used for aiming, and the scan for biomes, campfires and heart lanterns. Fast mode refreshes these itself, as often as at normal speed.
 - The game lowers its graphics quality when it draws few frames, and that also slows liquids. Fast mode holds it at the 60 fps value.
 
-`model/compare_evals.py` compares two reports, for example of two models.
-
-### Checking fast mode
-
-`Check fast mode` plays the same fights at normal and at fast speed and compares every tick: the player, the enemies, the projectiles and the AI's moves. The game's and the AI's random choices come from a seed, so the same seed should give the same fight. It uses 3 seeds each for the Eye of Cthulhu and the Eater of Worlds. For each seed:
-
-1. Two fast fights, which must be identical. If not, fights can't be repeated and the check stops.
-2. A fast fight that doesn't wait for the AI's replies. It must differ, which shows that the check notices a real fault.
-3. A normal-speed fight, which must be identical to the fast one. If it isn't, a second normal fight shows whether fights repeat at normal speed.
-
-The report goes to `evals/<time>_fast-mode-check.md` and `.json`, with the first tick and value that differ. It won't start with the game's Frame Skip setting on On. Keep the game's window in front, and the mouse still and off the panel. The check doesn't cover four things, because it holds them equal at both speeds: graphics quality, the exact tick on which the game notices a new biome or campfire, wind and rain, which stay as they were, and falling stars, which are off. It says nothing about bosses it doesn't fight.
-
 ## Recorder
 
 Records boss fights for imitation learning. The format is in `notes/DATA_PIPELINE.md` and the start and end rules are in `notes/COMBAT_CONTROLLER.md`.
@@ -405,7 +393,7 @@ The sizes come from `World Specs.md`. The in-game builder uses thin shells (4 or
 One command builds a Small Corruption world with the five arenas inside, checks it, and reloads it to check again:
 
 ```sh
-python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001
+python3 scripts/create_world.py --seed terrabot_v1_seed001
 ```
 
 Options: `--world-name` (defaults to the seed), `--difficulty` (0 is Classic and the default, 3 is Journey), `--out-dir` (default `worlds/master`), `--workspace`, `--port` and `--timeout`.

@@ -36,7 +36,7 @@ namespace TerrabotStateTracker
 		static void Update(On_Main.orig_DoUpdate orig, Main self, ref GameTime gameTime)
 		{
 			if (!Evaluation.FastNow) {
-				FastCheck.BeforeUpdate();
+				RepeatableFight.BeforeUpdate();
 				orig(self, ref gameTime);
 				return;
 			}
@@ -47,7 +47,7 @@ namespace TerrabotStateTracker
 				// The game lowers this when few frames are drawn, and it also sets how fast liquids flow. 1 is its value at 60 fps.
 				Main.gfxQuality = 1f;
 
-				FastCheck.BeforeUpdate();
+				RepeatableFight.BeforeUpdate();
 				uint before = Main.GameUpdateCount;
 				orig(self, ref gameTime);
 

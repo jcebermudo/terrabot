@@ -7,7 +7,7 @@
   4. boots the server again on the saved world as a reload smoke test
   5. copies the verified world and metadata into --out-dir
 
-    python3 scripts/generate_benchmark_world.py --seed terrabot_v1_seed001
+    python3 scripts/create_world.py --seed terrabot_v1_seed001
 """
 import argparse
 import json

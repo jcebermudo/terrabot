@@ -35,9 +35,9 @@ namespace TerrabotStateTracker
 		/// <summary>The Fast button. Can be switched during an evaluation, but then the report can't be called fast or normal.</summary>
 		public static bool Fast { get; private set; } = true;
 		/// <summary>True while the game should run as fast as it can.</summary>
-		public static bool FastNow => Fast && fighting || FastCheck.FastNow || WindowCheck.FastNow;
-		/// <summary>An evaluation or a fast mode check is running: no keys, no recording, and the panel is mostly locked.</summary>
-		public static bool InControl => Running || FastCheck.Running || WindowCheck.Running;
+		public static bool FastNow => Fast && fighting || WindowCheck.FastNow;
+		/// <summary>An evaluation or the window check is running: no keys, no recording, and the panel is mostly locked.</summary>
+		public static bool InControl => Running || WindowCheck.Running;
 
 		static BossLoadouts.Preset preset;
 		static ArenaRecord arena;
@@ -86,7 +86,7 @@ namespace TerrabotStateTracker
 		/// <summary>A panel button that would change the fights: during an evaluation it only says so.</summary>
 		internal static Action Locked(Action onClick) => () => {
 			if (InControl)
-				RecorderChat.Warn("An evaluation or check is running. Stop it first.");
+				RecorderChat.Warn("An evaluation is running. Stop it first.");
 			else
 				onClick();
 		};
@@ -223,7 +223,6 @@ namespace TerrabotStateTracker
 		/// to this tick's observation is in. So the AI is never late, at any speed.</summary>
 		internal static void AwaitMove()
 		{
-			FastCheck.AwaitMove();
 			if (!fighting)
 				return;
 			if (!AiPlay.WaitForReply(ReplyLimitMs)) {
@@ -310,7 +309,7 @@ namespace TerrabotStateTracker
 		{
 			if (Evaluation.InControl && Player.whoAmI == Main.myPlayer)
 				Player.selectedItem = 0;
-			FastCheck.SeedRandom(7); // the shot itself
+			RepeatableFight.SeedRandom(7); // the shot itself
 			return true;
 		}
 	}

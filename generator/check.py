@@ -11,8 +11,8 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "model"))
-from encoder import ENTITY_CATEGORIES, ObservationEncoder  # noqa: E402
-from recordings import Episode, read_episode  # noqa: E402
+from helpers.encoder import ENTITY_CATEGORIES, ObservationEncoder  # noqa: E402
+from helpers.recordings import Episode, read_episode  # noqa: E402
 
 FEW = 34  # a type of enemy seen fewer times gets a warning: that says little about it
 # The game itself moves these in another way than their speed says, and the mod saves what the game has. Without any speed: the body

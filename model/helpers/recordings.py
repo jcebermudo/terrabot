@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterator
 
-from encoder import has_bad_value
+from .common import has_bad_value
 
 # The 9 moves the policy chooses between. The index is the action ID the mod sends and receives.
 ACTION_LABELS = (

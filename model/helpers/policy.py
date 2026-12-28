@@ -8,7 +8,7 @@ What the policy controls
     Only movement. Aiming, shooting and healing stay in the mod's own controller. The network also has a critic
     (value head) for later PPO fine-tuning; behavioral cloning trains only the actor.
 
-The steps before this file: recordings.py loads fights, encoder.py turns observations into arrays.
+The steps before this file, also in helpers/: recordings.py loads fights, encoder.py turns observations into arrays.
 """
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
+from .encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
 
 
 class TerrabotPolicy(nn.Module):

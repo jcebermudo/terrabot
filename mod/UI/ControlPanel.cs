@@ -94,14 +94,10 @@ namespace TerrabotStateTracker
 				rows.Add(new(p.Name, Boss, Evaluation.Locked(() => Evaluation.BossClicked(p)), p.IconNpc, InGrid: true));
 			}
 			rows.Add(new("Evaluate the AI model", Color.Transparent, null));
-			rows.Add(Toggle(Evaluation.Label, Evaluation.Armed || Evaluation.Running,
-				FastCheck.Running ? Evaluation.Locked(Evaluation.Toggle) : Evaluation.Toggle));
+			rows.Add(Toggle(Evaluation.Label, Evaluation.Armed || Evaluation.Running, Evaluation.Toggle));
 			rows.Add(Toggle("Fast", Evaluation.Fast, Evaluation.ToggleFast) with { Inline = true });
 			if (Evaluation.Running)
 				rows.Add(new(Evaluation.Progress, Color.Transparent, null));
-			rows.Add(Toggle(FastCheck.Label, FastCheck.Running, FastCheck.Running ? FastCheck.Toggle : Evaluation.Locked(FastCheck.Toggle)));
-			if (FastCheck.Running)
-				rows.Add(new(FastCheck.Progress, Color.Transparent, null));
 			rows.Add(new("Recording", Color.Transparent, null));
 			rows.Add(Toggle("Record during fight", Recorder.Enabled, Recorder.Toggle));
 			rows.Add(new("Recording path: " + ShortPath(RecorderConfig.Instance.Folder), Idle, Recorder.OpenFolder));

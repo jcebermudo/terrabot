@@ -23,7 +23,7 @@ Configs: {
 
 		ServerScriptPath: {
 			Label: Inference Server Path
-			Tooltip: Blank uses model/ai_server.py in the project.
+			Tooltip: Blank uses model/server.py in the project.
 		}
 
 		CheckpointPath: {

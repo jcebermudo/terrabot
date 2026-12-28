@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import check
 import generate
 import headless
-from recordings import MIRROR_ACTION, read_episode
+from helpers.recordings import MIRROR_ACTION, read_episode
 
 BOSS = "eater-of-worlds"
 
