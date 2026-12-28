@@ -20,6 +20,7 @@ on unseen fights: judge it by its fights in the game (headless.py evaluate, or t
 from __future__ import annotations
 
 import argparse
+import json
 import time
 from collections import Counter
 from pathlib import Path
@@ -87,6 +88,11 @@ def parse_args() -> argparse.Namespace:
 
 def load_fights(roots: list[Path]) -> list[Episode]:
     """Read the fights under the folders and keep the usable ones, without their steps (step 2 reads those again)."""
+    for record in (path for root in roots for path in sorted(root.rglob("run/run.json"))):  # generate.py's record of a dataset
+        if not json.loads(record.read_text()).get("finished"):
+            print(f"WARNING: the {record.parent.parent.name} dataset isn't finished: its last check failed or didn't run. "
+                  "Training on it anyway.", flush=True)
+
     fights, fights_per_boss, bad_steps = [], Counter(), 0
     for root in roots:
         found = 0

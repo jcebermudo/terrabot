@@ -17,7 +17,7 @@ python -m pip install -e .
 python train.py --output checkpoints/NAME.pt
 ```
 
-This trains on all of `data-generated/`, subfolders included, and skips broken files with a message. For some bosses only, add their folders: `--recordings ../data-generated/golem ../data-generated/plantera`.
+This trains on all of `data-generated/`, subfolders included, and skips broken files with a message. It warns about a dataset that `generate.py` didn't finish, and still trains on it. For some bosses only, add their folders: `--recordings ../data-generated/golem ../data-generated/plantera`.
 
 Every step has `move_odds`, the teacher's odds for the 9 moves (`generator/README.md`). The trainer learns those odds instead of the move that was played (`TEACHER_SHARPNESS` in `train.py`). Fights without them, such as recordings of a human, are skipped.
 
