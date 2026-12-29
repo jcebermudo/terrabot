@@ -122,9 +122,23 @@ namespace TerrabotStateTracker
 			Main.WaveQuality = 0;
 			foreach (string effect in new[] { "Graveyard", "Sepia", "WaterDistortion", "HeatDistortion", "Sandstorm", "Blizzard" })
 				Filters.Scene[effect] = new Filter(new ScreenShaderData("none")); // looked up by the player's zone checks, never drawn
+			foreach (string sky in new[] { "Lantern", "Party", "Slime" })
+				SkyManager.Instance[sky] = new NoSky(); // Lantern Night, a party and slime rain start by chance, and crash the game without one
 			Player player = Main.player[0] = NewPlayer();
 			player.Spawn(PlayerSpawnContext.SpawningIntoWorld);
 			Camera(player);
+		}
+
+		/// <summary>A sky that only remembers whether it is on.</summary>
+		class NoSky : CustomSky
+		{
+			bool on;
+			public override void Activate(Vector2 position, params object[] args) => on = true;
+			public override void Deactivate(params object[] args) => on = false;
+			public override void Reset() => on = false;
+			public override bool IsActive() => on;
+			public override void Update(GameTime gameTime) { }
+			public override void Draw(SpriteBatch spriteBatch, float minDepth, float maxDepth) { }
 		}
 
 		internal static void ResetWorldDice()
