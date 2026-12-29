@@ -4,7 +4,7 @@
     model/.venv/bin/python rl/train.py NAME --minutes 15    stops by itself after 15 minutes (default: 8 hours)
 
 It repeats rounds until the time is up or you press Ctrl+C:
-    1. 8 games play (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
+    1. The game processes play (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
     2. The model learns from it (ppo.py).
     3. Everything is saved, so a stop loses only the round that was going on.
 
@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import multiprocessing
+import os
 import time
 from collections import deque
 from pathlib import Path
@@ -45,7 +46,7 @@ BC_RESULTS = {
 }
 GOAL = 0.9
 SMALLEST_SHARE = 0.05  # of the playing time, for every boss, on average over many rounds
-GAMES = 8              # at the same time. More wasn't faster on this Mac
+GAMES = 1 if os.name == "nt" else 8  # Windows tModLoader locks the shared world file while a server is open
 SECOND = 20            # decisions
 DECISIONS = 16384      # per game and round: about 14 minutes of fighting
 WARM_UP = 5            # rounds in which only the critic learns. An untrained critic would teach the model nonsense

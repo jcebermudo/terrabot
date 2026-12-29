@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Net;
 using System.Net.Sockets;
 using System.Text.Json;
 using Terraria;
@@ -23,8 +24,16 @@ namespace TerrabotStateTracker
 		public static void Run(BossLoadouts.Preset preset, int seed, string socketPath)
 		{
 			if (python == null) {
-				var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-				socket.Connect(new UnixDomainSocketEndPoint(socketPath));
+				Socket socket;
+				if (socketPath.StartsWith("tcp://", StringComparison.Ordinal)) {
+					var address = new Uri(socketPath);
+					socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+					socket.Connect(IPAddress.Loopback, address.Port);
+				}
+				else {
+					socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+					socket.Connect(new UnixDomainSocketEndPoint(socketPath));
+				}
 				python = new NetworkStream(socket, ownsSocket: true);
 			}
 			string boss = Recorder.BossId(preset), outcome = null;

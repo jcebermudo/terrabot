@@ -405,7 +405,7 @@ The script runs without any GUI:
 1. It copies the mod into its own workspace (`.benchmark-workspace/`) and builds it there. Your saves and mods are never touched.
 2. First boot: it starts a tModLoader server that creates the world. The mod forces Corruption (`PreWorldGen`). After all the normal world generation steps, it carves the arenas and audits them (`PostWorldGen`).
 3. It checks that the `.wld`, the `.twld` and `world_verify.json` exist and that the audit passed.
-4. Second boot: it loads the saved world and runs the whole audit again while the server saves on exit. This proves the arenas survive a save and a load.
+4. macOS and Linux: a second boot loads the saved world and runs the whole audit again while the server saves on exit. On Windows, tModLoader does not accept server commands through redirected stdin, so the generator skips this reload audit after the first boot passes.
 5. It copies the original generated world and the results to `--out-dir`.
 
 The generator only runs when the script sets the `TERRABOT_OUT_DIR` environment variable. Worlds you create by hand with the mod enabled are left alone.

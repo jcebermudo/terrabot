@@ -8,23 +8,29 @@
 
 It builds the mod and starts tModLoader's server mode, where mod/Teacher/Headless.cs takes over. Several games run at a
 time, each with about 1 GB of memory, and each plays one fight after another. Everything lives in .headless/: your saves,
-mods and worlds are never touched, and nothing is saved there either. Needs tModLoader, the .NET 8 runtime and
-worlds/classic/. macOS only so far.
+mods and worlds are never touched. Needs tModLoader, the .NET 8 SDK and worlds/classic/. Supports macOS and Windows;
+Linux support depends on the tModLoader installation.
 """
 from __future__ import annotations
 
 import argparse
-import fcntl
 import filecmp
 import json
 import os
+import platform
 import shutil
+import socket
 import subprocess
 import sys
 import threading
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+if os.name == "nt":
+    import msvcrt
+else:
+    import fcntl
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -33,15 +39,23 @@ from create_world import MOD_NAME, find_sdk, find_tml  # noqa: E402
 HOME = ROOT / ".headless"
 WORLD = ROOT / "worlds" / "classic" / "terrabot_v1_seed001_classic.wld"
 CHECKS = {"same": 40, "exact": 12, "leaks": 1, "grading": 1}
-YOURS = Path.home() / "Library/Application Support/Terraria/tModLoader/config.json"  # only read: the video settings of your own game
+if platform.system() == "Darwin":
+    YOURS = Path.home() / "Library/Application Support/Terraria/tModLoader/config.json"
+else:
+    YOURS = Path.home() / "Documents/My Games/Terraria/tModLoader/config.json"
 START_LIMIT = 180  # seconds until the mod must have taken over the game; it takes about 10
 
 
-def game(*arguments: str, play: bool = False) -> subprocess.Popen:
+def game(*arguments: str, play: bool = False, extra_env: dict[str, str] | None = None) -> subprocess.Popen:
     """Start tModLoader without a window. Its own .NET is for Intel; the installed one runs it natively, about twice as fast."""
     folder = find_tml()
-    environment = {**os.environ, "DYLD_LIBRARY_PATH": str(folder / "Libraries/Native/OSX"), "DOTNET_gcConcurrent": "0",
-                   "TERRABOT_HEADLESS": "1" if play else ""}
+    environment = {**os.environ, "DOTNET_gcConcurrent": "0", "TERRABOT_HEADLESS": "1" if play else ""}
+    if platform.system() == "Darwin":
+        environment["DYLD_LIBRARY_PATH"] = str(folder / "Libraries/Native/OSX")
+    elif platform.system() == "Linux":
+        environment["LD_LIBRARY_PATH"] = str(folder / "Libraries/Native/Linux")
+    if extra_env:
+        environment.update(extra_env)
     return subprocess.Popen([str(find_sdk()), "tModLoader.dll", "-server", *arguments, "-tmlsavedirectory", str(HOME)], cwd=folder,
                             env=environment, stdin=subprocess.PIPE if play else subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
@@ -53,11 +67,16 @@ def play_with_window(fights: Path, normal_speed: bool) -> bool:
     remove = not app_id.exists()
     settings = json.loads(YOURS.read_text()) | {"VolumeSound": 0, "VolumeAmbient": 0, "VolumeMusic": 0}  # without music, there is no long intro
     (HOME / "config.json").write_text(json.dumps(settings))
-    environment = {**os.environ, "DYLD_LIBRARY_PATH": str(folder / "Libraries/Native/OSX"), "TERRABOT_WINDOW": str(fights),
-                   "TERRABOT_NORMAL_SPEED": "1" if normal_speed else ""}
-    process = subprocess.Popen([str(folder / "dotnet/dotnet"), "tModLoader.dll", "-tmlsavedirectory", str(HOME), "-savedirectory", str(HOME)], cwd=folder,
+    environment = {**os.environ, "TERRABOT_WINDOW": str(fights), "TERRABOT_NORMAL_SPEED": "1" if normal_speed else ""}
+    if platform.system() == "Darwin":
+        environment["DYLD_LIBRARY_PATH"] = str(folder / "Libraries/Native/OSX")
+    elif platform.system() == "Linux":
+        environment["LD_LIBRARY_PATH"] = str(folder / "Libraries/Native/Linux")
+    dotnet = folder / "dotnet" / ("dotnet.exe" if os.name == "nt" else "dotnet")
+    process = subprocess.Popen([str(dotnet), "tModLoader.dll", "-tmlsavedirectory", str(HOME), "-savedirectory", str(HOME)], cwd=folder,
                                env=environment, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    subprocess.Popen(["caffeinate", "-du", "-w", str(process.pid)])  # macOS draws nothing while the screen is off, and then the game doesn't start
+    if platform.system() == "Darwin":
+        subprocess.Popen(["caffeinate", "-du", "-w", str(process.pid)])  # macOS draws nothing while the screen is off, and then the game doesn't start
     silent = threading.Timer(START_LIMIT, process.kill)  # so a window that hangs never stays open
     silent.start()
     try:
@@ -100,9 +119,11 @@ def build() -> None:
     for name in ("Mods", "ModSources", "Worlds"):
         (HOME / name).mkdir(parents=True, exist_ok=True)
     source = HOME / "ModSources" / MOD_NAME
-    if source.resolve() != (ROOT / "mod").resolve():  # not there yet, or from before the repo was copied or moved
-        source.unlink(missing_ok=True)
-        source.symlink_to(ROOT / "mod")  # the mod also finds the repo, for the student and the reports, through this link
+    if source.is_symlink() or source.is_file():
+        source.unlink()
+    elif source.exists():
+        shutil.rmtree(source)
+    shutil.copytree(ROOT / "mod", source, ignore=shutil.ignore_patterns("bin", "obj", ".vs", "*.user"))
     for file in (WORLD, WORLD.with_suffix(".twld")):
         copy = HOME / "Worlds" / file.name
         if not (copy.exists() and filecmp.cmp(file, copy)):  # also after the world was made again
@@ -119,7 +140,10 @@ def run(jobs: deque[tuple], slot: int, quiet: bool = False) -> bool:
     takes longer than loading the world again between two jobs. False if one failed; then the other games take no new ones."""
     config = HOME / f"config{slot}.txt"
     config.write_text(f"world={HOME / 'Worlds' / WORLD.name}\nmaxplayers=1\nport={17777 + slot}\n")
-    process, job = game("-nosteam", "-config", str(config), play=True), ()
+    job_file = HOME / f"job{slot}.txt"
+    job_file.unlink(missing_ok=True)
+    control = {"TERRABOT_HEADLESS_JOB_FILE": str(job_file)} if os.name == "nt" else None
+    process, job = game("-nosteam", "-config", str(config), play=True, extra_env=control), ()
     # A mod that doesn't load is switched off, and the game then waits for players forever.
     started, reason = False, f"the mod didn't start within {START_LIMIT} seconds"
     stop = threading.Timer(START_LIMIT, process.kill)
@@ -132,10 +156,16 @@ def run(jobs: deque[tuple], slot: int, quiet: bool = False) -> bool:
                 started, reason = True, "the game stopped"
                 try:
                     job = jobs.popleft()
-                    process.stdin.write("\t".join(map(str, job)) + "\n")
-                    process.stdin.flush()
+                    if os.name == "nt":
+                        write_job(job_file, "\t".join(map(str, job)))
+                    else:
+                        process.stdin.write("\t".join(map(str, job)) + "\n")
+                        process.stdin.flush()
                 except IndexError:
-                    process.stdin.close()
+                    if os.name == "nt":
+                        write_job(job_file, "QUIT")
+                    else:
+                        process.stdin.close()
             elif line.startswith("HEADLESS FAILED"):
                 reason = line.partition(": ")[2].strip()
             elif line.startswith(("T ", "game: Evaluation")) and not quiet:
@@ -148,22 +178,45 @@ def run(jobs: deque[tuple], slot: int, quiet: bool = False) -> bool:
     return good
 
 
+def write_job(path: Path, job: str) -> None:
+    temporary = path.with_suffix(".tmp")
+    temporary.write_text(job)
+    temporary.replace(path)
+
+
 def claim() -> None:
     """Only one command at a time, because they share HOME. Call this before anything is deleted there or in a dataset. The lock goes
     when this program ends, also after a crash."""
     global lock
     HOME.mkdir(parents=True, exist_ok=True)
-    file = (HOME / "lock").open("w")
+    file = (HOME / "lock").open("a+b")
     try:
-        fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if os.name == "nt":
+            file.seek(0, os.SEEK_END)
+            if file.tell() == 0:
+                file.write(b"0")
+                file.flush()
+            file.seek(0)
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except (BlockingIOError, OSError):
         raise SystemExit(f"Another command is still running and uses {HOME}. Wait for it, or stop it.") from None
     lock = file
     check_no_games()
 
 
 def check_no_games() -> None:
-    if games := subprocess.run(["pgrep", "-f", f"tModLoader.dll .*-tmlsavedirectory {HOME}"], capture_output=True, text=True).stdout.split():
+    if os.name == "nt":
+        games = []
+        for port in range(17777, 17785):
+            with socket.socket() as probe:
+                probe.settimeout(0.1)
+                if probe.connect_ex(("127.0.0.1", port)) == 0:
+                    games.append(str(port))
+        if games:
+            raise SystemExit(f"A tModLoader server is already using port(s) {' '.join(games)}. Stop it before reusing {HOME}.")
+    elif games := subprocess.run(["pgrep", "-f", f"tModLoader.dll .*-tmlsavedirectory {HOME}"], capture_output=True, text=True).stdout.split():
         raise SystemExit(f"Another command is still running games in {HOME}. Wait for it, or stop its games: kill -9 {' '.join(games)}")
 
 

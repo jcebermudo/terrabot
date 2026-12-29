@@ -13,6 +13,7 @@ The game keeps running between fights. Only the world is loaded again, so no fig
 from __future__ import annotations
 
 import json
+import os
 import socket
 import sys
 import threading
@@ -106,13 +107,22 @@ class BossFight(gymnasium.Env):
         self.close()
         config = headless.HOME / f"config{self.slot}.txt"
         config.write_text(f"world={headless.HOME / 'Worlds' / headless.WORLD.name}\nmaxplayers=1\nport={17777 + self.slot}\n")
-        self.socket_path = headless.HOME / f"rl{self.slot}.sock"
-        self.socket_path.unlink(missing_ok=True)
-        self.listener = socket.socket(socket.AF_UNIX)
-        self.listener.bind(str(self.socket_path))
+        if os.name == "nt":
+            self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+            self.listener.bind(("127.0.0.1", 0))
+            self.socket_path = f"tcp://127.0.0.1:{self.listener.getsockname()[1]}"
+            self.job_file = headless.HOME / f"rl-job{self.slot}.txt"
+            self.job_file.unlink(missing_ok=True)
+            control = {"TERRABOT_HEADLESS_JOB_FILE": str(self.job_file)}
+        else:
+            self.socket_path = headless.HOME / f"rl{self.slot}.sock"
+            self.socket_path.unlink(missing_ok=True)
+            self.listener = socket.socket(socket.AF_UNIX)
+            self.listener.bind(str(self.socket_path))
+            control = None
         self.listener.listen(1)
         self.listener.settimeout(REPLY_LIMIT)
-        self.game = headless.game("-nosteam", "-config", str(config), play=True)
+        self.game = headless.game("-nosteam", "-config", str(config), play=True, extra_env=control)
         started = threading.Event()
         threading.Thread(target=self._keep_log, args=(self.game, started), daemon=True).start()
         if not started.wait(headless.START_LIMIT) or self.game.poll() is not None:
@@ -129,8 +139,12 @@ class BossFight(gymnasium.Env):
 
     def _send_job(self, *job) -> None:
         try:
-            self.game.stdin.write("\t".join(map(str, job)) + "\n")
-            self.game.stdin.flush()
+            command = "\t".join(map(str, job))
+            if os.name == "nt":
+                headless.write_job(self.job_file, command)
+            else:
+                self.game.stdin.write(command + "\n")
+                self.game.stdin.flush()
             if self.pipe is None:  # the game connects when it gets its first job
                 self.pipe = self.listener.accept()[0]
                 self.pipe.settimeout(REPLY_LIMIT)

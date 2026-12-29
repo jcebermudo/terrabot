@@ -6,10 +6,24 @@ It only learns to move. The mod aims, shoots and heals.
 
 ## Use it
 
+macOS or Windows, Python 3.11+, tModLoader and the .NET 8 SDK are required. Training starts from
+`model/checkpoints/terrabot-all-test-001.pt`; put the Phase 1 checkpoint there first. The runner makes and checks the
+benchmark world on its first run.
+
+On Windows, from the repository root in PowerShell:
+
+```powershell
+py -3 -m venv model\.venv
+model\.venv\Scripts\python.exe -m pip install -e "model[rl]"
+model\.venv\Scripts\python.exe rl\train.py NAME --minutes 15
 ```
-model/.venv/bin/python -m pip install -e "model[rl]"            # once
-model/.venv/bin/python rl/train.py NAME --minutes 15            # a short try
-caffeinate -i model/.venv/bin/python rl/train.py NAME           # 8 hours
+
+Use `model\.venv\Scripts\python.exe rl\train.py NAME` for the 8 hour default. On macOS, the equivalent commands are:
+
+```sh
+model/.venv/bin/python -m pip install -e "model[rl]"
+model/.venv/bin/python rl/train.py NAME --minutes 15
+caffeinate -i model/.venv/bin/python rl/train.py NAME
 ```
 
 Ctrl+C stops it. The same command goes on after the last finished round, for another 8 hours or the `--minutes` you give. Every round prints the win rate against each boss, the weakest first.
@@ -48,7 +62,7 @@ A death scores -0.5 at best. A win scores 2, minus 0.5 for every full bar of hea
 
 ## Which boss when
 
-All 11 bosses are mixed in every round, so the model doesn't forget any. Each gets at least 5% of the playing time, on average over many rounds: every game draws its next boss by chance. The rest goes to the bosses below 90%, and the further below, the more. Long fights would otherwise count for more, so this divides time and not fights.
+All 11 bosses are mixed in every round, so the model doesn't forget any. Windows uses one game at a time because tModLoader locks the shared world while a server is open; other systems use eight. Each boss gets at least 5% of the playing time on average, and the rest goes to bosses below 90%, with more time for the weaker ones. Long fights would otherwise count for more, so this divides time and not fights.
 
 ## Staying close to the BC model
 

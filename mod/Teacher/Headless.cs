@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.IO;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Threading;
@@ -82,11 +83,27 @@ namespace TerrabotStateTracker
 			Console.WriteLine("HEADLESS STARTED"); // headless.py waits for this: without the mod, the server would wait for players
 			// headless.py ends the input when there are no more jobs. If it was killed, the input ends too, maybe during a fight.
 			var jobs = new BlockingCollection<string>();
-			new Thread(() => {
-				while (Console.ReadLine() is { } job)
-					jobs.Add(job);
-				Environment.Exit(0);
-			}) { IsBackground = true }.Start();
+			string jobFile = Environment.GetEnvironmentVariable("TERRABOT_HEADLESS_JOB_FILE");
+			if (string.IsNullOrEmpty(jobFile)) {
+				new Thread(() => {
+					while (Console.ReadLine() is { } job)
+						jobs.Add(job);
+					Environment.Exit(0);
+				}) { IsBackground = true }.Start();
+			}
+			else {
+				new Thread(() => {
+					while (true) {
+						if (File.Exists(jobFile)) {
+							string job = File.ReadAllText(jobFile);
+							File.Delete(jobFile);
+							if (job == "QUIT") Environment.Exit(0);
+							if (!string.IsNullOrWhiteSpace(job)) jobs.Add(job);
+						}
+						Thread.Sleep(10);
+					}
+				}) { IsBackground = true }.Start();
+			}
 			try {
 				for (bool first = true; ; first = false) {
 					string job = jobs.Take();
