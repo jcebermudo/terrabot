@@ -38,7 +38,9 @@ def say(text: str) -> None:
 
 def run(*command) -> tuple[int, str]:
     """Runs a command to its end. Returns its exit code and all it printed."""
-    done = subprocess.run(list(map(str, command)), cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+    terminal = {**os.environ, "PYTHONIOENCODING": "utf-8"}  # as in a terminal, which shows every character. Windows' files don't
+    done = subprocess.run(list(map(str, command)), cwd=ROOT, env=terminal, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, encoding="utf-8", errors="replace")
     print(done.stdout, flush=True)
     return done.returncode, done.stdout
 
