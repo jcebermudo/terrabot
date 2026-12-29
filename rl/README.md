@@ -30,7 +30,7 @@ You need a computer with at least 8 GB of memory. An NVIDIA GPU makes training f
    cd terrabot
    ```
 
-4. Place the BC model somewhere on your computer, preferably in `model\checkpoints\`. It isn't in the repo.
+4. Place the BC model somewhere on your computer, preferably in `model\checkpoints\` (make that folder first). It isn't in the repo.
 
 5. Run setup. `--bc-model` is the path to the BC model, so change it if yours has another place or name:
 
@@ -52,7 +52,7 @@ It takes a few minutes. It checks what you installed, downloads the Python packa
    cd terrabot
    ```
 
-4. Place the BC model somewhere on your computer, preferably in `model/checkpoints/`. It isn't in the repo.
+4. Place the BC model somewhere on your computer, preferably in `model/checkpoints/` (make that folder first). It isn't in the repo.
 5. Run setup, with the path to the BC model. It does the same as on Windows:
 
    ```sh
