@@ -1,8 +1,8 @@
 """Phase 2: make the BC model win more, by letting it fight all 11 bosses and learn from its own fights (PPO).
 
-    model/.venv/bin/python rl/train.py NAME                 starts, or goes on where NAME stopped
+    model/.venv/bin/python rl/train.py NAME --bc-model FILE starts a new run from this BC model
+    model/.venv/bin/python rl/train.py NAME                 goes on where NAME stopped
     model/.venv/bin/python rl/train.py NAME --minutes 15    stops by itself after 15 minutes (default: 8 hours)
-    model/.venv/bin/python rl/train.py NAME --bc-model FILE starts from a BC model in another place
     model/.venv/bin/python rl/train.py NAME --games 4       fewer games at once, so the computer stays usable. A round only takes longer
 
 It repeats rounds until the time is up or you press Ctrl+C:
@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from bc_model import BC_MODEL, BC_RESULTS, ROOT, keep_bc_model  # first: it makes the files in model/ and headless/ importable
+from bc_model import BC_RESULTS, ROOT, keep_bc_model  # first: it makes the files in model/ and headless/ importable
 
 import headless
 from play import play_forever
@@ -98,7 +98,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--minutes", type=float, default=480,
                         help="stop after the round in which this time is up, counted from this start (default: 480, 8 hours)")
     parser.add_argument("--bc-model", type=Path, metavar="FILE",
-                        help=f"the BC model a new run starts from (default: {BC_MODEL.relative_to(ROOT)}). Not needed to go on")
+                        help="the BC model a new run starts from. Every new run needs it, going on doesn't")
     parser.add_argument("--games", type=int, default=headless.games_at_once(),
                         help="how many games play at the same time (default for this computer: %(default)s)")
     args = parser.parse_args()

@@ -1,8 +1,7 @@
 """Prepares this computer for Phase 2, and plays a short fight to see whether everything works. Run it again after fixing something.
 
-    python3 rl/setup.py                      macOS
-    py rl\\setup.py                           Windows
-    ... rl/setup.py --bc-model FILE          the BC model is in another place than the recommended one
+    python3 rl/setup.py --bc-model FILE      macOS
+    py rl\\setup.py --bc-model FILE           Windows
 
     1. Is everything there that it can't install itself? If not, it says what to do and changes nothing.
     2. The Python packages, in model/.venv/. With an NVIDIA GPU on Windows, the version of PyTorch that can use it.
@@ -17,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bc_model import BC_MODEL, ROOT, find_bc_model  # first: it makes the files in headless/ importable
+from bc_model import ROOT, find_bc_model  # first: it makes the files in headless/ importable
 
 import headless  # noqa: F401  and this the files in scripts/
 from create_world import find_own_dotnet, find_sdk, find_tml
@@ -29,7 +28,7 @@ GPU_PYTORCH = "https://download.pytorch.org/whl/cu132"  # PyTorch for NVIDIA GPU
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare this computer for Phase 2 and try one fight.")
-    parser.add_argument("--bc-model", type=Path, metavar="FILE", help=f"the BC model's file (default: {BC_MODEL.relative_to(ROOT)})")
+    parser.add_argument("--bc-model", type=Path, metavar="FILE", required=True, help="the BC model's file")
     chosen = parser.parse_args().bc_model
 
     say("1/3 Checking this computer")
@@ -39,8 +38,7 @@ def main() -> None:
     say("3/3 Playing one short fight")
     run(PYTHON, "rl/play.py", model)
 
-    flag = f' --bc-model "{chosen}"' if chosen else ""
-    say(f"Everything works. Start training with:\n\n    {PYTHON.relative_to(ROOT)} {Path('rl/train.py')} rl-001{flag}")
+    say(f'Everything works. Start training with:\n\n    {PYTHON.relative_to(ROOT)} {Path("rl/train.py")} rl-001 --bc-model "{chosen}"')
 
 
 def say(text: str) -> None:
@@ -54,7 +52,7 @@ def run(*command) -> None:
 
 # ---- 1. What it can't install itself -----------------------------------
 
-def check_computer(chosen: Path | None) -> Path:
+def check_computer(chosen: Path) -> Path:
     """Looks for everything before it complains, so that nobody fixes one thing per try. Returns the BC model's file."""
     found, missing = {}, []
     for name, look in (("Python", check_python), ("tModLoader", lambda: find_own_dotnet(find_tml()).parent.parent), (".NET", find_sdk),

@@ -1,4 +1,4 @@
-"""The BC model that a run starts from: where its file is, and how it does in fights. It isn't in the repo.
+"""The BC model that a run starts from: its file, which --bc-model gives, and how it does in fights. It isn't in the repo.
 
 setup.py uses this before any package is installed, so it needs only Python's own library.
 """
@@ -13,8 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "model"), str(ROOT / "headless")]  # so that the files in rl/ can import those
 
-BC_MODEL = ROOT / "model" / "checkpoints" / "terrabot-all-test-001.pt"  # the recommended place. --bc-model takes another
-SHA256 = "bb280b969ca411bc83dea69e1582380a67182a76c82472fcd3f47c11a3ccdd5e"
+SHA256 = "bb280b969ca411bc83dea69e1582380a67182a76c82472fcd3f47c11a3ccdd5e"  # of terrabot-all-test-001.pt
 # Its wins in 100 fights without a window, and how long they took, in seconds (2026-12-29). Every boss's last 100 fights start as these.
 BC_RESULTS = {
     "eye-of-cthulhu": (92, 81), "eater-of-worlds": (100, 235), "skeletron": (100, 78), "wall-of-flesh": (100, 58),
@@ -23,11 +22,9 @@ BC_RESULTS = {
 }
 
 
-def find_bc_model(chosen: Path | None) -> Path:
-    """chosen: what --bc-model says, if anything."""
-    file = chosen or BC_MODEL
+def find_bc_model(file: Path) -> Path:
     if not file.is_file():
-        raise SystemExit(f"There is no BC model at {file}. Ask the owner for the file and put it there, or say where it is: --bc-model FILE")
+        raise SystemExit(f"There is no BC model at {file}. Check the path after --bc-model, or ask the owner for the file.")
     if hashlib.sha256(file.read_bytes()).hexdigest() != SHA256:
         print(f"Careful: {file.name} isn't the model that BC_RESULTS in rl/bc_model.py belongs to. The win rates start as that other "
               "model's, and they decide which bosses get more time. Evaluate yours over 100 fights and change BC_RESULTS first.", flush=True)
@@ -38,6 +35,8 @@ def keep_bc_model(folder: Path, chosen: Path | None) -> None:
     """Copies the BC model into the run's folder at the first start. The whole run is compared with it, so it must stay the same."""
     copy = folder / "bc-model.pt"
     if not copy.exists():
+        if not chosen:
+            raise SystemExit(f"{folder.name} is a new run. Say which BC model it starts from: --bc-model FILE")
         source = find_bc_model(chosen)
         folder.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, copy)

@@ -1,6 +1,6 @@
 """Is Phase 2 built right? Run it after a change in rl/ or mod/RL/. Takes about a minute.
 
-    model/.venv/bin/python rl/check.py
+    model/.venv/bin/python rl/check.py --bc-model FILE
 
     1. The credit for each move (ppo.py) is the same as adding it up by hand.
     2. Learning goes the right way: a move that earns points becomes more likely, and a high cost keeps the model at the BC model.
@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import argparse
 import gzip
 import json
 import re
@@ -18,7 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bc_model import BC_MODEL, ROOT  # first: it makes the files in model/ and headless/ importable
+from bc_model import ROOT, find_bc_model  # first: it makes the files in model/ and headless/ importable
 from env import BOSS_HEALTH, LOSS, OWN_HEALTH, WIN, BossFight
 
 import numpy as np
@@ -49,14 +50,14 @@ def saved_moments() -> list[dict]:
     return [row["observation"] for row in map(json.loads, gzip.open(path, "rt")) if "observation" in row]
 
 
-def check_learning() -> None:
+def check_learning(file: Path) -> None:
     """Moments of a saved fight, where only one move earns a point, and at once."""
     torch.manual_seed(1)
-    good, dice, (_, encoder) = 3, np.random.default_rng(1), load_policy(BC_MODEL)
+    good, dice, (_, encoder) = 3, np.random.default_rng(1), load_policy(file)
     moments = [encoder.encode(moment) for moment in saved_moments()] * 4
     device, chance = torch.device("cpu"), {}
     for bc_cost in (0.0, 100.0):
-        model, critic, bc_model = (load_policy(BC_MODEL)[0] for _ in range(3))
+        model, critic, bc_model = (load_policy(file)[0] for _ in range(3))
         optimizers = [torch.optim.Adam(network.parameters(), lr=3e-4) for network in (model, critic)]
         odds = lambda: predict_all(model, [{**m, "action": 0} for m in moments], device)[0].exp().numpy().astype(np.float64)
         before = odds()[:, good].mean()
@@ -71,8 +72,8 @@ def check_learning() -> None:
     print(f"learning: the good move went from {before:.0%} to {chance[0.0]:.0%}, and to {chance[100.0]:.0%} with a high cost")
 
 
-def check_move_rule() -> None:
-    model, encoder = load_policy(BC_MODEL)
+def check_move_rule(file: Path) -> None:
+    model, encoder = load_policy(file)
     moments = saved_moments()
     player, dice, move, drawn = Player(BossFight(encoder), model), np.random.default_rng(5), None, 0
     player.rng, player.move = np.random.default_rng(5), None
@@ -118,8 +119,8 @@ def survives_crash(player: Player) -> str:
     return "crash: a killed game was started again, the round went on, and both games' logs are there"
 
 
-def check_fights() -> None:
-    model, encoder = load_policy(BC_MODEL)
+def check_fights(file: Path) -> None:
+    model, encoder = load_policy(file)
     files = [sorted((ROOT / "data-generated").glob(f"{boss}/*_{who}_*.jsonl.gz"))[at] for boss, who, at in (
         ("moon-lord", "student", 250), ("moon-lord", "teacher", 5), ("the-twins", "student", 250), ("the-destroyer", "student", 250),
         ("eater-of-worlds", "teacher", 5), ("lunatic-cultist", "student", 250), ("wall-of-flesh", "student", 250), ("golem", "teacher", 5))]
@@ -138,7 +139,10 @@ def check_fights() -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Check that Phase 2 is built right.")
+    parser.add_argument("--bc-model", type=Path, metavar="FILE", required=True, help="the BC model's file")
+    file = find_bc_model(parser.parse_args().bc_model)
     check_credit()
-    check_learning()
-    check_move_rule()
-    check_fights()
+    check_learning(file)
+    check_move_rule(file)
+    check_fights(file)

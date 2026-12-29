@@ -30,16 +30,12 @@ You need a computer with at least 8 GB of memory. An NVIDIA GPU makes training f
    cd terrabot
    ```
 
-4. Ask the owner for the BC model. It isn't in the repo. Put the file here:
+4. Place the BC model somewhere on your computer, preferably in `model\checkpoints\`. It isn't in the repo.
 
-   ```
-   model\checkpoints\terrabot-all-test-001.pt
-   ```
-
-5. Run setup:
+5. Run setup. `--bc-model` is the path to the BC model, so change it if yours has another place or name:
 
    ```powershell
-   py rl\setup.py
+   py rl\setup.py --bc-model model\checkpoints\terrabot-all-test-001.pt
    ```
 
 It takes a few minutes. It checks what you installed, downloads the Python packages, makes the game world and plays one short fight. If something is missing, it says what to do. Then run the same command again. It ends with "Everything works" and the command that starts training.
@@ -56,16 +52,38 @@ It takes a few minutes. It checks what you installed, downloads the Python packa
    cd terrabot
    ```
 
-4. Ask the owner for the BC model and put it at `model/checkpoints/terrabot-all-test-001.pt`.
-5. Run setup. It does the same as on Windows:
+4. Place the BC model somewhere on your computer, preferably in `model/checkpoints/`. It isn't in the repo.
+5. Run setup, with the path to the BC model. It does the same as on Windows:
 
    ```sh
-   python3 rl/setup.py
+   python3 rl/setup.py --bc-model model/checkpoints/terrabot-all-test-001.pt
    ```
 
 ## Train
 
 Always run the commands from the repo's folder (`cd ~/terrabot`). `rl-001` is the name of the run. You choose it.
+
+### Start a new run
+
+A new run always needs `--bc-model`, the model it starts from.
+
+Windows:
+
+```powershell
+model\.venv\Scripts\python rl\train.py rl-001 --bc-model model\checkpoints\terrabot-all-test-001.pt
+```
+
+macOS:
+
+```sh
+model/.venv/bin/python rl/train.py rl-001 --bc-model model/checkpoints/terrabot-all-test-001.pt
+```
+
+It trains for 8 hours. Press Ctrl+C to stop it earlier. Try it for 15 minutes first by adding `--minutes 15`.
+
+### Continue a run
+
+Use the same name, without `--bc-model`. The run keeps its own copy of the BC model.
 
 Windows:
 
@@ -79,9 +97,11 @@ macOS:
 model/.venv/bin/python rl/train.py rl-001
 ```
 
-It trains for 8 hours. Press Ctrl+C to stop it earlier. The same command continues the run after its last finished round, for another 8 hours. A new name starts a new run from the BC model.
+It goes on after the last finished round, for another 8 hours.
 
-Try it for 15 minutes first by adding `--minutes 15`. Every round prints one line with the wins against each boss, the weakest first. A round takes about 1.5 minutes on a Mac with 8 games. The first 5 rounds only prepare, so the model starts to change after those.
+### While it trains
+
+Every round prints one line with the wins against each boss, the weakest first. A round takes about 1.5 minutes on a Mac with 8 games. The first 5 rounds only prepare, so the model starts to change after those.
 
 The computer stays awake while it trains. Keep a laptop plugged in and open: closing it can still put it to sleep.
 
@@ -89,7 +109,6 @@ The computer stays awake while it trains. Keep a laptop plugged in and open: clo
 |---|---|
 | `--minutes 15` | Trains for 15 minutes instead of 8 hours |
 | `--games 4` | Plays 4 games at the same time. Without it, training chooses a number that fits the processor and the memory, at most 8. With fewer games, the computer stays usable and a round takes longer. It learns the same from it |
-| `--bc-model "D:\models\bc.pt"` | Starts from a BC model in another place. You need it only the first time, because the run keeps its own copy. `setup.py` has it too |
 
 If something goes wrong:
 
@@ -140,9 +159,8 @@ model/.venv/bin/python headless/headless.py evaluate all --model rl/checkpoints/
 | `play.py` | Plays the fights, with the same rule for holding a move as AI play |
 | `ppo.py` | Learns from a round of fights |
 | `env.py` | One game as a Gymnasium environment, and the points |
-| `bc_model.py` | Where the BC model is, and its results. With another BC model, change the results here |
-| `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs a dataset and the world that dataset was made in |
-| `tests/test_commands.py` | Tries the commands on this page in a fresh clone. GitHub runs it on a Windows machine when somebody starts it (Actions, Windows, Run workflow) |
+| `bc_model.py` | Finds the BC model, keeps a copy of it in the run, and holds its results. With another BC model, change the results here |
+| `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs `--bc-model`, a dataset and the world that dataset was made in |
 | `../mod/RL/RlFight.cs` | The game's side: plays one move, then waits for the next |
 
 ## The points
