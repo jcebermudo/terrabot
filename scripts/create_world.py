@@ -30,8 +30,7 @@ BAD_LINE = re.compile(r"\[(ERROR|FATAL)\]|exception|corrupt|failed to load|could
 
 
 def fail(message):
-    print(f"\nFAILED: {message}", file=sys.stderr)
-    sys.exit(1)
+    raise SystemExit(f"\nFAILED: {message}")
 
 
 def say(message):
@@ -46,23 +45,36 @@ def find_tml():
     if platform.system() == "Darwin":
         candidates.append(home / "Library/Application Support/Steam/steamapps/common/tModLoader")
     elif platform.system() == "Windows":
-        candidates += [r"C:\Program Files (x86)\Steam\steamapps\common\tModLoader"]
+        steam = Path(r"C:\Program Files (x86)\Steam")
+        libraries = steam / "steamapps/libraryfolders.vdf"  # where Steam writes down its game folders, also those on other drives
+        folders = re.findall(r'"path"\s+"(.+)"', libraries.read_text(encoding="utf-8")) if libraries.exists() else []
+        candidates += [Path(folder.replace("\\\\", "\\")) / "steamapps/common/tModLoader" for folder in [str(steam), *folders]]
     else:
         candidates += [home / ".steam/steam/steamapps/common/tModLoader", home / ".local/share/Steam/steamapps/common/tModLoader"]
     for c in candidates:
         if c and (Path(c) / "tModLoader.dll").exists():
             return Path(c)
-    fail("tModLoader not found. Set TML_DIR to its install folder (the one with tModLoader.dll).")
+    fail("tModLoader not found. Install it from Steam (it needs Terraria). If it is installed, set the environment variable TML_DIR to "
+         "its folder, the one with tModLoader.dll.")
+
+
+def find_own_dotnet(tml):
+    """The .NET that tModLoader downloads for itself."""
+    dotnet = tml / "dotnet" / ("dotnet.exe" if platform.system() == "Windows" else "dotnet")
+    if not dotnet.exists():
+        fail(f"tModLoader was never opened, so it has no .NET of its own yet. Open it once from Steam. Its folder is {tml}")
+    return dotnet
 
 
 def find_sdk():
-    """A dotnet that has an SDK (tModLoader's bundled one is runtime only)."""
-    for c in [shutil.which("dotnet"), Path.home() / ".dotnet/dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet"]:
+    """A dotnet with an SDK (tModLoader's own has none) that can run the game, which needs version 8."""
+    for c in [shutil.which("dotnet"), Path.home() / ".dotnet/dotnet", "/usr/local/share/dotnet/dotnet", "/usr/share/dotnet/dotnet",
+              r"C:\Program Files\dotnet\dotnet.exe"]:
         if c and Path(c).exists():
-            sdks = subprocess.run([str(c), "--list-sdks"], capture_output=True, text=True).stdout
-            if re.search(r"^(8|9|1\d)\.", sdks, re.M):
+            sdks, runtimes = (subprocess.run([str(c), what], capture_output=True, text=True).stdout for what in ("--list-sdks", "--list-runtimes"))
+            if re.search(r"^(8|9|1\d)\.", sdks, re.M) and "Microsoft.NETCore.App 8." in runtimes:
                 return Path(c)
-    fail("No .NET SDK found. Install the .NET 8 SDK (https://dotnet.microsoft.com/download/dotnet/8.0).")
+    fail("The .NET 8 SDK wasn't found. Install it from https://dotnet.microsoft.com/download/dotnet/8.0, then open a new terminal.")
 
 
 # ---- Build ----------------------------------------------------------------------------------
@@ -77,7 +89,8 @@ def build_mod(tml, sdk, workspace):
     tmod = workspace / "Mods" / f"{MOD_NAME}.tmod"
     tmod.unlink(missing_ok=True)
     env = {**os.environ, "DYLD_LIBRARY_PATH": str(tml / "Libraries/Native/OSX")}  # only macOS reads it
-    proc = subprocess.run([str(sdk), "tModLoader.dll", "-server", "-build", str(stage), "-tmlsavedirectory", str(workspace)], cwd=tml, env=env, capture_output=True, text=True)
+    proc = subprocess.run([str(sdk), "tModLoader.dll", "-server", "-build", str(stage), "-tmlsavedirectory", str(workspace)], cwd=tml, env=env, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace")
     if proc.returncode != 0 or not tmod.exists():
         print(proc.stdout[-4000:], proc.stderr[-2000:])
         fail("mod build failed")
@@ -89,18 +102,17 @@ def build_mod(tml, sdk, workspace):
 
 def run_server(tml, workspace, config, out_dir, ready_timeout, label, difficulty=0, extra_env=None):
     """Starts the server, waits until it is listening, sends `exit`, and returns (all output lines, exit code)."""
-    dotnet = tml / "dotnet" / ("dotnet.exe" if platform.system() == "Windows" else "dotnet")
-    cmd = [str(dotnet), "tModLoader.dll", "-server", "-nosteam", "-tmlsavedirectory", str(workspace), "-config", str(config)]
+    cmd = [str(find_own_dotnet(tml)), "tModLoader.dll", "-server", "-nosteam", "-tmlsavedirectory", str(workspace), "-config", str(config)]
     env = {**os.environ, "DOTNET_ROLL_FORWARD": "Disable", "TERRABOT_OUT_DIR": str(out_dir), "DOTNET_gcConcurrent": "0", "TERRABOT_GAMEMODE": str(difficulty), **(extra_env or {})}
     log_path = workspace / f"{label}.log"
     lines = []
     ready = threading.Event()
 
     proc = subprocess.Popen(cmd, cwd=tml, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                            text=True, bufsize=1)
+                            text=True, encoding="utf-8", errors="replace")
 
     def pump():
-        with open(log_path, "w") as log:
+        with open(log_path, "w", encoding="utf-8") as log:
             for line in proc.stdout:
                 line = line.rstrip("\n")
                 lines.append(line)
@@ -124,18 +136,9 @@ def run_server(tml, workspace, config, out_dir, ready_timeout, label, difficulty
         fail(f"{label}: server exited before it was listening (see {log_path})")
 
     try:
-        if platform.system() != "Windows":
-            proc.stdin.write("exit\n")
-            proc.stdin.flush()
+        send(proc, "exit")
     except OSError:
         pass
-    if platform.system() == "Windows":
-        # tModLoader's dedicated server reads console input, not a redirected stdin pipe.
-        # The generation audit and both world files are already written by this point.
-        proc.kill()
-        proc.wait()
-        reader.join(timeout=10)
-        return lines, proc.returncode
     try:
         proc.wait(timeout=180)
     except subprocess.TimeoutExpired:
@@ -145,8 +148,14 @@ def run_server(tml, workspace, config, out_dir, ready_timeout, label, difficulty
     return lines, proc.returncode
 
 
+def send(process, line):
+    """Terraria reads its input as UTF-16 on Windows (Program.InitializeConsoleEncoding), and as UTF-8 elsewhere."""
+    process.stdin.buffer.write((line + "\n").encode("utf-16-le" if platform.system() == "Windows" else "utf-8"))
+    process.stdin.buffer.flush()
+
+
 def write_config(path, lines):
-    path.write_text("\n".join(lines) + "\n")
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")  # it holds paths, and Windows would use another encoding
 
 
 def check_output(lines, label):
@@ -220,27 +229,24 @@ def main():
     shutil.copy2(wld, snapshot / wld.name)
     shutil.copy2(twld, snapshot / twld.name)
 
-    if platform.system() == "Windows":
-        print("Windows: skipped the reload audit because tModLoader cannot read server commands from redirected stdin.")
-    else:
-        say("Boot 2: reload smoke test (re-runs the full audit on the world loaded from disk)")
-        write_config(cfg, [f"world={wld}", "maxplayers=1", f"port={args.port}"])
-        shutil.rmtree(gen_out / "reload", ignore_errors=True)
-        reload_verify = gen_out / "reload" / "world_verify.json"
-        lines, code = run_server(tml, workspace, cfg, gen_out / "reload", args.timeout, "reload", args.difficulty,
-                                 extra_env={"TERRABOT_REVERIFY": "1"})
-        check_output(lines, "reload")
-        if not reload_verify.exists():
-            fail("reload: the audit never ran on the loaded world (see reload.log)")
-        if not any("Loading world data" in l for l in lines):
-            fail("reload: the server never reported loading the world")
-        rv = json.loads(reload_verify.read_text())
-        if not rv.get("passed"):
-            for c in rv.get("checks", []):
-                if not c["passed"]:
-                    print(f"  FAIL [{c['arena']}] {c['name']}: {c['detail']}")
-            fail(f"reload: the audit failed on the reloaded world ({rv.get('checks_failed')} of {rv.get('checks_total')} checks, {rv.get('error', '')})")
-        print(f"reload ok: {rv['checks_total']} checks passed on the world loaded from disk")
+    say("Boot 2: reload smoke test (re-runs the full audit on the world loaded from disk)")
+    write_config(cfg, [f"world={wld}", "maxplayers=1", f"port={args.port}"])
+    shutil.rmtree(gen_out / "reload", ignore_errors=True)
+    reload_verify = gen_out / "reload" / "world_verify.json"
+    lines, code = run_server(tml, workspace, cfg, gen_out / "reload", args.timeout, "reload", args.difficulty,
+                             extra_env={"TERRABOT_REVERIFY": "1"})
+    check_output(lines, "reload")
+    if not reload_verify.exists():
+        fail("reload: the audit never ran on the loaded world (see reload.log)")
+    if not any("Loading world data" in l for l in lines):
+        fail("reload: the server never reported loading the world")
+    rv = json.loads(reload_verify.read_text())
+    if not rv.get("passed"):
+        for c in rv.get("checks", []):
+            if not c["passed"]:
+                print(f"  FAIL [{c['arena']}] {c['name']}: {c['detail']}")
+        fail(f"reload: the audit failed on the reloaded world ({rv.get('checks_failed')} of {rv.get('checks_total')} checks, {rv.get('error', '')})")
+    print(f"reload ok: {rv['checks_total']} checks passed on the world loaded from disk")
 
     say(f"Copying to {out_dir}")
     out_dir.mkdir(parents=True, exist_ok=True)

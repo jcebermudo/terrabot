@@ -18,10 +18,12 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from env import BC_MODEL, BOSS_HEALTH, LOSS, OWN_HEALTH, ROOT, WIN, BossFight, headless  # first: makes model/ importable
+from bc_model import BC_MODEL, ROOT  # first: it makes the files in model/ and headless/ importable
+from env import BOSS_HEALTH, LOSS, OWN_HEALTH, WIN, BossFight
 
 import numpy as np
 import torch
+import headless
 from play import Player
 from ppo import FUTURE, TRACE, give_credit, learn, predict_all
 from server import answer, load_policy
@@ -121,8 +123,7 @@ def check_fights() -> None:
     files = [sorted((ROOT / "data-generated").glob(f"{boss}/*_{who}_*.jsonl.gz"))[at] for boss, who, at in (
         ("moon-lord", "student", 250), ("moon-lord", "teacher", 5), ("the-twins", "student", 250), ("the-destroyer", "student", 250),
         ("eater-of-worlds", "teacher", 5), ("lunatic-cultist", "student", 250), ("wall-of-flesh", "student", 250), ("golem", "teacher", 5))]
-    headless.claim()
-    headless.build()
+    headless.prepare()
     envs = [BossFight(encoder, slot) for slot in range(5)]
     try:
         with ThreadPoolExecutor(5) as pool:

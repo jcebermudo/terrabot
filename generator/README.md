@@ -214,8 +214,8 @@ If that file isn't there, the first command makes it, which takes about a minute
 
 Then, for the fights:
 
-1. When a command starts, `headless.py` copies the world to `.headless/Worlds/`, unless the copy there is still the same as the original.
-2. Every game without a window loads that copy. Several games run at once, and each plays one fight after another.
+1. Several games run at once, and each plays one fight after another. Every game has its own copy of the world in `.headless/Worlds/`, because Windows doesn't let two games open the same file.
+2. When a game starts, `headless.py` makes that copy, unless the one there is still the same as the original.
 3. Before each new fight, the game loads the world from the file again, so nothing is left of the fight before. It never saves the world.
 4. The game makes a new player for every fight, with nothing on it, in arena A, where the world's spawn point is. Your own character is never used. The game sets the time of day. If the boss has another arena, the player is teleported to that arena's spawn point.
 5. All enemies and shots are removed. The player gets the boss's loadout with full health: armor, 5 accessories, a weapon, ammo, healing potions and the maximum health for that boss (`mod/BossLoadouts.cs`). The mod's boss buttons give the same one. Then the boss appears.
@@ -224,7 +224,7 @@ The arenas stay as they were built. Corruption doesn't spread while the mod is l
 
 Before every fight, the game runs the checks for that boss's arena again: its size, platforms and spawn point, that the space inside is empty, and what the boss needs around it, such as Corruption or lava. If one fails, the run stops and says which. A run also stops if the world's files change during it.
 
-A world that is made again has the same tiles, but another ID. The trainer only mixes fights from one world ID and skips the others with a message, so keep the world for as long as you use its datasets.
+A world that is made again has another ID. On the same computer it has the same tiles, and on another one the terrain around the arenas can differ. The trainer only mixes fights from one world ID and skips the others with a message, so keep the world for as long as you use its datasets.
 
 ### What happens to one moment
 
@@ -294,7 +294,7 @@ The body and tail of worms, the Wall of Flesh's eyes and the Moon Lord's head ar
 
 ## Use it
 
-You need Python 3.11 or newer with `model/` installed (`model/README.md`, Install), tModLoader and the .NET 8 SDK. The first command makes the world if there is none. All of this has only been tried on macOS. Run from the repo's root with the Python in `model/.venv`.
+You need Python 3.11 or newer with `model/` installed (`model/README.md`, Install), tModLoader and the .NET 8 SDK. The first command makes the world if there is none. Making datasets, the teacher's checks and `window` have only been tried on macOS. Run from the repo's root with the Python in `model/.venv`.
 
 ```
 python headless/headless.py fight eater-of-worlds --fights 4                      # the teacher plays, nothing is saved
@@ -657,4 +657,4 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 ## Limits
 
 - Classic difficulty, one fixed arena and loadout per boss.
-- Only macOS on Apple silicon has been tested.
+- Making datasets has only been tested on macOS with Apple silicon.

@@ -16,7 +16,7 @@ namespace TerrabotStateTracker
 	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number (ReplayCheck)
 	///   window BOSS SEED FILE         the teacher plays a fight that a game with a window then plays again (WindowCheck)
 	///   evaluate BOSS PT FIGHTS       the panel's Evaluate button with the model in PT, and its report
-	///   rl BOSS SEED SOCKET           a fight for Phase 2, where rl/env.py picks the moves (mod/RL/RlFight.cs)
+	///   rl BOSS SEED PORT           a fight for Phase 2, where rl/env.py picks the moves (mod/RL/RlFight.cs)
 	///   same, exact, leaks BOSS [N]   checks that playing ahead is right (TeacherChecks)
 	///   grading BOSS                  checks the points of the penalties (TeacherChecks)
 	/// </summary>
@@ -42,7 +42,7 @@ namespace TerrabotStateTracker
 				return;
 			}
 			if (job[0] == "rl") {
-				RlFight.Run(preset, number, job[3]);
+				RlFight.Run(preset, number, int.Parse(job[3]));
 				return;
 			}
 			if (job[0] == "replay") {

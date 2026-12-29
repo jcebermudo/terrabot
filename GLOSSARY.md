@@ -12,6 +12,10 @@ _Avoid_: imitation phase
 Reinforcement learning: the model fights bosses itself and learns from how its own fights go. It starts from a **BC model** and makes it win more.
 _Avoid_: Phase 3, fine-tuning
 
+**Run**:
+One training of an **RL model**, with its own name, such as `rl-001`. It can be stopped and continued.
+_Avoid_: session, experiment
+
 ## Who plays
 
 **Teacher**:

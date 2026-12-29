@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from env import ROOT  # noqa: F401  first: it makes the files in model/ importable
+from bc_model import ROOT  # noqa: F401  first: it makes the files in model/ importable
 from helpers.policy import batch_samples
 
 FUTURE = 0.999         # points a second later count 2% less, 50 seconds later 63% less
@@ -28,6 +28,15 @@ ENTROPY_BONUS = 0.002  # a small reward for not becoming too sure of one move
 
 
 # ---- One round ---------------------------------------------------------
+
+def pick_device() -> torch.device:
+    """An NVIDIA GPU, a Mac's GPU, or the processor. PyTorch also finds NVIDIA GPUs that are too old for it, so this tries it out."""
+    try:
+        torch.ones(1, device="cuda") + 1
+        return torch.device("cuda")
+    except (AssertionError, RuntimeError):  # a PyTorch without GPU support, or no GPU that works
+        return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+
 
 def learn(model, critic, bc_model, optimizers, parts: list[dict], bc_cost: dict[str, float], only_critic: bool,
           device) -> dict[str, float]:

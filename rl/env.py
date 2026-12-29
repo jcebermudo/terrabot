@@ -13,22 +13,16 @@ The game keeps running between fights. Only the world is loaded again, so no fig
 from __future__ import annotations
 
 import json
-import os
 import socket
-import sys
 import threading
-from pathlib import Path
 
 import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "model"), str(ROOT / "headless")]
-import headless  # noqa: E402
-from helpers.encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder  # noqa: E402
-
-BC_MODEL = ROOT / "model" / "checkpoints" / "terrabot-all-test-001.pt"  # Phase 2 starts from it, and never changes it
+from bc_model import ROOT  # noqa: F401  first: it makes the files in model/ and headless/ importable
+import headless
+from helpers.encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
 
 # The points of a fight. A death scores -0.5 at best, a timeout or a boss that leaves 0 at best. A win scores 2, minus 0.5 for
 # every full bar of health lost on the way.
@@ -70,7 +64,7 @@ class BossFight(gymnasium.Env):
             self._start_game()
         self.boss = options["boss"]
         fight = options.get("fight", int(self.np_random.integers(2 ** 31 - 1)))
-        self._send_job("rl", self.boss, fight, self.socket_path)
+        self._send_job("rl", self.boss, fight, self.listener.getsockname()[1])
         self.fighting, self.boss_health = True, 1.0
         message = self._read()
         self.boss_health = self._boss_health(message["observation"])
@@ -105,24 +99,9 @@ class BossFight(gymnasium.Env):
 
     def _start_game(self) -> None:
         self.close()
-        config = headless.HOME / f"config{self.slot}.txt"
-        config.write_text(f"world={headless.HOME / 'Worlds' / headless.WORLD.name}\nmaxplayers=1\nport={17777 + self.slot}\n")
-        if os.name == "nt":
-            self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            self.listener.bind(("127.0.0.1", 0))
-            self.socket_path = f"tcp://127.0.0.1:{self.listener.getsockname()[1]}"
-            self.job_file = headless.HOME / f"rl-job{self.slot}.txt"
-            self.job_file.unlink(missing_ok=True)
-            control = {"TERRABOT_HEADLESS_JOB_FILE": str(self.job_file)}
-        else:
-            self.socket_path = headless.HOME / f"rl{self.slot}.sock"
-            self.socket_path.unlink(missing_ok=True)
-            self.listener = socket.socket(socket.AF_UNIX)
-            self.listener.bind(str(self.socket_path))
-            control = None
-        self.listener.listen(1)
+        self.listener = socket.create_server(("127.0.0.1", 0))  # any free port, and only this computer can connect
         self.listener.settimeout(REPLY_LIMIT)
-        self.game = headless.game("-nosteam", "-config", str(config), play=True, extra_env=control)
+        self.game = headless.start_game(self.slot)
         started = threading.Event()
         threading.Thread(target=self._keep_log, args=(self.game, started), daemon=True).start()
         if not started.wait(headless.START_LIMIT) or self.game.poll() is not None:
@@ -130,7 +109,7 @@ class BossFight(gymnasium.Env):
 
     def _keep_log(self, game, started: threading.Event) -> None:
         """Reads what the game prints, or it would stop when the pipe is full."""
-        with self.log_path.open("a", buffering=1) as log:  # after a crash, the next game's log comes below the old one's
+        with self.log_path.open("a", buffering=1, encoding="utf-8") as log:  # after a crash, the next game's log comes below the old one's
             for line in game.stdout:
                 log.write(line)
                 if line.startswith("HEADLESS STARTED"):
@@ -139,14 +118,10 @@ class BossFight(gymnasium.Env):
 
     def _send_job(self, *job) -> None:
         try:
-            command = "\t".join(map(str, job))
-            if os.name == "nt":
-                headless.write_job(self.job_file, command)
-            else:
-                self.game.stdin.write(command + "\n")
-                self.game.stdin.flush()
+            headless.send(self.game, "\t".join(map(str, job)))
             if self.pipe is None:  # the game connects when it gets its first job
                 self.pipe = self.listener.accept()[0]
+                self.pipe.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)  # a move must not wait for more to send
                 self.pipe.settimeout(REPLY_LIMIT)
                 self.lines = self.pipe.makefile("rb")
         except OSError as error:

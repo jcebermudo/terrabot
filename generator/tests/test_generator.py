@@ -313,21 +313,30 @@ for line in sys.stdin:
 
 
 def test_world_copy(folder):
-    """The game plays in a copy of the world, which must follow the original."""
-    world, done = folder / "a.wld", subprocess.CompletedProcess([], 0)
+    """Every game plays in a copy of the world of its own, which must follow the original. The mod is built from a copy of mod/ as it is now."""
+    world, done, mod = folder / "worlds/a.wld", subprocess.CompletedProcess([], 0), folder / "mod"
     done.communicate = lambda: ("",)
-    with patch.multiple(headless, HOME=folder / "home", WORLD=world, game=lambda *_: done):
+    world.parent.mkdir()
+    mod.mkdir()
+    (mod / "Old.cs").write_text("old")
+    copy = folder / "home/ModSources" / headless.MOD_NAME
+    copy.parent.mkdir(parents=True)
+    copy.symlink_to(mod)  # as older versions did it
+    with patch.multiple(headless, ROOT=folder, HOME=folder / "home", WORLD=world, game=lambda *_, **__: done):
         for text in ("old", "new"):
             for file in (world, world.with_suffix(".twld")):
                 file.write_text(text)
                 os.utime(file, (len(text), 1 if text == "old" else 2))
             headless.build()
-            assert (folder / "home/Worlds/a.wld").read_text() == (folder / "home/Worlds/a.twld").read_text() == text
-        link = folder / "home/ModSources" / headless.MOD_NAME
-        link.unlink()
-        link.symlink_to(folder)  # as after copying the repo to another folder
-        headless.build()
-        assert link.resolve() == (headless.ROOT / "mod").resolve(), "the mod must come from this repo"
+            for slot in (0, 1):
+                headless.start_game(slot)
+                played = Path(re.search("world=(.*)", (folder / f"home/config{slot}.txt").read_text())[1])
+                assert played.read_text() == played.with_suffix(".twld").read_text() == text
+                assert played.parent.name == str(slot), "two games would open the same file"
+            assert {path.name: path.read_text() for path in copy.iterdir()} == {path.name: path.read_text() for path in mod.iterdir()}
+            assert not copy.is_symlink()
+            (mod / "Old.cs").unlink(missing_ok=True)
+            (mod / "New.cs").write_text("new")
 
 
 def test_format(fight):

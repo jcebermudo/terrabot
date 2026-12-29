@@ -2,9 +2,11 @@
 
     model/.venv/bin/python rl/train.py NAME                 starts, or goes on where NAME stopped
     model/.venv/bin/python rl/train.py NAME --minutes 15    stops by itself after 15 minutes (default: 8 hours)
+    model/.venv/bin/python rl/train.py NAME --bc-model FILE starts from a BC model in another place
+    model/.venv/bin/python rl/train.py NAME --games 4       fewer games at once, so the computer stays usable. A round only takes longer
 
 It repeats rounds until the time is up or you press Ctrl+C:
-    1. The game processes play (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
+    1. Up to 8 games play at once (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
     2. The model learns from it (ppo.py).
     3. Everything is saved, so a stop loses only the round that was going on.
 
@@ -13,6 +15,7 @@ In rl/checkpoints/NAME/:
     best.pt      the model with the most bosses at 90% or more, then the most wins, then the fewest hits
     round-010.pt a copy of every 10th round's model, in case best.pt isn't the best one
     state.pt     what training needs to go on
+    bc-model.pt  the run's own copy of the BC model it started from
     log.jsonl    one line of numbers per round
 The numbers come from each boss's last 100 fights. Those start as the BC model's own fights and are replaced one by one, slowly for
 the bosses with little playing time: a model that has become worse against the Eater of Worlds can look fine for 20 rounds. To judge
@@ -21,9 +24,12 @@ a model, use headless/headless.py evaluate all --model FILE --fights 100.
 from __future__ import annotations
 
 import argparse
+import ctypes
 import json
 import multiprocessing
 import os
+import subprocess
+import sys
 import time
 from collections import deque
 from pathlib import Path
@@ -31,24 +37,19 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from env import BC_MODEL, ROOT, headless  # first: it makes the files in model/ importable
+from bc_model import BC_MODEL, BC_RESULTS, ROOT, keep_bc_model  # first: it makes the files in model/ and headless/ importable
+
+import headless
 from play import play_forever
-from ppo import CRITIC_RATE, MODEL_RATE, learn
+from ppo import CRITIC_RATE, MODEL_RATE, learn, pick_device
 from server import load_policy
 
 # ---- Settings ----------------------------------------------------------
 
-# The BC model's wins in 100 fights without a window, and how long they took, in seconds (2026-12-29). Every boss's last 100 fights start as these.
-BC_RESULTS = {
-    "eye-of-cthulhu": (92, 81), "eater-of-worlds": (100, 235), "skeletron": (100, 78), "wall-of-flesh": (100, 58),
-    "the-twins": (74, 126), "the-destroyer": (68, 138), "skeletron-prime": (98, 175), "plantera": (100, 119),
-    "golem": (100, 96), "lunatic-cultist": (92, 88), "moon-lord": (4, 94),
-}
 GOAL = 0.9
 SMALLEST_SHARE = 0.05  # of the playing time, for every boss, on average over many rounds
-GAMES = 1 if os.name == "nt" else 8  # Windows tModLoader locks the shared world file while a server is open
 SECOND = 20            # decisions
-DECISIONS = 16384      # per game and round: about 14 minutes of fighting
+DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of fighting
 WARM_UP = 5            # rounds in which only the critic learns. An untrained critic would teach the model nonsense
 COPY_EVERY = 10        # rounds. A copy is 1.6 MB
 # What playing differently from the BC model costs (ppo.py). It stays the same for the bosses that model already beats. For the
@@ -61,18 +62,20 @@ BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
 def main() -> None:
     args = parse_args()
     folder = ROOT / "rl" / "checkpoints" / args.name
-    folder.mkdir(parents=True, exist_ok=True)
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    keep_bc_model(folder, args.bc_model)
+    device = pick_device()
     run = Run(folder, device)
-    headless.claim()
-    headless.build()
+    headless.prepare()
+    stay_awake()
 
-    connections, games = start_games()
+    print(f"{args.games} games at once, learning on {torch.cuda.get_device_name() if device.type == 'cuda' else device.type}. "
+          "Ctrl+C stops it", flush=True)
+    connections, games = start_games(folder / "bc-model.pt", args.games)
     end = time.time() + args.minutes * 60
     try:
         while time.time() < end:
             started = time.time()
-            order = (run.weights(), DECISIONS, run.chances())
+            order = (run.weights(), DECISIONS // args.games, run.chances())
             for connection in connections:
                 connection.send(order)
             parts = [connection.recv() for connection in connections]
@@ -80,16 +83,13 @@ def main() -> None:
             numbers = learn(run.model, run.critic, run.bc_model, run.optimizers, parts, run.bc_cost, run.round < WARM_UP, device)
             run.finish_round(parts, numbers, played - started, time.time() - played)
     except KeyboardInterrupt:
-        print("\nStopping: the games first finish their part of the round, up to a minute. "
-              "The same command goes on after the last finished round.", flush=True)
+        print("\nStopped. The same command goes on after the last finished round.", flush=True)
     except EOFError:
         raise SystemExit("A game kept crashing, see above and .headless/rl*.log (the next run deletes those). "
                          "The same command goes on after the last finished round.") from None
     finally:
-        for connection in connections:
-            connection.close()  # ends the processes, which end their games
         for game in games:
-            game.join(20)
+            game.terminate()  # its game closes by itself, because its input ends
 
 
 def parse_args() -> argparse.Namespace:
@@ -97,15 +97,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("name", help="the run's folder in rl/checkpoints/. If it exists, the run goes on")
     parser.add_argument("--minutes", type=float, default=480,
                         help="stop after the round in which this time is up, counted from this start (default: 480, 8 hours)")
-    return parser.parse_args()
+    parser.add_argument("--bc-model", type=Path, metavar="FILE",
+                        help=f"the BC model a new run starts from (default: {BC_MODEL.relative_to(ROOT)}). Not needed to go on")
+    parser.add_argument("--games", type=int, default=headless.games_at_once(),
+                        help="how many games play at the same time (default for this computer: %(default)s)")
+    args = parser.parse_args()
+    if args.games < 1:
+        parser.error("--games must be at least 1")
+    return args
 
 
-def start_games() -> tuple[list, list]:
+def stay_awake() -> None:
+    """The computer doesn't go to sleep while this program runs. Closing a laptop can still do that."""
+    if sys.platform == "darwin":
+        subprocess.Popen(["caffeinate", "-i", "-w", str(os.getpid())])
+    elif os.name == "nt":
+        ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS and ES_SYSTEM_REQUIRED
+
+
+def start_games(bc_model: Path, count: int) -> tuple[list, list]:
     context = multiprocessing.get_context("spawn")
     connections, games = [], []
-    for slot in range(GAMES):
+    for slot in range(count):
         ours, theirs = context.Pipe()
-        game = context.Process(target=play_forever, args=(theirs, slot, BC_MODEL), daemon=True)
+        game = context.Process(target=play_forever, args=(theirs, slot, bc_model), daemon=True)
         game.start()
         theirs.close()  # so that a game that ends is noticed here
         connections.append(ours)
@@ -117,9 +132,9 @@ def start_games() -> tuple[list, list]:
 
 class Run:
     def __init__(self, folder: Path, device):
-        self.folder = folder
-        self.model, self.critic, self.bc_model = (load_policy(BC_MODEL)[0].to(device) for _ in range(3))
-        self.bc_file = torch.load(BC_MODEL, map_location="cpu", weights_only=True)
+        self.folder, bc_model = folder, folder / "bc-model.pt"
+        self.model, self.critic, self.bc_model = (load_policy(bc_model)[0].to(device) for _ in range(3))
+        self.bc_file = torch.load(bc_model, map_location="cpu", weights_only=True)
         self.optimizers = (torch.optim.Adam(self.model.parameters(), lr=MODEL_RATE, eps=1e-5),
                            torch.optim.Adam(self.critic.parameters(), lr=CRITIC_RATE, eps=1e-5))
         self.round, self.seconds, self.best = 0, 0.0, None

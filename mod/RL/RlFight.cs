@@ -21,19 +21,11 @@ namespace TerrabotStateTracker
 	{
 		static NetworkStream python; // stays open for this game's next fights
 
-		public static void Run(BossLoadouts.Preset preset, int seed, string socketPath)
+		public static void Run(BossLoadouts.Preset preset, int seed, int port)
 		{
 			if (python == null) {
-				Socket socket;
-				if (socketPath.StartsWith("tcp://", StringComparison.Ordinal)) {
-					var address = new Uri(socketPath);
-					socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
-					socket.Connect(IPAddress.Loopback, address.Port);
-				}
-				else {
-					socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
-					socket.Connect(new UnixDomainSocketEndPoint(socketPath));
-				}
+				var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+				socket.Connect(IPAddress.Loopback, port);
 				python = new NetworkStream(socket, ownsSocket: true);
 			}
 			string boss = Recorder.BossId(preset), outcome = null;

@@ -4,16 +4,24 @@ It plays exactly like AI play (model/server.py): a move is usually held, and a n
 held move has become a bad one. PPO only learns about the drawn moves, because only those were the model's choice.
 
 A round ends after a number of decisions, not after a fight. The fight simply goes on in the next round, with the improved model.
+
+    python rl/play.py MODEL.pt      plays one short fight, to see whether everything works. setup.py does this
 """
 from __future__ import annotations
 
+import multiprocessing
+import os
 import signal
+import sys
+import threading
+from collections import defaultdict
 
 import numpy as np
 import torch
 
-from env import BossFight, GameStopped  # first: it makes the files in model/ importable
+from env import BossFight, GameStopped  # first: it makes the files in model/ and headless/ importable
 
+import headless
 from helpers.common import has_bad_value
 from helpers.policy import predict_action
 from server import KEEP_RATIO, REDRAW, load_policy, pick_move
@@ -25,7 +33,8 @@ CRASHES = 3  # in one round of one game: then something is wrong, and the run st
 
 def play_forever(connection, slot: int, model_path) -> None:
     """The process: waits for weights, plays its part of a round, sends it back. Ends when train.py does."""
-    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is for train.py, which then closes the connection
+    signal.signal(signal.SIGINT, signal.SIG_IGN)  # Ctrl+C is for train.py, which then stops this process
+    threading.Thread(target=end_with_training, daemon=True).start()
     torch.set_num_threads(1)
     model, encoder = load_policy(model_path)
     player = Player(BossFight(encoder, slot), model)
@@ -38,6 +47,12 @@ def play_forever(connection, slot: int, model_path) -> None:
         pass
     finally:
         player.env.close()
+
+
+def end_with_training() -> None:
+    """If train.py is killed, this process ends too, also in the middle of a round. Its game then closes, because its input ends."""
+    multiprocessing.parent_process().join()
+    os._exit(1)
 
 
 # ---- The fights --------------------------------------------------------
@@ -96,3 +111,23 @@ class Player:
         if self.move is None or odds[self.move] < KEEP_RATIO * odds.max() or self.rng.random() < REDRAW:
             return pick_move(odds, 1.0, self.rng), True
         return self.move, False
+
+
+# ---- One fight ---------------------------------------------------------
+
+def main() -> None:
+    model, encoder = load_policy(sys.argv[1])
+    headless.prepare()
+    player, part = Player(BossFight(encoder), model), defaultdict(list)
+    try:
+        player.start("wall-of-flesh")  # the shortest fight
+        while player.fight:
+            player.decide(part)
+    finally:
+        player.env.close()
+    fight = part["fights"][0]
+    print(f"Played a whole fight against the Wall of Flesh: {fight['outcome'].replace('_', ' ')} after {fight['decisions'] / 20:.0f} s")
+
+
+if __name__ == "__main__":
+    main()
