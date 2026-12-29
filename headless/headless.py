@@ -3,7 +3,7 @@
     python headless/headless.py fight eater-of-worlds --fights 8      the teacher plays; nothing is saved
     python headless/headless.py fight eater-of-worlds --mistakes      the same, with a random move for a quarter second about once per second
     python headless/headless.py check eater-of-worlds                 is the teacher right? Run it after a change in mod/Teacher/
-    python headless/headless.py evaluate all --model NAME.pt          the mod's Evaluate button: 15 fights per boss, reports in evals/
+    python headless/headless.py evaluate all --model NAME.pt          the mod's Evaluate button: 15 fights per boss (--fights), reports in evals/
     python headless/headless.py window all                            is a fight without a window the same as in the normal game? Opens one
 
 It builds the mod and starts tModLoader's server mode, where mod/Teacher/Headless.cs takes over. Several games run at a
@@ -181,13 +181,17 @@ def main() -> None:
     parser.add_argument("what", choices=["fight", "check", "evaluate", "window"])
     parser.add_argument("boss", nargs="+", help="e.g. eater-of-worlds, or all")
     parser.add_argument("--model", type=Path, help="evaluate: the student's .pt file")
-    parser.add_argument("--fights", type=int, default=4, help="fight: how many, each with its own dice")
+    parser.add_argument("--fights", type=int, help="how many per boss. fight: 4 unless you say so, each with its own dice. evaluate: 15")
     parser.add_argument("--mistakes", action="store_true", help="fight: the teacher makes mistakes on purpose and has to get out of them")
     parser.add_argument("--at-once", type=int, default=min(8, max(1, os.cpu_count() - 2)), help="games running at the same time")
     parser.add_argument("--normal-speed", action="store_true", help="window: not as fast as it can")
     args = parser.parse_args()
     if args.what == "evaluate" and not (args.model and args.model.is_file()):
         parser.error("evaluate needs --model and the student's .pt file")
+    if args.fights is None:
+        args.fights = 15 if args.what == "evaluate" else 4
+    if args.fights < 1:
+        parser.error("--fights must be at least 1")
     claim()
     make_world()
     arenas = json.loads((WORLD.parent / "arenas_manifest.json").read_text())["arenas"]
@@ -199,7 +203,7 @@ def main() -> None:
         elif args.what == "window":
             jobs.append(("window", boss, 1, HOME / "window" / f"{boss}.fight"))
         elif args.what == "evaluate":
-            jobs.append(("evaluate", boss, args.model.resolve()))
+            jobs.append(("evaluate", boss, args.model.resolve(), args.fights))
         else:
             jobs += [("mistakes" if args.mistakes else "fight", boss, seed) for seed in range(1, args.fights + 1)]
     if args.what == "window":

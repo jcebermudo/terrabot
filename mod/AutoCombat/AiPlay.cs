@@ -25,6 +25,7 @@ namespace TerrabotStateTracker
 		[DefaultValue("")] public string ServerScriptPath = "";
 		[DefaultValue("")] public string CheckpointPath = "";
 		[DefaultValue(1f)] [Range(0f, 2f)] [Increment(0.1f)] public float Temperature = 1f;
+		[DefaultValue(15)] [Range(1, 1000)] public int EvaluationFights = 15;
 	}
 
 	/// <summary>

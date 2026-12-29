@@ -293,7 +293,7 @@ With Record during fight on, each fight is its own file, because the loop starts
 Measures how well the AI model does against one boss.
 
 1. Pick the model with the `AI model` button. Turn Record during fight off.
-2. Press `Evaluate (15 fights)`, then a boss button. AI play and the loop turn on by themselves.
+2. Press `Evaluate (15 fights)`, then a boss button. AI play and the loop turn on by themselves. To change the number of fights, type it in Mod Configuration, `Fights per Evaluation`.
 3. Keep the game's window in front. The game pauses when it isn't, and carries on when you come back.
 
 The panel shows the fight number, the wins and the speed. Your keys are ignored while it runs, except the one that opens the inventory and menu. The boss, teleport, Enemies and recording buttons are locked until it ends. Press the button again to stop early. The report goes to `evals/` in the repo as `.json`, and is saved after every fight. A fight still going after 6 minutes of game time counts as a `timeout`. Nothing is recorded to the recording folder, and recording can't be turned on until the evaluation ends.
@@ -309,7 +309,7 @@ model/.venv/bin/python headless/headless.py evaluate wall-of-flesh golem --model
 model/.venv/bin/python headless/headless.py evaluate all --model model/checkpoints/NAME.pt
 ```
 
-`all` is the 11 bosses, several at a time (`--at-once`). It runs the code of the button and writes the same reports to `evals/`. It also checks the start of every fight, and stops if the player isn't at the spawn point or doesn't have the loadout. Your own worlds, players and settings aren't used, so Move Randomness is 1, its default.
+`all` is the 11 bosses, several at a time (`--at-once`). `--fights 100` changes the number of fights per boss. It runs the code of the button and writes the same reports to `evals/`. It also checks the start of every fight, and stops if the player isn't at the spawn point or doesn't have the loadout. Your own worlds, players and settings aren't used, so Move Randomness is 1, its default.
 
 `Fast` (on by default) removes the game's limit of 60 updates per second and draws only about 20 frames per second. It only works during an evaluation. Each update still moves the game by exactly one tick, so a fight is the same, just sooner. What needed care (`Evaluation/FastForward.cs`):
 

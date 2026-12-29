@@ -35,5 +35,10 @@ Configs: {
 			Label: Move Randomness
 			Tooltip: 0 always picks the model's most likely move, which drops rarer moves such as stopping and turning back. 1 picks at random in proportion to the model's odds, mixing moves like the human did. Between 0 and 1 favours the top move. Applies when AI play is turned on.
 		}
+
+		EvaluationFights: {
+			Label: Fights per Evaluation
+			Tooltip: How many times the Evaluate button fights the boss. 15 is quick and only shows large differences. Use 100 to compare two models. Applies to the next evaluation.
+		}
 	}
 }

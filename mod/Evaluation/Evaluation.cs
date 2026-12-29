@@ -17,7 +17,8 @@ namespace TerrabotStateTracker
 	/// </summary>
 	public class Evaluation : ModSystem
 	{
-		public const int Fights = 15;
+		/// <summary>How many fights: the running evaluation's number, else the one in Mod Configuration. A change there counts from the next one.</summary>
+		public static int Fights => Running ? report.Planned : AiPlayConfig.Instance.EvaluationFights;
 		/// <summary>6 minutes of game time. The longest human Eater of Worlds fight took 3:53.</summary>
 		const int TimeLimitTicks = 6 * 60 * 60;
 		const int StartupLimitTicks = 60 * 60; // for Python to load the model
@@ -107,9 +108,9 @@ namespace TerrabotStateTracker
 			if (!AiPlay.Enabled) // it said why in chat
 				return;
 
-			preset = chosen;
 			arena = ArenaSystem.ArenaOf(chosen.Name);
-			report = new EvalReport(Recorder.BossId(chosen), arena.Id, Fast);
+			report = new EvalReport(Recorder.BossId(chosen), arena.Id, Fast, Fights);
+			preset = chosen;
 			fighting = false;
 			fight = null;
 			startupTick = Main.GameUpdateCount;
@@ -213,7 +214,7 @@ namespace TerrabotStateTracker
 			report.Results.Add(ended);
 			if (timedOut)
 				BossLoop.ClearFight(); // the loop sees the boss gone and starts the next fight
-			if (report.Results.Count >= Fights)
+			if (report.Results.Count >= report.Planned)
 				Finish(null);
 			else
 				report.Save("still running"); // so a crash doesn't lose the fights so far

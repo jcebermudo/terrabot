@@ -20,6 +20,8 @@ namespace TerrabotStateTracker
 		}
 
 		public readonly string Boss;
+		/// <summary>How many fights this evaluation should have.</summary>
+		public readonly int Planned;
 		public readonly List<Fight> Results = new();
 		public int Decisions, LateMoves;
 		public bool SpeedChanged;
@@ -36,9 +38,10 @@ namespace TerrabotStateTracker
 		/// <summary>Game time over real time, since the first fight started.</summary>
 		public double Speed => realSeconds > 0 ? ticks / Tps / realSeconds : 1;
 
-		public EvalReport(string boss, string arena, bool fast)
+		public EvalReport(string boss, string arena, bool fast, int planned)
 		{
 			Boss = boss;
+			Planned = planned;
 			this.arena = arena;
 			this.fast = fast;
 			name = $"{started:yyyyMMdd'T'HHmmss'Z'}_{boss}_{Path.GetFileNameWithoutExtension(Model)}_{(fast ? "fast" : "normal")}";
@@ -110,7 +113,7 @@ namespace TerrabotStateTracker
 			json["speed"] = Math.Round(Speed, 2);
 			json["decisions"] = Decisions;
 			json["late_moves"] = LateMoves; // moves that answered an older observation; should be 0
-			json["fights_planned"] = Evaluation.Fights;
+			json["fights_planned"] = Planned;
 			json["incomplete_because"] = problem;
 			json["summary"] = new Dictionary<string, object> {
 				["fights"] = Results.Count,

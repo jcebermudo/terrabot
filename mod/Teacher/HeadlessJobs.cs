@@ -15,7 +15,7 @@ namespace TerrabotStateTracker
 	///   make BOSS SEED FOLDER [PT]    a fight for a dataset, with the teacher's grades: the teacher plays, or the student in PT
 	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number (ReplayCheck)
 	///   window BOSS SEED FILE         the teacher plays a fight that a game with a window then plays again (WindowCheck)
-	///   evaluate BOSS PT              the panel's Evaluate button with the student in PT, and its report
+	///   evaluate BOSS PT FIGHTS       the panel's Evaluate button with the model in PT, and its report
 	///   same, exact, leaks BOSS [N]   checks that playing ahead is right (TeacherChecks)
 	///   grading BOSS                  checks the points of the penalties (TeacherChecks)
 	/// </summary>
@@ -49,7 +49,7 @@ namespace TerrabotStateTracker
 				return;
 			}
 			if (job[0] == "evaluate") {
-				Evaluate(preset, job[2]);
+				Evaluate(preset, job[2], int.Parse(job[3]));
 				return;
 			}
 			BossLoadouts.Apply(preset);
@@ -64,10 +64,11 @@ namespace TerrabotStateTracker
 		}
 
 		/// <summary>The panel's Evaluate button, as fast as the game can run. Its report goes to evals/.</summary>
-		static void Evaluate(BossLoadouts.Preset preset, string model)
+		static void Evaluate(BossLoadouts.Preset preset, string model, int fights)
 		{
 			Headless.Move = -1; // the model decides
 			AiPlayConfig.Instance.CheckpointPath = model;
+			AiPlayConfig.Instance.EvaluationFights = fights;
 			Evaluation.Toggle();
 			Evaluation.BossClicked(preset);
 			if (!Evaluation.Running) throw new Exception("the evaluation didn't start"); // the chat says why
