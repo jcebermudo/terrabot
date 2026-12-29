@@ -44,9 +44,10 @@ def say(text: str) -> None:
 
 
 def mod_code() -> list[Path]:
-    """The mod's own code and its version, without what an IDE's build writes next to it (obj/ has the commit's hash in it)."""
+    """The mod's own code and its version, without what an IDE's build writes next to it (obj/ has the commit's hash in it), and
+    without RL/, which no dataset uses: a change there must not stop a run."""
     mod = ROOT / "mod"
-    return sorted(path for path in (mod / "build.txt", *mod.rglob("*.cs")) if path.relative_to(mod).parts[0] not in ("obj", "bin"))
+    return sorted(path for path in (mod / "build.txt", *mod.rglob("*.cs")) if path.relative_to(mod).parts[0] not in ("obj", "bin", "RL"))
 
 
 def fingerprint(recipe: dict) -> str:

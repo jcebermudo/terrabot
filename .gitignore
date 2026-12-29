@@ -33,3 +33,6 @@ __pycache__/
 
 # The game without a window (headless/headless.py)
 .headless/
+
+# Models and logs of Phase 2
+/rl/checkpoints/

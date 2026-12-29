@@ -96,6 +96,8 @@ mod/
 │       ├── 6_EntityFeatures.cs         entities (B)
 │       ├── 7_TerrainFeatures.cs        terrain (C)
 │       └── 8_DebugFeatures.cs          player values that are not model inputs
+├── RL/
+│   └── RlFight.cs              a fight for Phase 2, where Python picks every move (rl/README.md)
 ├── Recording/
 │   ├── Recorder.cs             the flow: toggle, start, capture each tick, end
 │   ├── StartChecks.cs          what must be true before a fight is recorded, including the arena audit
@@ -129,7 +131,7 @@ The `AI model` button below it shows which `.pt` file AI play loads (by default 
 
 `Move Randomness` in `AI Play Config` sets how the move is picked: 0 always takes the model's most likely move, 1 (the default) picks at random in proportion to the model's odds and holds it for a while so the player doesn't stutter (`model/server.py`, `hold_or_pick`).
 
-Takeover (Phase 2): while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play (you're in control)", green and checked, while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
+Takeover: while AI play is on, pressing a movement key (Left, Right, Jump, Down) gives you control for that decision, and the AI gets it back on the first decision where you press none. The panel shows "AI play (you're in control)", green and checked, while you steer. To record takeover fights, turn AI play on before pressing the boss button. Your moves are saved as `"human"` steps and become training data; the AI's are saved as `"agent"` and aren't learned from. Details in `notes/TAKEOVER_NOTES.md`.
 
 ### Automatic healing
 

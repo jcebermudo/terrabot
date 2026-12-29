@@ -308,7 +308,7 @@ python model/train.py --output model/checkpoints/NAME.pt                        
 
 Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Only one command can run at a time, because they share that folder. A second one stops right away.
 
-If a run of `generate.py` stops, the same command picks up where it left off, as long as the mod, the trainer, the world and tModLoader are the same as before. `data-generated/<boss>/run/run.json` records the settings, code version, recordings, and the wins and hits per minute of each batch. Two full runs differ a little, because GPU training isn't exactly repeatable.
+If a run of `generate.py` stops, the same command picks up where it left off, as long as the mod (without `mod/RL/`), the trainer, the world and tModLoader are the same as before. `data-generated/<boss>/run/run.json` records the settings, code version, recordings, and the wins and hits per minute of each batch. Two full runs differ a little, because GPU training isn't exactly repeatable.
 
 ## Results
 
@@ -350,7 +350,7 @@ These students learned from an earlier version of this pipeline, where fights ra
 
 ## Limits of the teacher
 
-The teacher only avoids penalties. It prefers places where it can shoot, but nothing rewards killing the boss faster. It looks just 2 seconds ahead and tries simple plans. A student that copies it picks up the same limits. Reinforcement learning (RL) could go past them, because it learns from winning and losing instead of from a teacher. It isn't built yet, and a good student is a better start for it than an untrained network.
+The teacher only avoids penalties. It prefers places where it can shoot, but nothing rewards killing the boss faster. It looks just 2 seconds ahead and tries simple plans. A student that copies it picks up the same limits. Reinforcement learning (RL) could go past them, because it learns from winning and losing instead of from a teacher. It is in `rl/`, and starts from a good student, which is a better start than an untrained network.
 
 ## The format of the dataset
 

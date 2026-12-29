@@ -9,6 +9,9 @@ dependencies = [
     "torch>=2.2",
 ]
 
+[project.optional-dependencies]
+rl = ["gymnasium>=1.0"]  # only for rl/
+
 [tool.setuptools]
 py-modules = ["server", "train"]
 packages = ["helpers"]

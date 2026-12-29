@@ -30,7 +30,7 @@ The trainer prints how often each move is the best one, so a move with few or no
 - Fixed player, combat, encounter, and environment features are flattened, categorical fields are one-hot encoded, and numeric fields are standardized from training steps.
 - The ragged entity list uses a shared entity MLP and permutation-invariant DeepSets sum pooling. Numeric values include presence indicators; entity category, subtype, and collision shape use embeddings.
 - The 33 × 33 six-class terrain map is one-hot encoded and processed by a convolutional encoder.
-- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy. The critic isn't trained yet. It is there for PPO later.
+- The fused representation feeds a categorical 9-action movement actor and a scalar value critic. Behavioral cloning trains the actor with cross-entropy. It doesn't train the critic. Reinforcement learning (`rl/`) trains a copy of the network as its critic.
 
 The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + Jump, Right + Jump, Drop, Left + Drop, Right + Drop. Missing action classes in the recordings are reported before training.
 

@@ -16,6 +16,7 @@ namespace TerrabotStateTracker
 	///   replay BOSS SEED FILE         plays a fight from a dataset again without the teacher, and compares every saved number (ReplayCheck)
 	///   window BOSS SEED FILE         the teacher plays a fight that a game with a window then plays again (WindowCheck)
 	///   evaluate BOSS PT FIGHTS       the panel's Evaluate button with the model in PT, and its report
+	///   rl BOSS SEED SOCKET           a fight for Phase 2, where rl/env.py picks the moves (mod/RL/RlFight.cs)
 	///   same, exact, leaks BOSS [N]   checks that playing ahead is right (TeacherChecks)
 	///   grading BOSS                  checks the points of the penalties (TeacherChecks)
 	/// </summary>
@@ -38,6 +39,10 @@ namespace TerrabotStateTracker
 			AutoCombat.Enabled = true;
 			if (job[0] is "fight" or "mistakes" or "make") {
 				Fight(preset, number, job.ElementAtOrDefault(3), job.ElementAtOrDefault(4), job[0] == "mistakes");
+				return;
+			}
+			if (job[0] == "rl") {
+				RlFight.Run(preset, number, job[3]);
 				return;
 			}
 			if (job[0] == "replay") {
@@ -107,7 +112,7 @@ namespace TerrabotStateTracker
 
 		// Neighbouring moments are nearly the same, so only every 4th decision is graded and saved. In between, the teacher
 		// follows its plan: 4 times less work, and it isn't hit more.
-		const int GradeEvery = 4, LongestFight = 7200;
+		internal const int GradeEvery = 4, LongestFight = 7200;
 		const double Temperature = 0.25;
 		// A mistake on purpose: about once per second, a random move for a quarter second.
 		const int SlipDecisions = 5;
