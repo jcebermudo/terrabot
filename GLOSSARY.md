@@ -9,12 +9,16 @@ Supervised learning: a model copies the **Teacher** (behavioral cloning). It giv
 _Avoid_: imitation phase
 
 **Phase 2**:
-Reinforcement learning: the model fights bosses itself and learns from how its own fights go. It starts from a **BC model** and makes it win more.
+Reinforcement learning: the model fights bosses itself and learns from how its own fights go. It starts from a **BC student** and makes it win more.
 _Avoid_: Phase 3, fine-tuning
 
 **Run**:
-One training of an **RL model**, with its own name, such as `rl-001`. It can be stopped and continued.
+One training of an **RL student**, with its own name, such as `rl-001`. It can be stopped and continued.
 _Avoid_: session, experiment
+
+**Inference**:
+A trained model plays the real game by itself. It picks every move, it doesn't learn, and the **Teacher** isn't there.
+_Avoid_: AI play, except for the mod's button with that name
 
 ## Who plays
 
@@ -22,14 +26,14 @@ _Avoid_: session, experiment
 The planner that tries moves ahead in the game and grades them. It doesn't learn.
 _Avoid_: planner, expert
 
-**BC model**:
+**BC student**:
 The model that comes out of **Phase 1**. BC stands for behavioral cloning.
-_Avoid_: starting model, final student
+_Avoid_: BC model, starting model, final student
 
-**Student**:
-One of the 4 helper models that play fights while a dataset is made, so the **Teacher** can grade their mistakes. It isn't the **BC model**.
-_Avoid_: clone, agent
+**Sub-student**:
+One of the 4 helper models that play fights while a synthetic dataset is made, so the **Teacher** can grade their mistakes. It isn't the **BC student**.
+_Avoid_: student on its own, clone, agent
 
-**RL model**:
-A model that comes out of **Phase 2**.
-_Avoid_: PPO model, agent
+**RL student**:
+A model that comes out of **Phase 2**. It learns from its own fights, not from the **Teacher**.
+_Avoid_: RL model, PPO model, agent

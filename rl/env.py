@@ -20,7 +20,7 @@ import gymnasium
 import numpy as np
 from gymnasium import spaces
 
-from bc_model import ROOT  # noqa: F401  first: it makes the files in model/ and headless/ importable
+from bc_student import ROOT  # noqa: F401  first: it makes the files in model/ and headless/ importable
 import headless
 from helpers.encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
 

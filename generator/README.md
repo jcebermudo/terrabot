@@ -4,22 +4,22 @@ This folder makes the data that trains Terrabot to beat a boss. The game plays t
 
 ## The pipeline in short
 
-Two players take part:
+Two kinds of players take part:
 
 - The teacher is an algorithm. Five times per second it tries 200 plans in the real game, each 2 seconds long, and uses them to grade the 9 moves the player could make. It never trains.
-- The student is a neural network (`model/`). It looks at the fight once and predicts the teacher's grades. It is what plays in the end.
+- The students are neural networks (`model/`). They look at the fight once and predict the teacher's grades. The 4 sub-students play while a dataset is made. The BC student trains on the finished datasets, and is what plays in the end. Where this page says network, it means both.
 
 One command makes the dataset for one boss. Every fight starts in a fresh copy of the same world, in the arena built for that boss.
 
 1. The teacher plays a batch of fights as well as it can. It grades the moves as it goes, and every graded moment is saved.
-2. A student trains on everything saved so far.
-3. That student plays a batch of fights. It gets into situations that the teacher never got into, and the teacher grades the moves there too.
-4. Steps 2 and 3 are repeated until 4 students have played. Each one is a new network, trained on more fights than the one before.
+2. A sub-student trains on everything saved so far.
+3. That sub-student plays a batch of fights. It gets into situations that the teacher never got into, and the teacher grades the moves there too.
+4. Steps 2 and 3 are repeated until 4 sub-students have played. Each one is a new network, trained on more fights than the one before.
 5. The dataset is checked.
 
-The final student then trains on the finished datasets of all bosses together.
+The BC student then trains on the finished datasets of all bosses together.
 
-The teacher can't be the final player, because it has to save, play ahead and rewind the game. That only works in the game without a window. The student doesn't need it, so it can play the normal game, and also bosses and arenas it has never seen.
+The teacher can't be the final player, because it has to save, play ahead and rewind the game. That only works in the game without a window. The BC student doesn't need it, so it can play the normal game, and also bosses and arenas it has never seen.
 
 ## Words used here
 
@@ -30,9 +30,9 @@ The teacher can't be the final player, because it has to save, play ahead and re
 | Decision | Choosing a move and holding it for 3 ticks. There are 20 in a second |
 | Plan | A move for each of the next 40 decisions, which is 2 seconds |
 | Grade | The points a move gets from the teacher. 0 is perfect, and lower is worse |
-| Odds | The 9 grades turned into 9 chances that add up to 1. The student learns these |
+| Odds | The 9 grades turned into 9 chances that add up to 1. The networks learn these |
 | Moment | One saved example: what the player could see, and the odds. There are 5 in a second |
-| Batch | The fights that the teacher or one student plays before the next student trains |
+| Batch | The fights that the teacher or one sub-student plays before the next sub-student trains |
 
 ## How the teacher works
 
@@ -56,7 +56,7 @@ At a graded decision, the fight waits while the teacher does this:
 5. The grades are turned into odds, and the moment is saved.
 6. The fight goes on for 4 decisions, until the next grading.
 
-Who chooses the moves in step 6 depends on whose fight it is. In its own fights, the teacher plays the best move and follows that move's best plan for the other 3 decisions. When another move is less than 0.05 points better than the one it is already making, it doesn't switch. In a student's fight, the student chooses all 4 moves, and the teacher's grades are only written down.
+Who chooses the moves in step 6 depends on whose fight it is. In its own fights, the teacher plays the best move and follows that move's best plan for the other 3 decisions. When another move is less than 0.05 points better than the one it is already making, it doesn't switch. In a sub-student's fight, the sub-student chooses all 4 moves, and the teacher's grades are only written down.
 
 A move gets the grade of its best plan because the player can choose again right after it. So a move only gets a bad grade if every plan that starts with it goes badly.
 
@@ -187,16 +187,16 @@ When the boss is underground and no move can change that, every plan loses the s
 | Batch | Who plays | Fights | Fights in the dataset afterwards |
 |---|---|---|---|
 | 1 | The teacher | 80 | 80 |
-| 2 | Student 1, trained on those 80 | 80 | 160 |
-| 3 | Student 2, trained on those 160 | 80 | 240 |
-| 4 | Student 3, trained on those 240 | 80 | 320 |
-| 5 | Student 4, trained on those 320 | 80 | 400 |
+| 2 | Sub-student 1, trained on those 80 | 80 | 160 |
+| 3 | Sub-student 2, trained on those 160 | 80 | 240 |
+| 4 | Sub-student 3, trained on those 240 | 80 | 320 |
+| 5 | Sub-student 4, trained on those 320 | 80 | 400 |
 
-If the teacher wins less than half of its batch, the run stops there, because a student would learn to lose from it (`wins` in `RECIPE`).
+If the teacher wins less than half of its batch, the run stops there, because a sub-student would learn to lose from it (`wins` in `RECIPE`).
 
 The teacher grades the moments of all 400 fights, whoever plays them. Lost fights stay in the dataset too. A fight is only thrown away and replaced if the game itself broke a number in it ("What must be true").
 
-The finished dataset is in `data-generated/<boss>/`. The 4 students aren't needed after that. The final student trains on the whole dataset, together with those of the other bosses. It plays 15 fights against each boss (`headless.py evaluate`, or the mod's Evaluate button), and is kept if it beats the best model so far.
+The finished dataset is in `data-generated/<boss>/`. The 4 sub-students aren't needed after that. The BC student trains on the whole dataset, together with those of the other bosses. It plays 15 fights against each boss (`headless.py evaluate`, or the mod's Evaluate button), and is kept if it beats the best model so far.
 
 ### How the world and the arena are loaded
 
@@ -230,24 +230,24 @@ A world that is made again has another ID. On the same computer it has the same 
 
 1. The teacher grades the 9 moves. Say Right gets -0.1, Right + Jump -0.15, Idle -1.1, and the other six -5.1 or worse.
 2. The grades become odds: `e ^ (-points worse than the best / 0.25)`, scaled to add up to 1. Here Right gets 54%, Right + Jump 45%, Idle 1%, and the others 0. Only the difference from the best move counts. If every move is bad, the least bad one is still the one to learn.
-3. The moment is saved: what the player could see, the odds, and the move that was played. That move is Right if the teacher plays. A student may have played any of the 9.
-4. Every later student trains on it. It gets what the player could see, gives its own odds for the 9 moves, and is corrected toward the teacher's. The move that was played has no part in this. A student goes through the whole dataset 12 times, and the final student 30 times. Each moment is also used flipped left to right.
-5. In its own fight, a student gets a moment it has never seen and gives its odds, 20 times per second, without trying any plans. It draws a move from those odds and holds it. A new one is drawn about every 0.4 seconds, or right away once the current move has less than 40% of the best move's odds.
+3. The moment is saved: what the player could see, the odds, and the move that was played. That move is Right if the teacher plays. A sub-student may have played any of the 9.
+4. Every later sub-student trains on it, and so does the BC student. The network gets what the player could see, gives its own odds for the 9 moves, and is corrected toward the teacher's. The move that was played has no part in this. A sub-student goes through the whole dataset 12 times, and the BC student 30 times. Each moment is also used flipped left to right.
+5. In its own fight, a sub-student gets a moment it has never seen and gives its odds, 20 times per second, without trying any plans. It draws a move from those odds and holds it. A new one is drawn about every 0.4 seconds, or right away once the current move has less than 40% of the best move's odds.
 
-In step 4 the trainer first raises the saved odds to the power of 8 (`TEACHER_SHARPNESS`), because a student that learns them as they are plays too loosely. In the example, Right becomes 83% and Right + Jump 17%. In general, the chance of a move compared with the best one:
+In step 4 the trainer first raises the saved odds to the power of 8 (`TEACHER_SHARPNESS`), because a network that learns them as they are plays too loosely. In the example, Right becomes 83% and Right + Jump 17%. In general, the chance of a move compared with the best one:
 
 | Points worse than the best move | 0 | 0.05 | 0.1 | 0.25 | 1 |
 |---|---|---|---|---|---|
 | Saved in the dataset | 100% | 82% | 67% | 37% | 2% |
-| What the student learns | 100% | 20% | 4% | 0.03% | almost 0 |
+| What the network learns | 100% | 20% | 4% | 0.03% | almost 0 |
 
-### Why the students play too
+### Why the sub-students play too
 
-A student makes mistakes that the teacher doesn't, and gets into situations that the teacher's fights never show. When it plays, those situations end up in the dataset, together with the teacher's grades for getting out of them. Its mistakes change as it improves, so one student isn't enough.
+A sub-student makes mistakes that the teacher doesn't, and gets into situations that the teacher's fights never show. When it plays, those situations end up in the dataset, together with the teacher's grades for getting out of them. Its mistakes change as it improves, so one sub-student isn't enough.
 
-The teacher's own fights are as clean as it can play them. Showing what goes wrong is the students' job.
+The teacher's own fights are as clean as it can play them. Showing what goes wrong is the sub-students' job.
 
-The teacher still has to know the way out of a bad situation, because the students learn it from its grades. `headless.py fight <boss> --mistakes` tests that: about once per second the teacher has to play a random move for a quarter of a second. Nothing is saved from these fights.
+The teacher still has to know the way out of a bad situation, because the networks learn it from its grades. `headless.py fight <boss> --mistakes` tests that: about once per second the teacher has to play a random move for a quarter of a second. Nothing is saved from these fights.
 
 ### What is saved
 
@@ -273,13 +273,13 @@ Every boss gets 400 fights, 80 per batch (`RECIPE` in `generate.py`). A boss wit
 | Moon Lord | 260,000 | 3 h 45 min |
 | The Destroyer | 250,000 | 5 h 35 min |
 
-The moments and times are estimates from test fights, on an M5 Mac with 8 games at once. Training the 4 students comes on top; it took 13 and 23 minutes with the earlier pipeline.
+The moments and times are estimates from test fights, on an M5 Mac with 8 games at once. Training the 4 sub-students comes on top; it took 13 and 23 minutes with the earlier pipeline.
 
 The Destroyer is slow because the game moves its 82 parts and their probes one by one. If nobody needs the Mac meanwhile, `--workers 10` plays about 10% faster. More than that is slower.
 
 ### How the dataset is checked
 
-The dataset only counts as finished if it passes three checks. The first one also runs after every batch, before a student trains on it.
+The dataset only counts as finished if it passes three checks. The first one also runs after every batch, before a sub-student trains on it.
 
 1. Nothing in it may be impossible in a real fight. All the rules are in `check.py`. Every saved moment is compared with the ones around it. For example:
    - Everything must move as far as its speed says.
@@ -303,7 +303,7 @@ python headless/headless.py window all                                          
 python headless/headless.py evaluate all --model model/checkpoints/NAME.pt        # 15 fights per boss, reports in evals/
 python generator/generate.py eater-of-worlds --quick                              # small test of every step, keeps nothing
 python generator/generate.py eater-of-worlds                                      # the dataset, takes hours
-python model/train.py --output model/checkpoints/NAME.pt                          # the student of all bosses in data-generated/
+python model/train.py --output model/checkpoints/NAME.pt                          # the BC student, from all bosses in data-generated/
 ```
 
 Each command builds the mod by itself. Up to 8 games run at once, each with about 1 GB of memory (`--at-once` in `headless.py`, `--workers` in `generate.py`). The check `leaks` needs up to 7 GB, so check one boss at a time. `window` opens the normal game for a few minutes and closes it by itself. Steam has to be running. Everything they need is in `.headless/`, so your own saves, mods and worlds are never touched. Only one command can run at a time, because they share that folder. A second one stops right away.
@@ -330,27 +330,27 @@ Test fights, once playing its best, as for a dataset, and once with mistakes on 
 | Lunatic Cultist | 2 of 2 | 1.6 | 24 of 24 | 4.9 |
 | Moon Lord | 2 of 2 | 4.2 | 2 of 8 | 11.4 |
 
-The Twins and the Moon Lord are the hardest. The penalty for not being able to shoot was added because of them: the teacher used to drift out of the arena, where hills blocked its shots. With mistakes on purpose it won 1 of 6 against The Twins and 0 of 6 against the Moon Lord before. Against the Moon Lord it still wins less than half, so its grades may not get a student out of trouble there. The Twins are not far above half. `generate.py` can't notice this, because it only sees the teacher's clean fights.
+The Twins and the Moon Lord are the hardest. The penalty for not being able to shoot was added because of them: the teacher used to drift out of the arena, where hills blocked its shots. With mistakes on purpose it won 1 of 6 against The Twins and 0 of 6 against the Moon Lord before. Against the Moon Lord it still wins less than half, so its grades may not get a sub-student out of trouble there. The Twins are not far above half. `generate.py` can't notice this, because it only sees the teacher's clean fights.
 
-### The students
+### The BC students
 
 15 fights each in the real game:
 
 | Boss | Player | Wins | Hits taken per minute |
 |---|---|---|---|
 | Eater of Worlds | Best model trained on human recordings | 10 | 13.9 |
-| Eater of Worlds | Student `terrabot005` | 15 | 3.9 |
-| Eater of Worlds | Student `terrabot007` | 15 | 5.1 |
+| Eater of Worlds | BC student `terrabot005` | 15 | 3.9 |
+| Eater of Worlds | BC student `terrabot007` | 15 | 5.1 |
 | Eye of Cthulhu | Best model trained on human recordings | 15 | 1.4 |
-| Eye of Cthulhu | Student `terrabot007` | 3 | 4.0 |
+| Eye of Cthulhu | BC student `terrabot007` | 3 | 4.0 |
 
 The human in the recordings took 7.0 hits per minute from the Eater of Worlds and 0.9 from the Eye of Cthulhu.
 
-These students learned from an earlier version of this pipeline, where fights ran in a copy of the game's rules written in C. The one for the Eye of Cthulhu had walls that the real arena doesn't have, so `terrabot007` runs off the edge and falls. No student has been trained on fights from the real game yet.
+These BC students learned from an earlier version of this pipeline, where fights ran in a copy of the game's rules written in C. The one for the Eye of Cthulhu had walls that the real arena doesn't have, so `terrabot007` runs off the edge and falls.
 
 ## Limits of the teacher
 
-The teacher only avoids penalties. It prefers places where it can shoot, but nothing rewards killing the boss faster. It looks just 2 seconds ahead and tries simple plans. A student that copies it picks up the same limits. Reinforcement learning (RL) could go past them, because it learns from winning and losing instead of from a teacher. It is in `rl/`, and starts from a good student, which is a better start than an untrained network.
+The teacher only avoids penalties. It prefers places where it can shoot, but nothing rewards killing the boss faster. It looks just 2 seconds ahead and tries simple plans. A BC student that copies it picks up the same limits. Reinforcement learning (RL) could go past them, because it learns from winning and losing instead of from a teacher. It is in `rl/`, and starts from a good BC student, which is a better start than an untrained network.
 
 ## The format of the dataset
 
@@ -362,8 +362,8 @@ A dataset is a folder with one file per fight:
 data-generated/
   eye-of-cthulhu/
     eye-of-cthulhu_teacher_0000.jsonl.gz     a fight that the teacher played, with its seed
-    eye-of-cthulhu_student_10000.jsonl.gz    a fight that student 1 played. Student 2's start at 20000, and so on
-    run/                                     how the dataset was made: run.json, the students and their training logs
+    eye-of-cthulhu_student_10000.jsonl.gz    a fight that sub-student 1 played. Sub-student 2's start at 20000, and so on
+    run/                                     how the dataset was made: run.json, the sub-students and their training logs
 ```
 
 A file is text, compressed with gzip. Every line is one JSON object. The first line describes the fight, the last one says how it ended, and each line in between is one saved moment:
@@ -406,8 +406,8 @@ The examples are from a real fight, with line breaks added. Distances are in til
 | `auto_combat` | Whether the mod aimed and shot. Always `true` |
 | `decision_cadence_ticks` | Ticks between two saved moments. Always 12 |
 | `loadout_id` | The boss whose loadout the player had |
-| `ai_play` | Whether a student played |
-| `policy_checkpoint`, `policy_sha256`, `policy_temperature` | Only in a student's fight: its file; the start of the file's hash; how freely it draws its moves from its odds |
+| `ai_play` | Whether a sub-student played |
+| `policy_checkpoint`, `policy_sha256`, `policy_temperature` | Only in a sub-student's fight: its file; the start of the file's hash; how freely it draws its moves from its odds |
 | `simulated` | Always `true`. Recordings of a human don't have it |
 | `grading` | The numbers the teacher graded with ("How a move is graded") |
 
@@ -471,11 +471,11 @@ The Eye of Cthulhu is above the player, 16 tiles to the right, and the player ru
 | `tick` | The game's tick |
 | `observation` | What the player could see at that tick, before it moved. See below |
 | `action_executed` | The move that was played, 0 to 8 |
-| `action_source` | Who played it: `teacher` or `student` |
+| `action_source` | Who played it: `teacher`, or `student` for a sub-student |
 | `auto_combat` | Always `true` |
 | `terminated` | `true` only in the last moment, if the fight ended with a win or a death |
 | `truncated` | `true` only in the last moment, if the fight ended in another way |
-| `move_odds` | The teacher's grades of the 9 moves as odds, in the order of the table below. They add up to 1, except for rounding. This is what the student learns |
+| `move_odds` | The teacher's grades of the 9 moves as odds, in the order of the table below. They add up to 1, except for rounding. This is what the networks learn |
 | `moves` | The moves of this decision and the next three, which weren't graded. The first one is `action_executed`. The last moment may have fewer |
 
 | Number | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 |
@@ -484,7 +484,7 @@ The Eye of Cthulhu is above the player, 16 tiles to the right, and the player ru
 
 ### The observation
 
-The student reads everything except the fields marked "not read". Those are only for checking, or would let it learn the fight by the clock.
+The networks read everything except the fields marked "not read". Those are only for checking, or would let them learn the fight by the clock.
 
 `player`:
 
@@ -588,7 +588,7 @@ The student reads everything except the fields marked "not read". Those are only
 `check.py` stops the run if one of these is not true:
 
 - Every line is there, in this order, and the ticks go up by 12.
-- No field that the student reads is missing or not a number. The game itself can break a number, for example when Skeletron Prime spins to exactly where the player is and it divides by 0. Then the fight is thrown away and another one is played: its file gets the ending `.broken`, which no training reads. The run stops if a dataset loses more fights that way than a tenth of one batch.
+- No field that the networks read is missing or not a number. The game itself can break a number, for example when Skeletron Prime spins to exactly where the player is and it divides by 0. Then the fight is thrown away and another one is played: its file gets the ending `.broken`, which no training reads. The run stops if a dataset loses more fights that way than a tenth of one batch.
 - The 9 odds are there in every moment, none is below 0, and they add up to 1.
 - In a teacher's fight, the move that was played has at least 80% of the best move's odds.
 - `moves` fits `action_executed` and the ticks.
@@ -652,7 +652,7 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 | The code, the game or the world changed during the run | Undo the change and run the same command to go on, or start again with another `--output` |
 | The folder was made with another version | Expected after a change. Use another `--output`, or move the old folder away |
 | A field never changes in the dataset, is missing, or is outside its range, or an enemy is hardly in it | The fights the game played differ from the recorded ones: look at the loadout, the arena, the time of day, or how long the fights last |
-| The student isn't much better than the last one | More `rounds` or `fights` in `RECIPE`, at the top of `generate.py` |
+| A sub-student isn't much better than the last one | More `rounds` or `fights` in `RECIPE`, at the top of `generate.py` |
 
 ## Limits
 

@@ -1,9 +1,9 @@
 """Is Phase 2 built right? Run it after a change in rl/ or mod/RL/. Takes about a minute.
 
-    model/.venv/bin/python rl/check.py --bc-model FILE
+    model/.venv/bin/python rl/check.py --bc-student FILE
 
     1. The credit for each move (ppo.py) is the same as adding it up by hand.
-    2. Learning goes the right way: a move that earns points becomes more likely, and a high cost keeps the model at the BC model.
+    2. Learning goes the right way: a move that earns points becomes more likely, and a high cost keeps the model at the BC student.
     3. The move rule is AI play's own.
     4. The environment plays the same game: a saved fight's moves must give exactly the same fight again, moment by moment.
        Its points: in a won fight, the boss points add up to the health the boss had at the start. A death costs what was left.
@@ -19,7 +19,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bc_model import ROOT, find_bc_model  # first: it makes the files in model/ and headless/ importable
+from bc_student import ROOT, find_bc_student  # first: it makes the files in model/ and headless/ importable
 from env import BOSS_HEALTH, LOSS, OWN_HEALTH, WIN, BossFight
 
 import numpy as np
@@ -57,7 +57,7 @@ def check_learning(file: Path) -> None:
     moments = [encoder.encode(moment) for moment in saved_moments()] * 4
     device, chance = torch.device("cpu"), {}
     for bc_cost in (0.0, 100.0):
-        model, critic, bc_model = (load_policy(file)[0] for _ in range(3))
+        model, critic, bc_student = (load_policy(file)[0] for _ in range(3))
         optimizers = [torch.optim.Adam(network.parameters(), lr=3e-4) for network in (model, critic)]
         odds = lambda: predict_all(model, [{**m, "action": 0} for m in moments], device)[0].exp().numpy().astype(np.float64)
         before = odds()[:, good].mean()
@@ -66,7 +66,7 @@ def check_learning(file: Path) -> None:
             samples = [{**m, "action": move} for m, move in zip(moments, moves)]
             part = {"samples": samples, "drawn": [True] * len(moves), "points": [float(m == good) for m in moves],
                     "end": [1] * len(moves), "boss": ["the-twins"] * len(moves), "next": samples[0]}
-            learn(model, critic, bc_model, optimizers, [part], {"the-twins": bc_cost}, False, device)
+            learn(model, critic, bc_student, optimizers, [part], {"the-twins": bc_cost}, False, device)
         chance[bc_cost] = odds()[:, good].mean()
     assert chance[0.0] > before + 0.1 and abs(chance[100.0] - before) < 0.03, (before, chance)
     print(f"learning: the good move went from {before:.0%} to {chance[0.0]:.0%}, and to {chance[100.0]:.0%} with a high cost")
@@ -140,8 +140,8 @@ def check_fights(file: Path) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Check that Phase 2 is built right.")
-    parser.add_argument("--bc-model", type=Path, metavar="FILE", required=True, help="the BC model's file")
-    file = find_bc_model(parser.parse_args().bc_model)
+    parser.add_argument("--bc-student", type=Path, metavar="FILE", required=True, help="the BC student's file")
+    file = find_bc_student(parser.parse_args().bc_student)
     check_credit()
     check_learning(file)
     check_move_rule(file)

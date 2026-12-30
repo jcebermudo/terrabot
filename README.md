@@ -10,7 +10,7 @@ To train a model in Phase 2 on your own computer, follow the guide in [rl/README
 |---|---|
 | [mod/](mod/README.md) | The tModLoader mod: arenas, bosses, aiming and healing, AI play and evaluations |
 | [generator/](generator/README.md) | Makes the datasets for Phase 1 from the teacher's fights |
-| [model/](model/README.md) | Trains the BC model, and runs a model for the mod |
+| [model/](model/README.md) | Trains the BC student, and runs a model for the mod |
 | [rl/](rl/README.md) | Phase 2: reinforcement learning |
 | `headless/` | Runs the game without a window. The generator, evaluations and Phase 2 use it |
 | `scripts/` | Makes the game world |

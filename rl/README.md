@@ -1,6 +1,6 @@
 # Phase 2: reinforcement learning
 
-The BC model from Phase 1 copies the teacher. Here it fights the bosses itself and learns from how its own fights go (PPO). The goal is to win at least 90% of the fights against each of the 11 bosses. Fewer hits come second.
+The BC student from Phase 1 copies the teacher. Here it fights the bosses itself and learns from how its own fights go (PPO). The goal is to win at least 90% of the fights against each of the 11 bosses. Fewer hits come second.
 
 It only learns to move. The mod aims, shoots and heals.
 
@@ -30,12 +30,12 @@ You need a computer with at least 8 GB of memory. An NVIDIA GPU makes training f
    cd terrabot
    ```
 
-4. Place the BC model somewhere on your computer, preferably in `model\checkpoints\` (make that folder first). It isn't in the repo.
+4. Place the BC student somewhere on your computer, preferably in `model\checkpoints\` (make that folder first). It isn't in the repo.
 
-5. Run setup. `--bc-model` is the path to the BC model, so change it if yours has another place or name:
+5. Run setup. `--bc-student` is the path to the BC student, so change it if yours has another place or name:
 
    ```powershell
-   py rl\setup.py --bc-model model\checkpoints\terrabot-all-test-001.pt
+   py rl\setup.py --bc-student model\checkpoints\terrabot-all-test-001.pt
    ```
 
 It takes a few minutes. It checks what you installed, downloads the Python packages, makes the game world and plays one short fight. If something is missing, it says what to do. Then run the same command again. It ends with "Everything works" and the command that starts training.
@@ -52,11 +52,11 @@ It takes a few minutes. It checks what you installed, downloads the Python packa
    cd terrabot
    ```
 
-4. Place the BC model somewhere on your computer, preferably in `model/checkpoints/` (make that folder first). It isn't in the repo.
-5. Run setup, with the path to the BC model. It does the same as on Windows:
+4. Place the BC student somewhere on your computer, preferably in `model/checkpoints/` (make that folder first). It isn't in the repo.
+5. Run setup, with the path to the BC student. It does the same as on Windows:
 
    ```sh
-   python3 rl/setup.py --bc-model model/checkpoints/terrabot-all-test-001.pt
+   python3 rl/setup.py --bc-student model/checkpoints/terrabot-all-test-001.pt
    ```
 
 ## Train
@@ -65,25 +65,25 @@ Always run the commands from the repo's folder (`cd ~/terrabot`). `rl-001` is th
 
 ### Start a new run
 
-A new run always needs `--bc-model`, the model it starts from.
+A new run always needs `--bc-student`, the model it starts from.
 
 Windows:
 
 ```powershell
-model\.venv\Scripts\python rl\train.py rl-001 --bc-model model\checkpoints\terrabot-all-test-001.pt
+model\.venv\Scripts\python rl\train.py rl-001 --bc-student model\checkpoints\terrabot-all-test-001.pt
 ```
 
 macOS:
 
 ```sh
-model/.venv/bin/python rl/train.py rl-001 --bc-model model/checkpoints/terrabot-all-test-001.pt
+model/.venv/bin/python rl/train.py rl-001 --bc-student model/checkpoints/terrabot-all-test-001.pt
 ```
 
 It trains for 8 hours. Press Ctrl+C to stop it earlier. Try it for 15 minutes first by adding `--minutes 15`.
 
 ### Continue a run
 
-Use the same name, without `--bc-model`. The run keeps its own copy of the BC model.
+Use the same name, without `--bc-student`. The run keeps its own copy of the BC student.
 
 Windows:
 
@@ -132,11 +132,11 @@ Send the owner the whole folder `rl/checkpoints/rl-001/`, as a zip file. The own
 | `latest.pt` | The model after the last round |
 | `round-010.pt`, `round-020.pt`, ... | A copy of every 10th round's model |
 | `log.jsonl` | The numbers of every round |
-| `state.pt`, `bc-model.pt` | What it needs to continue |
+| `state.pt`, `bc-student.pt` | What it needs to continue |
 
 The models have the same format as any other model. Evaluate without a window plays them. AI play in the normal game hasn't been tried with one yet.
 
-`best.pt` can be wrong. The win rates come from each boss's last 100 fights, which start as the BC model's own and are replaced one by one. The Eater of Worlds gets about one fight per round, so if a model becomes much worse against it, that shows only after about 20 rounds. Test a model before you trust it, and try the copies if it disappoints:
+`best.pt` can be wrong. The win rates come from each boss's last 100 fights, which start as the BC student's own and are replaced one by one. The Eater of Worlds gets about one fight per round, so if a model becomes much worse against it, that shows only after about 20 rounds. Test a model before you trust it, and try the copies if it disappoints:
 
 Windows:
 
@@ -159,8 +159,8 @@ model/.venv/bin/python headless/headless.py evaluate all --model rl/checkpoints/
 | `play.py` | Plays the fights, with the same rule for holding a move as AI play |
 | `ppo.py` | Learns from a round of fights |
 | `env.py` | One game as a Gymnasium environment, and the points |
-| `bc_model.py` | Finds the BC model, keeps a copy of it in the run, and holds its results. With another BC model, change the results here |
-| `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs `--bc-model`, a dataset and the world that dataset was made in |
+| `bc_student.py` | Finds the BC student, keeps a copy of it in the run, and holds its results. With another BC student, change the results here |
+| `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs `--bc-student`, a dataset and the world that dataset was made in |
 | `../mod/RL/RlFight.cs` | The game's side: plays one move, then waits for the next |
 
 ## The points
@@ -186,11 +186,11 @@ The games run on the processor. The GPU only does the learning, which is a littl
 
 ## Every computer makes its own world
 
-If there is no world, setup and training make it and check it. The five arenas are always the same. The terrain around them can differ between computers, and then a fight's dice fall differently. That didn't make fights clearly easier or harder: in a world that differed, the BC model won 141 of 160 fights without a window against 8 bosses, where about 145 were expected.
+If there is no world, setup and training make it and check it. The five arenas are always the same. The terrain around them can differ between computers, and then a fight's dice fall differently. That didn't make fights clearly easier or harder: in a world that differed, the BC student won 141 of 160 fights without a window against 8 bosses, where about 145 were expected.
 
-## Staying close to the BC model
+## Staying close to the BC student
 
-Playing differently from the BC model costs a little while the model learns. For the bosses that the BC model already beats, this cost stays at 1, so the model keeps what works. For the Moon Lord, The Destroyer and The Twins it starts at 0.3 and gets 2% smaller every round until they reach 90%. It never grows back. Nothing limits the model's moves in a fight.
+Playing differently from the BC student costs a little while the model learns. For the bosses that the BC student already beats, this cost stays at 1, so the model keeps what works. For the Moon Lord, The Destroyer and The Twins it starts at 0.3 and gets 2% smaller every round until they reach 90%. It never grows back. Nothing limits the model's moves in a fight.
 
 ## Kept apart from the rest
 

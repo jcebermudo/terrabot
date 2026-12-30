@@ -6,7 +6,7 @@ What learn() does
     3. The critic learns from what really happened.
     4. The model learns: moves with more points than expected become more likely, the others less likely.
        Two things keep a step small: the ratio of new to old odds is cut off (CLIP), and playing differently from the
-       BC model has a cost, set per boss in train.py. It is only a cost in here. Nothing limits the model's moves in a fight.
+       BC student has a cost, set per boss in train.py. It is only a cost in here. Nothing limits the model's moves in a fight.
 """
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from torch.nn import functional as F
 
-from bc_model import ROOT  # noqa: F401  first: it makes the files in model/ importable
+from bc_student import ROOT  # noqa: F401  first: it makes the files in model/ importable
 from helpers.policy import batch_samples
 
 FUTURE = 0.999         # points a second later count 2% less, 50 seconds later 63% less
@@ -38,9 +38,9 @@ def pick_device() -> torch.device:
         return torch.device("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def learn(model, critic, bc_model, optimizers, parts: list[dict], bc_cost: dict[str, float], only_critic: bool,
+def learn(model, critic, bc_student, optimizers, parts: list[dict], bc_cost: dict[str, float], only_critic: bool,
           device) -> dict[str, float]:
-    """One round. parts: what each game played (play.py). bc_cost: per boss, what playing differently from the BC model costs.
+    """One round. parts: what each game played (play.py). bc_cost: per boss, what playing differently from the BC student costs.
     Returns numbers for the log."""
     samples = [sample for part in parts for sample in part["samples"]]
     bosses = [boss for part in parts for boss in part["boss"]]
@@ -72,7 +72,7 @@ def learn(model, critic, bc_model, optimizers, parts: list[dict], bc_cost: dict[
     # 4. The model, from the moves it drew.
     chosen = np.flatnonzero([drawn for part in parts for drawn in part["drawn"]])
     drawn = [samples[i] for i in chosen]
-    old, bc = (predict_all(network, drawn, device)[0] for network in (model, bc_model))
+    old, bc = (predict_all(network, drawn, device)[0] for network in (model, bc_student))
     moves = torch.as_tensor([sample["action"] for sample in drawn], device=device)
     better = torch.as_tensor((credit[chosen] - credit[chosen].mean()) / (credit[chosen].std() + 1e-8), device=device)
     cost = torch.as_tensor([bc_cost[bosses[i]] for i in chosen], dtype=torch.float32, device=device)

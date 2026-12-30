@@ -1,7 +1,7 @@
 """Prepares this computer for Phase 2, and plays a short fight to see whether everything works. Run it again after fixing something.
 
-    python3 rl/setup.py --bc-model FILE      macOS
-    py rl\\setup.py --bc-model FILE           Windows
+    python3 rl/setup.py --bc-student FILE      macOS
+    py rl\\setup.py --bc-student FILE           Windows
 
     1. Is everything there that it can't install itself? If not, it says what to do and changes nothing.
     2. The Python packages, in model/.venv/. With an NVIDIA GPU on Windows, the version of PyTorch that can use it.
@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from bc_model import ROOT, find_bc_model  # first: it makes the files in headless/ importable
+from bc_student import ROOT, find_bc_student  # first: it makes the files in headless/ importable
 
 import headless  # noqa: F401  and this the files in scripts/
 from create_world import find_own_dotnet, find_sdk, find_tml
@@ -28,8 +28,8 @@ GPU_PYTORCH = "https://download.pytorch.org/whl/cu132"  # PyTorch for NVIDIA GPU
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Prepare this computer for Phase 2 and try one fight.")
-    parser.add_argument("--bc-model", type=Path, metavar="FILE", required=True, help="the BC model's file")
-    chosen = parser.parse_args().bc_model
+    parser.add_argument("--bc-student", type=Path, metavar="FILE", required=True, help="the BC student's file")
+    chosen = parser.parse_args().bc_student
 
     say("1/3 Checking this computer")
     model = check_computer(chosen)
@@ -38,7 +38,7 @@ def main() -> None:
     say("3/3 Playing one short fight")
     run(PYTHON, "rl/play.py", model)
 
-    say(f'Everything works. Start training with:\n\n    {PYTHON.relative_to(ROOT)} {Path("rl/train.py")} rl-001 --bc-model "{chosen}"')
+    say(f'Everything works. Start training with:\n\n    {PYTHON.relative_to(ROOT)} {Path("rl/train.py")} rl-001 --bc-student "{chosen}"')
 
 
 def say(text: str) -> None:
@@ -53,10 +53,10 @@ def run(*command) -> None:
 # ---- 1. What it can't install itself -----------------------------------
 
 def check_computer(chosen: Path) -> Path:
-    """Looks for everything before it complains, so that nobody fixes one thing per try. Returns the BC model's file."""
+    """Looks for everything before it complains, so that nobody fixes one thing per try. Returns the BC student's file."""
     found, missing = {}, []
     for name, look in (("Python", check_python), ("tModLoader", lambda: find_own_dotnet(find_tml()).parent.parent), (".NET", find_sdk),
-                       ("BC model", lambda: find_bc_model(chosen).resolve())):
+                       ("BC student", lambda: find_bc_student(chosen).resolve())):
         try:
             found[name] = look()
             print(f"  found    {name}: {found[name]}", flush=True)
@@ -65,7 +65,7 @@ def check_computer(chosen: Path) -> Path:
             print(f"  MISSING  {name}: {str(problem).replace('FAILED: ', '').strip()}", flush=True)
     if missing:
         raise SystemExit(f"\nNothing was installed yet. Fix this first, then run the same command again: {', '.join(missing)}")
-    return found["BC model"]
+    return found["BC student"]
 
 
 def check_python() -> str:

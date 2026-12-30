@@ -1,9 +1,9 @@
-"""Phase 2: make the BC model win more, by letting it fight all 11 bosses and learn from its own fights (PPO).
+"""Phase 2: make the BC student win more, by letting it fight all 11 bosses and learn from its own fights (PPO).
 
-    model/.venv/bin/python rl/train.py NAME --bc-model FILE starts a new run from this BC model
-    model/.venv/bin/python rl/train.py NAME                 goes on where NAME stopped
-    model/.venv/bin/python rl/train.py NAME --minutes 15    stops by itself after 15 minutes (default: 8 hours)
-    model/.venv/bin/python rl/train.py NAME --games 4       fewer games at once, so the computer stays usable. A round only takes longer
+    model/.venv/bin/python rl/train.py NAME --bc-student FILE starts a new run from this BC student
+    model/.venv/bin/python rl/train.py NAME                   goes on where NAME stopped
+    model/.venv/bin/python rl/train.py NAME --minutes 15      stops by itself after 15 minutes (default: 8 hours)
+    model/.venv/bin/python rl/train.py NAME --games 4         fewer games at once, so the computer stays usable. A round only takes longer
 
 It repeats rounds until the time is up or you press Ctrl+C:
     1. Up to 8 games play at once (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
@@ -11,13 +11,13 @@ It repeats rounds until the time is up or you press Ctrl+C:
     3. Everything is saved, so a stop loses only the round that was going on.
 
 In rl/checkpoints/NAME/:
-    latest.pt    the model after the last round. AI play and Evaluate can load it like any other model
-    best.pt      the model with the most bosses at 90% or more, then the most wins, then the fewest hits
-    round-010.pt a copy of every 10th round's model, in case best.pt isn't the best one
-    state.pt     what training needs to go on
-    bc-model.pt  the run's own copy of the BC model it started from
-    log.jsonl    one line of numbers per round
-The numbers come from each boss's last 100 fights. Those start as the BC model's own fights and are replaced one by one, slowly for
+    latest.pt     the model after the last round. AI play and Evaluate can load it like any other model
+    best.pt       the model with the most bosses at 90% or more, then the most wins, then the fewest hits
+    round-010.pt  a copy of every 10th round's model, in case best.pt isn't the best one
+    state.pt      what training needs to go on
+    bc-student.pt the run's own copy of the BC student it started from
+    log.jsonl     one line of numbers per round
+The numbers come from each boss's last 100 fights. Those start as the BC student's own fights and are replaced one by one, slowly for
 the bosses with little playing time: a model that has become worse against the Eater of Worlds can look fine for 20 rounds. To judge
 a model, use headless/headless.py evaluate all --model FILE --fights 100.
 """
@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from bc_model import BC_RESULTS, ROOT, keep_bc_model  # first: it makes the files in model/ and headless/ importable
+from bc_student import BC_RESULTS, ROOT, keep_bc_student  # first: it makes the files in model/ and headless/ importable
 
 import headless
 from play import play_forever
@@ -52,7 +52,7 @@ SECOND = 20            # decisions
 DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of fighting
 WARM_UP = 5            # rounds in which only the critic learns. An untrained critic would teach the model nonsense
 COPY_EVERY = 10        # rounds. A copy is 1.6 MB
-# What playing differently from the BC model costs (ppo.py). It stays the same for the bosses that model already beats. For the
+# What playing differently from the BC student costs (ppo.py). It stays the same for the bosses that model already beats. For the
 # others it starts lower and gets 2% smaller every round until they reach the goal.
 BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
 
@@ -62,7 +62,7 @@ BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
 def main() -> None:
     args = parse_args()
     folder = ROOT / "rl" / "checkpoints" / args.name
-    keep_bc_model(folder, args.bc_model)
+    keep_bc_student(folder, args.bc_student)
     device = pick_device()
     run = Run(folder, device)
     headless.prepare()
@@ -70,7 +70,7 @@ def main() -> None:
 
     print(f"{args.games} games at once, learning on {torch.cuda.get_device_name() if device.type == 'cuda' else device.type}. "
           "Ctrl+C stops it", flush=True)
-    connections, games = start_games(folder / "bc-model.pt", args.games)
+    connections, games = start_games(folder / "bc-student.pt", args.games)
     end = time.time() + args.minutes * 60
     try:
         while time.time() < end:
@@ -80,7 +80,7 @@ def main() -> None:
                 connection.send(order)
             parts = [connection.recv() for connection in connections]
             played = time.time()
-            numbers = learn(run.model, run.critic, run.bc_model, run.optimizers, parts, run.bc_cost, run.round < WARM_UP, device)
+            numbers = learn(run.model, run.critic, run.bc_student, run.optimizers, parts, run.bc_cost, run.round < WARM_UP, device)
             run.finish_round(parts, numbers, played - started, time.time() - played)
     except KeyboardInterrupt:
         print("\nStopped. The same command goes on after the last finished round.", flush=True)
@@ -93,12 +93,12 @@ def main() -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Improve the BC model with reinforcement learning.")
+    parser = argparse.ArgumentParser(description="Improve the BC student with reinforcement learning.")
     parser.add_argument("name", help="the run's folder in rl/checkpoints/. If it exists, the run goes on")
     parser.add_argument("--minutes", type=float, default=480,
                         help="stop after the round in which this time is up, counted from this start (default: 480, 8 hours)")
-    parser.add_argument("--bc-model", type=Path, metavar="FILE",
-                        help="the BC model a new run starts from. Every new run needs it, going on doesn't")
+    parser.add_argument("--bc-student", type=Path, metavar="FILE",
+                        help="the BC student a new run starts from. Every new run needs it, going on doesn't")
     parser.add_argument("--games", type=int, default=headless.games_at_once(),
                         help="how many games play at the same time (default for this computer: %(default)s)")
     args = parser.parse_args()
@@ -115,12 +115,12 @@ def stay_awake() -> None:
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # ES_CONTINUOUS and ES_SYSTEM_REQUIRED
 
 
-def start_games(bc_model: Path, count: int) -> tuple[list, list]:
+def start_games(bc_student: Path, count: int) -> tuple[list, list]:
     context = multiprocessing.get_context("spawn")
     connections, games = [], []
     for slot in range(count):
         ours, theirs = context.Pipe()
-        game = context.Process(target=play_forever, args=(theirs, slot, bc_model), daemon=True)
+        game = context.Process(target=play_forever, args=(theirs, slot, bc_student), daemon=True)
         game.start()
         theirs.close()  # so that a game that ends is noticed here
         connections.append(ours)
@@ -132,15 +132,15 @@ def start_games(bc_model: Path, count: int) -> tuple[list, list]:
 
 class Run:
     def __init__(self, folder: Path, device):
-        self.folder, bc_model = folder, folder / "bc-model.pt"
-        self.model, self.critic, self.bc_model = (load_policy(bc_model)[0].to(device) for _ in range(3))
-        self.bc_file = torch.load(bc_model, map_location="cpu", weights_only=True)
+        self.folder, bc_student = folder, folder / "bc-student.pt"
+        self.model, self.critic, self.bc_student = (load_policy(bc_student)[0].to(device) for _ in range(3))
+        self.bc_file = torch.load(bc_student, map_location="cpu", weights_only=True)
         self.optimizers = (torch.optim.Adam(self.model.parameters(), lr=MODEL_RATE, eps=1e-5),
                            torch.optim.Adam(self.critic.parameters(), lr=CRITIC_RATE, eps=1e-5))
         self.round, self.seconds, self.best = 0, 0.0, None
         self.weak = [boss for boss, (wins, _) in BC_RESULTS.items() if wins / 100 < GOAL]
         self.bc_cost = {boss: WEAK_BC_COST if boss in self.weak else BC_COST for boss in BC_RESULTS}
-        # Each boss's last 100 fights as (won, hits, decisions), the BC model's wins spread evenly.
+        # Each boss's last 100 fights as (won, hits, decisions), the BC student's wins spread evenly.
         self.last = {boss: deque([((i + 1) * wins // 100 > i * wins // 100, None, seconds * SECOND) for i in range(100)], maxlen=100)
                      for boss, (wins, seconds) in BC_RESULTS.items()}
         if (folder / "state.pt").exists():
