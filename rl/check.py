@@ -5,21 +5,26 @@
     1. The credit for each move (ppo.py) is the same as adding it up by hand.
     2. Learning goes the right way: a move that earns points becomes more likely, and a high cost keeps the model at the BC student.
     3. The move rule is AI play's own.
-    4. The environment plays the same game: a saved fight's moves must give exactly the same fight again, moment by moment.
+    4. A new run knows no win rates. After the warm-up it decides from its own fights which bosses are weak, and still knows that
+       when it is continued.
+    5. The environment plays the same game: a saved fight's moves must give exactly the same fight again, moment by moment.
        Its points: in a won fight, the boss points add up to the health the boss had at the start. A death costs what was left.
-    5. A game that dies is started again, and the round goes on.
+    6. A game that dies is started again, and the round goes on.
 """
 from __future__ import annotations
 
 import argparse
+import contextlib
 import gzip
 import json
 import re
+import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from bc_student import ROOT, find_bc_student  # first: it makes the files in model/ and headless/ importable
+from train import BC_COST, BOSSES, WARM_UP, WEAK_BC_COST, Run  # before bc_student: after it, train would be model/train.py
+from bc_student import ROOT, find_bc_student, keep_bc_student  # it makes the files in model/ and headless/ importable
 from env import BOSS_HEALTH, LOSS, OWN_HEALTH, WIN, BossFight
 
 import numpy as np
@@ -85,6 +90,27 @@ def check_move_rule(file: Path) -> None:
     print(f"move rule: the same {len(moments)} moves as AI play, {drawn / len(moments):.0%} of them drawn")
 
 
+def check_win_rates(file: Path) -> None:
+    """Made-up rounds in which every fight is won, except those against the Moon Lord."""
+    fights = [{"boss": boss, "outcome": "player_death" if boss == "moon-lord" else "victory", "hits": 1, "decisions": 1200,
+               "boss_left": 0.5} for boss in BOSSES]
+    with tempfile.TemporaryDirectory() as name, contextlib.redirect_stdout(None):
+        folder = Path(name)
+        keep_bc_student(folder, file)
+        run = Run(folder, torch.device("cpu"))
+        assert not any(run.last.values()), "a new run already knows fights"
+        for number in range(WARM_UP + 1):  # one more, because no fight against the Moon Lord (the last boss) ends in the warm-up
+            assert run.weak is None and len(set(run.chances().values())) == 1, f"round {number}"
+            run.finish_round([{"fights": fights if number == WARM_UP else fights[:-1], "crashes": [], "boss": list(BOSSES),
+                               "points": [0.0]}], {}, 1.0, 1.0)
+        again = Run(folder, torch.device("cpu"))
+    for one in (run, again):
+        assert one.weak == ["moon-lord"] and one.wins("golem") == 1 and one.wins("moon-lord") == 0
+        assert one.bc_cost == {**dict.fromkeys(BOSSES, BC_COST), "moon-lord": WEAK_BC_COST}
+        assert max(one.chances(), key=one.chances().get) == "moon-lord"
+    print("win rates: a new run has none, and decides the weak bosses from its own fights")
+
+
 # ---- In the game --------------------------------------------------------
 
 def same_fight(env: BossFight, path: Path) -> str:
@@ -145,4 +171,5 @@ if __name__ == "__main__":
     check_credit()
     check_learning(file)
     check_move_rule(file)
+    check_win_rates(file)
     check_fights(file)

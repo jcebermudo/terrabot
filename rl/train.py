@@ -7,7 +7,7 @@
 
 It repeats rounds until the time is up or you press Ctrl+C:
     1. Up to 8 games play at once (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
-    2. The model learns from it (ppo.py).
+    2. The model learns from it (ppo.py). Not in the first 15 rounds: they show which bosses the BC student is weak against.
     3. Everything is saved, so a stop loses only the round that was going on.
 
 In rl/checkpoints/NAME/:
@@ -17,9 +17,9 @@ In rl/checkpoints/NAME/:
     state.pt      what training needs to go on
     bc-student.pt the run's own copy of the BC student it started from
     log.jsonl     one line of numbers per round
-The numbers come from each boss's last 100 fights. Those start as the BC student's own fights and are replaced one by one, slowly for
-the bosses with little playing time: a model that has become worse against the Eater of Worlds can look fine for 20 rounds. To judge
-a model, use headless/headless.py evaluate all --model FILE --fights 100.
+The numbers come from each boss's last 100 fights in this run. A new run has none, so early on they are partly luck. Later they change
+slowly for the bosses with little playing time: a model that has become worse against the Eater of Worlds can look fine for 20 rounds.
+To judge a model, use headless/headless.py evaluate all --model FILE --fights 100.
 """
 from __future__ import annotations
 
@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from bc_student import BC_RESULTS, ROOT, keep_bc_student  # first: it makes the files in model/ and headless/ importable
+from bc_student import ROOT, keep_bc_student  # first: it makes the files in model/ and headless/ importable
 
 import headless
 from play import play_forever
@@ -46,14 +46,18 @@ from server import load_policy
 
 # ---- Settings ----------------------------------------------------------
 
+BOSSES = ("eye-of-cthulhu", "eater-of-worlds", "skeletron", "wall-of-flesh", "the-twins", "the-destroyer", "skeletron-prime",
+          "plantera", "golem", "lunatic-cultist", "moon-lord")
 GOAL = 0.9
 SMALLEST_SHARE = 0.05  # of the playing time, for every boss, on average over many rounds
 SECOND = 20            # decisions
 DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of fighting
-WARM_UP = 5            # rounds in which only the critic learns. An untrained critic would teach the model nonsense
-COPY_EVERY = 10        # rounds. A copy is 1.6 MB
+# Rounds in which only the critic learns, because an untrained critic would teach the model nonsense. The model is still the BC
+# student in them, so their fights, about 75 per boss, also decide which bosses are weak.
+WARM_UP = 15
+COPY_EVERY = 10        # rounds. A copy is 16 MB
 # What playing differently from the BC student costs (ppo.py). It stays the same for the bosses that model already beats. For the
-# others it starts lower and gets 2% smaller every round until they reach the goal.
+# weak ones it starts lower and gets 2% smaller every round until they reach the goal.
 BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
 
 
@@ -80,7 +84,7 @@ def main() -> None:
                 connection.send(order)
             parts = [connection.recv() for connection in connections]
             played = time.time()
-            numbers = learn(run.model, run.critic, run.bc_student, run.optimizers, parts, run.bc_cost, run.round < WARM_UP, device)
+            numbers = learn(run.model, run.critic, run.bc_student, run.optimizers, parts, run.bc_cost, run.weak is None, device)
             run.finish_round(parts, numbers, played - started, time.time() - played)
     except KeyboardInterrupt:
         print("\nStopped. The same command goes on after the last finished round.", flush=True)
@@ -138,16 +142,14 @@ class Run:
         self.optimizers = (torch.optim.Adam(self.model.parameters(), lr=MODEL_RATE, eps=1e-5),
                            torch.optim.Adam(self.critic.parameters(), lr=CRITIC_RATE, eps=1e-5))
         self.round, self.seconds, self.best = 0, 0.0, None
-        self.weak = [boss for boss, (wins, _) in BC_RESULTS.items() if wins / 100 < GOAL]
-        self.bc_cost = {boss: WEAK_BC_COST if boss in self.weak else BC_COST for boss in BC_RESULTS}
-        # Each boss's last 100 fights as (won, hits, decisions), the BC student's wins spread evenly.
-        self.last = {boss: deque([((i + 1) * wins // 100 > i * wins // 100, None, seconds * SECOND) for i in range(100)], maxlen=100)
-                     for boss, (wins, seconds) in BC_RESULTS.items()}
+        self.last = {boss: deque(maxlen=100) for boss in BOSSES}  # each boss's last 100 fights in this run, as (won, hits, decisions)
+        self.weak = None  # the bosses below the goal, decided once, at the end of the warm-up. None until then
+        self.bc_cost = dict.fromkeys(BOSSES, BC_COST)
         if (folder / "state.pt").exists():
             state = torch.load(folder / "state.pt", map_location=device, weights_only=True)
             for name, part in self._parts().items():
                 part.load_state_dict(state[name])
-            self.round, self.seconds, self.bc_cost = state["round"], state["seconds"], state["bc_cost"]
+            self.round, self.seconds, self.weak, self.bc_cost = state["round"], state["seconds"], state["weak"], state["bc_cost"]
             self.best = tuple(state["best"]) if state["best"] else None
             self.last = {boss: deque(map(tuple, fights), maxlen=100) for boss, fights in state["last"].items()}
             print(f"Going on after round {self.round}, {self.seconds / 3600:.1f} hours of training so far", flush=True)
@@ -159,13 +161,13 @@ class Run:
     def weights(self) -> dict:
         return {name: value.cpu() for name, value in self.model.state_dict().items()}
 
-    def wins(self, boss: str) -> float:
-        return float(np.mean([won for won, _, _ in self.last[boss]]))
+    def wins(self, boss: str) -> float | None:
+        return float(np.mean([won for won, _, _ in self.last[boss]])) if self.last[boss] else None
 
     def hits(self, boss: str) -> float | None:
-        """Per minute, in this run's fights only."""
-        known = [(hits, decisions) for _, hits, decisions in self.last[boss] if hits is not None]
-        return sum(h for h, _ in known) / (sum(d for _, d in known) / (60 * SECOND)) if known else None
+        """Per minute."""
+        fights = self.last[boss]
+        return sum(hits for _, hits, _ in fights) / (sum(d for _, _, d in fights) / (60 * SECOND)) if fights else None
 
     def shares(self) -> dict[str, float]:
         """Of the playing time: SMALLEST_SHARE each, and the rest by how far a boss is below the goal."""
@@ -174,40 +176,48 @@ class Run:
         return {boss: SMALLEST_SHARE + spare * (gap / total if total else 1 / len(gaps)) for boss, gap in gaps.items()}
 
     def chances(self) -> dict[str, float]:
-        """How likely each boss is to be the next one. Long fights need a smaller chance for the same time."""
+        """How likely each boss is to be the next one. All the same in the warm-up, so that each gets about as many fights.
+        After it, long fights need a smaller chance for the same time."""
+        if self.weak is None:
+            return dict.fromkeys(BOSSES, 1 / len(BOSSES))
         odds = {boss: share / np.mean([decisions for _, _, decisions in self.last[boss]]) for boss, share in self.shares().items()}
         return {boss: float(chance / sum(odds.values())) for boss, chance in odds.items()}
 
     def finish_round(self, parts: list[dict], numbers: dict, playing: float, learning: float) -> None:
         """numbers: from learn(). playing and learning: how long that took, in seconds."""
+        warming_up = self.weak is None
         self.round += 1
         self.seconds += playing + learning
         fights = [fight for part in parts for fight in part["fights"]]
         for fight in fights:
             self.last[fight["boss"]].append((fight["outcome"] == "victory", fight["hits"], fight["decisions"]))
-        if self.round > WARM_UP:
+        if not warming_up:
             for boss in self.weak:
                 if self.wins(boss) < GOAL:
                     self.bc_cost[boss] *= SHRINK
+        elif self.round >= WARM_UP and all(self.last.values()):  # a boss without a finished fight makes the warm-up a round longer
+            self.weak = [boss for boss in BOSSES if self.wins(boss) < GOAL]
+            self.bc_cost.update(dict.fromkeys(self.weak, WEAK_BC_COST))
         for crash in (crash for part in parts for crash in part["crashes"]):
             print(f"  a game crashed and was started again: {crash}", flush=True)
-        self.save()
+        self.save(warming_up)
         self.log(parts, fights, {"play_seconds": playing, "learn_seconds": learning, **numbers})
-        self.show(fights, playing, learning)
+        self.show(fights, playing, learning, warming_up)
 
-    def save(self) -> None:
+    def save(self, warming_up: bool) -> None:
         file = {**self.bc_file, "training_stage": "reinforcement_learning", "epoch": self.round, "model_state": self.weights()}
         write(self.folder / "latest.pt", file)
         if self.round % COPY_EVERY == 0:
             write(self.folder / f"round-{self.round:03d}.pt", file)
-        wins = [self.wins(boss) for boss in self.last]
-        score = (sum(w >= GOAL for w in wins), round(sum(wins), 4), -sum(self.hits(boss) or 0.0 for boss in self.last))
-        if self.round > WARM_UP and (self.best is None or score > self.best):
-            self.best = score
-            write(self.folder / "best.pt", file)
+        if not warming_up:
+            wins = [self.wins(boss) for boss in BOSSES]
+            score = (sum(w >= GOAL for w in wins), round(sum(wins), 4), -sum(self.hits(boss) for boss in BOSSES))
+            if self.best is None or score > self.best:
+                self.best = score
+                write(self.folder / "best.pt", file)
         write(self.folder / "state.pt", {
             **{name: part.state_dict() for name, part in self._parts().items()},
-            "round": self.round, "seconds": self.seconds, "bc_cost": self.bc_cost, "best": self.best,
+            "round": self.round, "seconds": self.seconds, "weak": self.weak, "bc_cost": self.bc_cost, "best": self.best,
             "last": {boss: list(fights) for boss, fights in self.last.items()},
         })
 
@@ -220,7 +230,8 @@ class Run:
         for boss in self.last:
             own = [fight for fight in fights if fight["boss"] == boss]
             line["bosses"][boss] = {
-                "wins": self.wins(boss),            # of the last 100
+                "wins": self.wins(boss),            # of the last 100, or of as many as there are
+                "counted": len(self.last[boss]),    # how many that is
                 "hits_per_minute": self.hits(boss),
                 "won": sum(fight["outcome"] == "victory" for fight in own),  # in this round, like the rest
                 "fights": len(own),
@@ -231,15 +242,17 @@ class Run:
         with (self.folder / "log.jsonl").open("a") as log:
             log.write(json.dumps(line, default=float) + "\n")
 
-    def show(self, fights: list[dict], playing: float, learning: float) -> None:
-        """One line in the terminal, with the weakest boss first."""
-        wins = {boss: self.wins(boss) for boss in self.last}
-        rates = {boss: f"{boss} {wins[boss]:.0%}" for boss in sorted(wins, key=wins.get)}
+    def show(self, fights: list[dict], playing: float, learning: float, warming_up: bool) -> None:
+        """One line in the terminal, with the weakest boss first. "of 25" behind a win rate: it comes from only 25 fights so far."""
+        wins = {boss: self.wins(boss) for boss in BOSSES if self.last[boss]}
+        counts = {boss: f" of {len(self.last[boss])}" if len(self.last[boss]) < 100 else "" for boss in wins}
+        rates = {boss: f"{boss} {wins[boss]:.0%}{counts[boss]}" for boss in sorted(wins, key=wins.get)}
         left = [fight["boss_left"] for fight in fights if fight["boss"] == "moon-lord"]
         if left:  # he is hardly ever beaten at first, so his wins don't show progress
             rates["moon-lord"] += f" ({np.mean(left):.0%} of his health left)"
-        print(f"round {self.round:3d}{' (only the critic learns)' if self.round <= WARM_UP else ''}  {self.seconds / 3600:.2f} h  "
-              f"{playing:.0f} s playing, {learning:.0f} s learning  {sum(w >= GOAL for w in wins.values())} of 11 at 90%:  "
+        reached = "" if self.weak is None else f"{sum(w >= GOAL for w in wins.values())} of 11 at 90%:  "
+        print(f"round {self.round:3d}{' (only the critic learns)' if warming_up else ''}  {self.seconds / 3600:.2f} h  "
+              f"{playing:.0f} s playing, {learning:.0f} s learning  {reached}"
               + "  ".join(rates.values()), flush=True)
 
 

@@ -81,7 +81,7 @@ macOS:
 model/.venv/bin/python rl/train.py rl-001 --bc-student model/checkpoints/terrabot-all-test-001.pt
 ```
 
-It trains for 8 hours. Press Ctrl+C to stop it earlier. Try it for 15 minutes first by adding `--minutes 15`.
+It trains for 8 hours. Press Ctrl+C to stop it earlier. Try it for an hour first by adding `--minutes 60`, because the first 40 minutes only prepare.
 
 ### Continue a run
 
@@ -103,7 +103,9 @@ It goes on after the last finished round, for another 8 hours.
 
 ### While it trains
 
-Every round prints one line with the wins against each boss, the weakest first. A round takes about 1.5 minutes on a Mac with 8 games. The first 5 rounds only prepare, so the model starts to change after those.
+Every round prints one line with the wins against each boss, the weakest first. A round takes about 2.5 minutes on a Mac with 8 games. A new run knows no win rates. They come from its own fights, and "28% of 25" means that there are only 25 so far. Each boss's last 100 count.
+
+The model doesn't change in the first 15 rounds, about 40 minutes. They prepare the critic and show how the BC student does: about 75 fights per boss. After them, the run decides which bosses are weak ([more](#staying-close-to-the-bc-student)).
 
 The computer stays awake while it trains. Keep a laptop plugged in and open: closing it can still put it to sleep.
 
@@ -138,7 +140,7 @@ Send the owner the whole folder `rl/checkpoints/rl-001/`, as a zip file. The own
 
 The models have the same format as any other model. Evaluate without a window plays them. AI play in the normal game hasn't been tried with one yet.
 
-`best.pt` can be wrong. The win rates come from each boss's last 100 fights, which start as the BC student's own and are replaced one by one. The Eater of Worlds gets about one fight per round, so if a model becomes much worse against it, that shows only after about 20 rounds. Test a model before you trust it, and try the copies if it disappoints:
+`best.pt` can be wrong. The win rates come from each boss's last 100 fights. Early in a run there are fewer, so luck counts for more. Later they change slowly: the Eater of Worlds gets about one fight per round, so if a model becomes much worse against it, that shows only after about 20 rounds. Test a model before you trust it, and try the copies if it disappoints:
 
 Windows:
 
@@ -161,7 +163,7 @@ model/.venv/bin/python headless/headless.py evaluate all --model rl/checkpoints/
 | `play.py` | Plays the fights, with the same rule for holding a move as AI play |
 | `ppo.py` | Learns from a round of fights |
 | `env.py` | One game as a Gymnasium environment, and the points |
-| `bc_student.py` | Finds the BC student, keeps a copy of it in the run, and holds its results. With another BC student, change the results here |
+| `bc_student.py` | Finds the BC student and keeps a copy of it in the run |
 | `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs `--bc-student`, a dataset and the world that dataset was made in |
 | `../mod/RL/RlFight.cs` | The game's side: plays one move, then waits for the next |
 
@@ -178,7 +180,7 @@ A death scores -0.5 at best. A win scores 2, minus 0.5 for every full bar of hea
 
 ## Which boss when
 
-All 11 bosses are mixed in every round, so the model doesn't forget any. Each gets at least 5% of the playing time, on average over many rounds: every game draws its next boss by chance. The rest goes to the bosses below 90%, and the further below, the more. Long fights would otherwise count for more, so this divides time and not fights.
+All 11 bosses are mixed in every round, so the model doesn't forget any. In the first 15 rounds each is equally likely to be next, so that all get about the same number of fights. After that, each gets at least 5% of the playing time, on average over many rounds: every game draws its next boss by chance. The rest goes to the bosses below 90%, and the further below, the more. Long fights would otherwise count for more, so this divides time and not fights.
 
 ## How much is a round
 
@@ -192,7 +194,9 @@ If there is no world, setup and training make it and check it. The five arenas a
 
 ## Staying close to the BC student
 
-Playing differently from the BC student costs a little while the model learns. For the bosses that the BC student already beats, this cost stays at 1, so the model keeps what works. For the Moon Lord, The Destroyer and The Twins it starts at 0.3 and gets 2% smaller every round until they reach 90%. It never grows back. Nothing limits the model's moves in a fight.
+Playing differently from the BC student costs a little while the model learns. For the bosses that the BC student already beats, this cost stays at 1, so the model keeps what works. For the weak ones it starts at 0.3 and gets 2% smaller every round until they reach 90%. It never grows back.
+
+Weak means below 90% in the first 15 rounds. That is decided once. With about 75 fights per boss, one that is really just above 90% can count as weak by chance. Nothing limits the model's moves in a fight.
 
 ## Kept apart from the rest
 

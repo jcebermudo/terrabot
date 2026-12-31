@@ -112,7 +112,7 @@ def give_credit(points: np.ndarray, end: np.ndarray, expected: np.ndarray, after
 @torch.no_grad()
 def predict_all(network, samples: list[dict], device) -> tuple[torch.Tensor, torch.Tensor]:
     """The log odds of the 9 moves and the expected points for every sample, in order."""
-    found = [network(**batch_samples(samples[start:start + 4 * BATCH], device)[0]) for start in range(0, len(samples), 4 * BATCH)]
+    found = [network(**batch_samples(samples[start:start + BATCH], device)[0]) for start in range(0, len(samples), BATCH)]
     return torch.cat([scores.log_softmax(-1) for scores, _ in found]), torch.cat([values for _, values in found])
 
 
