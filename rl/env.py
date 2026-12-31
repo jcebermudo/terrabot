@@ -22,7 +22,7 @@ from gymnasium import spaces
 
 from bc_student import ROOT  # noqa: F401  first: it makes the files in model/ and headless/ importable
 import headless
-from helpers.encoder import ENTITY_CATEGORIES, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
+from helpers.encoder import ENTITY_LABELS, ENTITY_NUMBERS, PLAYER_NUMBERS, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
 
 # The points of a fight. A death scores -0.5 at best, a timeout or a boss that leaves 0 at best. A win scores 2, minus 0.5 for
 # every full bar of health lost on the way.
@@ -47,11 +47,10 @@ class BossFight(gymnasium.Env):
         self.log_path = headless.HOME / f"rl{slot}.log"
         self.log_path.unlink(missing_ok=True)  # the last run's
         self.action_space = spaces.Discrete(9)
-        numbers = len(encoder.entity_numeric_keys)  # NaN where an entity doesn't have the field; batch_samples handles that
         self.observation_space = spaces.Dict({
-            "fixed": spaces.Box(-np.inf, np.inf, encoder.fixed_mean.shape),
-            "entity_numeric": spaces.Sequence(spaces.Box(-np.inf, np.inf, (numbers,)), stack=True),
-            **{key: spaces.Sequence(spaces.Discrete(len(encoder.entity_label_ids[key]) + 1), stack=True) for key in ENTITY_CATEGORIES},
+            "player": spaces.Box(-np.inf, np.inf, (len(PLAYER_NUMBERS),)),
+            "entities": spaces.Sequence(spaces.Box(-np.inf, np.inf, (len(ENTITY_NUMBERS),)), stack=True),
+            **{key: spaces.Sequence(spaces.Discrete(len(encoder.labels[key]) + 1), stack=True) for key in ENTITY_LABELS},
             "terrain": spaces.Box(0, TERRAIN_CLASSES - 1, (TERRAIN_SIZE ** 2,), np.uint8),
         })
 

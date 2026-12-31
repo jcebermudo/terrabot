@@ -11,7 +11,7 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "model"))
-from helpers.encoder import ENTITY_CATEGORIES, ObservationEncoder  # noqa: E402
+from fields import ENTITY_CATEGORIES, Fields  # noqa: E402
 from helpers.recordings import Episode, read_episode  # noqa: E402
 
 FEW = 34  # a type of enemy seen fewer times gets a warning: that says little about it
@@ -227,20 +227,20 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
     print(f"  {len(made)} fights, {sum(count for _, _, count, _ in made):,} moments")
     generated, recorded = ([o for _, some, *_ in part for o in some] for part in (made, real))
     if generated:
-        encoder = ObservationEncoder.fit(generated)
-        stds = [*zip(encoder.fixed_names, encoder.fixed_std), *((f"entity.{key}", std) for key, std in zip(encoder.entity_numeric_keys, encoder.entity_std))]
+        fields = Fields(generated)
+        stds = [*zip(fields.fixed_names, fields.fixed_std), *((f"entity.{key}", std) for key, std in zip(fields.entity_numeric_keys, fields.entity_std))]
         changing = {name for name, std in stds if np.isfinite(std)}
         problems += [f"{name} never changes or isn't there" for name in sorted(ALIVE - changing)]
     if not recorded or not generated:
         print("  No usable recordings of this boss, so the dataset isn't compared with a human's fights")
         return problems
 
-    # The student scales each number by its spread in the training data and reads a number that never changes as 0. So a
-    # field that is frozen or squeezed in the dataset would mislead it in a real fight, without any error.
-    reference = ObservationEncoder.fit(recorded)
-    fixed = [np.array([encoder.fixed_raw(o) for o in part]) for part in (generated, recorded)]
+    # A student only knows the values that it saw in training. So a field that is frozen or squeezed in the dataset would
+    # mislead it in a real fight, without any error.
+    reference = Fields(recorded)
+    fixed = [np.array([fields.fixed_raw(o) for o in part]) for part in (generated, recorded)]
     entities = [[e for o in part for e in o["entities"]] for part in (generated, recorded)]
-    enemies = [encoder.entity_rows_raw(part) for part in entities]
+    enemies = [fields.entity_rows_raw(part) for part in entities]
     kinds = [np.array([e["entity_subtype"] for e in part]) for part in entities]
     # Each type of enemy also counts by itself, or a worm's 65 body segments would hide a wrong head.
     groups = []
@@ -256,12 +256,12 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
         else:
             groups.append((f"entity.{kind}.", rows))
     for part, names, std, tables, spread in (
-            ("", encoder.fixed_names, encoder.fixed_std, [("", fixed)], dict(zip(reference.fixed_names, reference.fixed_std))),
-            ("entity.", encoder.entity_numeric_keys, encoder.entity_std, [("entity.", enemies), *groups],
+            ("", fields.fixed_names, fields.fixed_std, [("", fixed)], dict(zip(reference.fixed_names, reference.fixed_std))),
+            ("entity.", fields.entity_numeric_keys, fields.entity_std, [("entity.", enemies), *groups],
              dict(zip(reference.entity_numeric_keys, reference.entity_std)))):
         problems += [f"{part}{name}: the dataset doesn't have it" for name in spread if name not in names and "=" not in name]
         for column, (name, width) in enumerate(zip(names, std)):
-            if np.isinf(width):  # the encoder's mark for a number that never changes
+            if np.isinf(width):  # the mark for a number that never changes
                 if np.isfinite(spread.get(name, np.inf)):
                     if name == SPREAD:
                         continue
@@ -278,5 +278,5 @@ def check_dataset(folder: Path, recordings: list[Path], workers: int) -> list[st
     known = set().union(*(labels for *_, labels in made))
     problems += [f"entity.{key}: the dataset never has {label}" for key, label in sorted(labels_of(recorded) - known)]
     problems += [f"{key}: the dataset never has {sorted(missing)}" for key, labels in reference.category_values.items()
-                 if (missing := set(labels) - set(encoder.category_values.get(key, ())))]
+                 if (missing := set(labels) - set(fields.category_values.get(key, ())))]
     return problems

@@ -1,8 +1,8 @@
 """Small functions and field lists that more than one file can use. Nothing here depends on the other helpers.
 
 What is here
-    SKIPPED_FIELDS    recorded fields the model does not read
-    has_bad_value     NaN or infinity in a field the model reads (recordings and AI play both check this)
+    SKIPPED_FIELDS    recorded fields that no model may read
+    has_bad_value     NaN or infinity in any other field (recordings and AI play both check this)
     is_number         a JSON number or boolean
 """
 from __future__ import annotations
@@ -22,7 +22,7 @@ SKIPPED_FIELDS = DEBUG_FIELDS | CLOCK_FIELDS
 
 
 def has_bad_value(value: Any) -> bool:
-    """True if a NaN or infinite number appears in a field the model reads (as the mod's strings or as floats).
+    """True if a NaN or infinite number appears in a field (as the mod's strings or as floats).
     SKIPPED_FIELDS are ignored: a NaN there must not block a step the model can use."""
     if isinstance(value, dict):
         return any(has_bad_value(item) for key, item in value.items() if key not in SKIPPED_FIELDS)

@@ -484,7 +484,7 @@ The Eye of Cthulhu is above the player, 16 tiles to the right, and the player ru
 
 ### The observation
 
-The networks read everything except the fields marked "not read". Those are only for checking, or would let them learn the fight by the clock.
+A dataset has more than the network reads. `model/helpers/encoder.py` lists what it reads: 16 of the player's numbers, the entities and the terrain. No network may read the fields marked "not read". Those are only for checking, or would let it learn the fight by the clock.
 
 `player`:
 
@@ -588,7 +588,7 @@ The networks read everything except the fields marked "not read". Those are only
 `check.py` stops the run if one of these is not true:
 
 - Every line is there, in this order, and the ticks go up by 12.
-- No field that the networks read is missing or not a number. The game itself can break a number, for example when Skeletron Prime spins to exactly where the player is and it divides by 0. Then the fight is thrown away and another one is played: its file gets the ending `.broken`, which no training reads. The run stops if a dataset loses more fights that way than a tenth of one batch.
+- No field is missing or not a number, except those marked "not read". The game itself can break a number, for example when Skeletron Prime spins to exactly where the player is and it divides by 0. Then the fight is thrown away and another one is played: its file gets the ending `.broken`, which no training reads. The run stops if a dataset loses more fights that way than a tenth of one batch.
 - The 9 odds are there in every moment, none is below 0, and they add up to 1.
 - In a teacher's fight, the move that was played has at least 80% of the best move's odds.
 - `moves` fits `action_executed` and the ticks.
@@ -635,6 +635,7 @@ All 11 bosses with a loadout pass the checks of step 2. The table under "Results
 | `generate.py` | Makes a dataset |
 | `headless/headless.py` | Runs the game without a window: the fights, the teacher's checks and evaluations (`mod/README.md`, "Evaluation"). `window` compares it with the normal game |
 | `check.py` | Looks for impossible values in the finished dataset, and compares it with the recordings |
+| `fields.py` | Measures how much each field varies, for `check.py` |
 | `tests/` | Tests for the files above (see "Tests"). Run them after a change here |
 | `mod/Teacher/` | The teacher, and the game's side of `headless.py` |
 

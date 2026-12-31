@@ -30,7 +30,7 @@ import torch
 from torch.nn import functional as F
 
 from helpers.encoder import ObservationEncoder
-from helpers.policy import TerrabotPolicy, batch_samples
+from helpers.policy import MODEL_FORMAT, TerrabotPolicy, batch_samples
 from helpers.recordings import ACTION_LABELS, MIRROR_ACTION, Episode, read_episode, read_recordings
 
 HERE = Path(__file__).resolve().parent
@@ -53,7 +53,7 @@ def main():
     fights = load_fights(args.recordings)
 
     # 2. Encode.
-    encoder = fit_encoder(fights, args.mirror)
+    encoder = fit_encoder(fights)
     samples = encode(fights, encoder)
     if args.mirror:
         samples = WithFlipped(samples, encoder)
@@ -128,10 +128,9 @@ def keep_most_common_setup(fights: list[Episode]) -> list[Episode]:
 
 # ---- 2. Turn observations into arrays --------------------------------------
 
-def fit_encoder(fights: list[Episode], mirror: bool) -> ObservationEncoder:
-    """Learn which fields and labels exist, and the scale of every number."""
-    observations = lambda: (step["observation"] for fight in fights for step in read_episode(fight.path).steps)
-    return ObservationEncoder.fit(observations(), observations(), mirror)
+def fit_encoder(fights: list[Episode]) -> ObservationEncoder:
+    """Learn which entities, attacks and phases exist."""
+    return ObservationEncoder.fit(step["observation"] for fight in fights for step in read_episode(fight.path).steps)
 
 
 def encode(fights: list[Episode], encoder: ObservationEncoder) -> list[dict]:
@@ -172,10 +171,8 @@ def run_record(args, fights, samples) -> dict:
 
 def train(args, encoder, samples, trained_on, device) -> None:
     """Build the network, train it for args.epochs and save it to args.output after each one."""
-    model_config = {  # sized to the encoder's output; saved so AI play can rebuild the same network
-        "fixed_dim": len(encoder.fixed_mean),
-        "entity_numeric_dim": 2 * len(encoder.entity_numeric_keys),  # each number plus a "was present" flag
-        "category_sizes": {key: len(labels) + 1 for key, labels in encoder.entity_category_values.items()},  # +1: ID 0 = unknown
+    model_config = {  # saved so AI play can rebuild the same network
+        "label_counts": {key: len(labels) + 1 for key, labels in encoder.labels.items()},  # +1: ID 0 = unknown
         "actions": len(ACTION_LABELS),
     }
     model = TerrabotPolicy(**model_config).to(device)
@@ -234,12 +231,12 @@ def save_checkpoint(path: Path, model, encoder, model_config, epoch, trained_on:
     path.parent.mkdir(parents=True, exist_ok=True)
     unfinished = path.with_name(path.name + ".tmp")  # so that stopping during a save can't break the last good one
     torch.save({
-        "format": "terrabot_behavioral_cloning_v1",
+        "format": MODEL_FORMAT,
         "training_stage": "behavioral_cloning",
         "value_head_trained": False,
         "epoch": epoch,
         "action_labels": list(ACTION_LABELS),
-        "encoder": encoder.to_state(),
+        "encoder": encoder.labels,
         "model_config": model_config,
         "model_state": model.state_dict(),
         **trained_on,

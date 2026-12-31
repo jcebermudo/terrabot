@@ -4,6 +4,8 @@ The BC student from Phase 1 copies the teacher. Here it fights the bosses itself
 
 It only learns to move. The mod aims, shoots and heals.
 
+The BC student must have today's network (`model/README.md`, "Model"). The commands below name `terrabot-all-test-001.pt`, which is from before it and doesn't load any more. Use one that was trained since.
+
 This page first shows how to set it up on [Windows](#set-it-up-on-windows) or [macOS](#set-it-up-on-macos), then how to [train](#train) and [what to send back](#send-back-a-run). How it works comes after that.
 
 ## Set it up on Windows

@@ -25,7 +25,7 @@ import torch
 
 from helpers.common import has_bad_value
 from helpers.encoder import ObservationEncoder
-from helpers.policy import TerrabotPolicy, predict_action
+from helpers.policy import MODEL_FORMAT, TerrabotPolicy, predict_action
 
 HERE = Path(__file__).resolve().parent
 
@@ -74,12 +74,13 @@ def parse_args() -> argparse.Namespace:
 def load_policy(path: Path) -> tuple[TerrabotPolicy, ObservationEncoder]:
     """Rebuild the network and the encoder that train.py saved."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)  # a checkpoint is data; never run code hidden in one
-    if checkpoint.get("format") != "terrabot_behavioral_cloning_v1":
-        raise SystemExit(f"Unsupported policy checkpoint: {path}")
+    if checkpoint.get("format") != MODEL_FORMAT:
+        raise SystemExit(f"Unsupported policy checkpoint: {path}. It is {checkpoint.get('format')}, and this code reads {MODEL_FORMAT}. "
+                         "A model of another network only works with the code it was trained with.")
     encoder = ObservationEncoder(checkpoint["encoder"])
     model = TerrabotPolicy(**checkpoint["model_config"])
     model.load_state_dict(checkpoint["model_state"])
-    return model, encoder
+    return model.eval(), encoder  # without dropout
 
 
 # ---- 2. Pick a move --------------------------------------------------------
