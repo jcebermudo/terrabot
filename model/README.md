@@ -27,14 +27,14 @@ The trainer prints how often each move is the best one, so a move with few or no
 
 ## Model
 
-One network plays all 11 bosses (`helpers/policy.py`, about 4.1 million weights). `helpers/encoder.py` lists everything it reads.
+One network plays all 11 bosses (`helpers/policy.py`, about 8.9 million weights). `helpers/encoder.py` lists everything it reads.
 
 | Part | What it does |
 |---|---|
 | Player | 16 numbers: position in the tile, speed, standing, jump and flight time, and how the gear moves. Not health, the weapon, the boss's name or the biome |
-| Entities | Each boss, part, minion and projectile has 17 numbers and 3 labels: its type, its attack and its phase. The same small network (1024, 512, 512) reads each one together with the player's numbers. Then the sum and the largest values of all of them are kept (DeepSets) |
-| Terrain | The 33 x 33 tiles in 6 classes, read by a small convolutional network |
-| Body | Two layers of 1024 on top of those three |
+| Entities | Each boss, part, minion and projectile has 17 numbers and 3 labels: its type, its attack and its phase. The same small network (1024, 512, 512) reads each one together with the player's numbers and the terrain. Then the sum and the largest values of all of them are kept (DeepSets) |
+| Terrain | The 33 x 33 tiles in 6 classes, read by a small convolutional network into 96 numbers |
+| Body | Two layers of 2048 on top of those three |
 | Actor | A score for each of the 9 moves |
 | Critic | The expected points. Behavioral cloning doesn't train it. Reinforcement learning (`rl/`) trains a copy of the network as its critic |
 
@@ -42,7 +42,7 @@ Each number is read at up to 3 scales and as waves, so that 3 and 5 tiles away l
 
 Projectiles more than 130 tiles away are left out. Enemies and beams never are.
 
-A model only works with the network it was trained with. Models of the network before this one (`terrabot_behavioral_cloning_v1`, such as `terrabot-all-test-001.pt`) don't load here.
+A model only works with the network it was trained with. Models of the networks before this one don't load here: `terrabot_behavioral_cloning_v1`, such as `terrabot-all-test-001.pt`, and `terrabot_behavioral_cloning_v2`, such as `terrabot-bc-002.pt` and `terrabot-rl-001-best-v1.pt`.
 
 The action IDs follow `notes/ACTION_SPACE.md`: Idle, Left, Right, Jump, Left + Jump, Right + Jump, Drop, Left + Drop, Right + Drop. Missing action classes in the recordings are reported before training.
 

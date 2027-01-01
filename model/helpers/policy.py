@@ -24,7 +24,7 @@ from torch.nn import functional as F
 
 from .encoder import ENTITY_LABELS, ENTITY_NUMBERS, PLAYER_NUMBERS, TERRAIN_CLASSES, TERRAIN_SIZE, ObservationEncoder
 
-MODEL_FORMAT = "terrabot_behavioral_cloning_v2"  # what a checkpoint of this network says. v1 was the network before it
+MODEL_FORMAT = "terrabot_behavioral_cloning_v3"  # what a checkpoint of this network says. v1 and v2 were the networks before it
 DROPOUT = 0.05  # only while train.py trains. load_policy turns it off, also for rl/
 
 
@@ -33,18 +33,18 @@ DROPOUT = 0.05  # only while train.py trains. load_policy turns it off, also for
 class TerrabotPolicy(nn.Module):
     """The whole network:
 
-        player    [B, 16]    -> NumberReader                        -> me [B, 65]
-        entities  [N, 17]    -> NumberReader, MixedWaves, labels, me of their player -> [N, 405]
-                             -> self.entity  -> [N, 512]  -> sum and largest value   -> [B, 1024] -+
-        terrain   [B, 1089]  -> self.terrain -> [B, 96], with me    -> self.player   -> [B, 512]  -+-> concat [B, 1536]
-                                                                                       self.body    -> [B, 1024]
+        player    [B, 16]    -> NumberReader [B, 65] -+
+        terrain   [B, 1089]  -> self.terrain [B, 96] -+-> me [B, 161]      -> self.player -> [B, 512]  -+
+        entities  [N, 17]    -> NumberReader, MixedWaves, labels, me of their player -> [N, 501]        |
+                             -> self.entity  -> [N, 512]  -> sum and largest value        -> [B, 1024] -+-> concat [B, 1536]
+                                                                                       self.body    -> [B, 2048]
                                                                       self.actor  -> [B, 9]  move scores (logits)
                                                                       self.critic -> [B]     value, for rl/
 
     B = batch size, N = entities of all moments in the batch together. The entities are a set (DeepSets): the same small
-    network reads each one, so their number and order don't matter. Each is read together with the player's numbers,
-    because whether a shot hits depends on both. The largest values are kept next to the sum, so that one deadly shot
-    isn't lost among 30 harmless ones.
+    network reads each one, so their number and order don't matter. Each is read together with the player's numbers and
+    the terrain, because whether a shot hits depends on both, and on where the player can still go. The largest values are
+    kept next to the sum, so that one deadly shot isn't lost among 30 harmless ones.
     Attribute names are the keys of the saved weights, so renaming them breaks old checkpoints."""
 
     def __init__(self, label_counts: dict[str, int], actions: int = 9):
@@ -55,32 +55,32 @@ class TerrabotPolicy(nn.Module):
         # One table per label field: row i = the learned numbers for label ID i. Row 0 (unknown) stays all zeros.
         self.labels = nn.ModuleDict({key: nn.Embedding(label_counts[key], size, padding_idx=0)
                                      for key, size in ENTITY_LABELS.items()})
-        me = self.player_numbers.size
+        self.terrain = TerrainEncoder()
+        me = self.player_numbers.size + 96  # with the terrain
         self.entity = nn.Sequential(
             nn.Linear(self.entity_numbers.size + self.mixed_waves.size + sum(ENTITY_LABELS.values()) + me, 1024),
             nn.LayerNorm(1024), nn.SiLU(), nn.Dropout(DROPOUT),
             nn.Linear(1024, 512), nn.SiLU(), nn.Linear(512, 512), nn.SiLU(),
         )
-        self.terrain = TerrainEncoder()
-        self.player = nn.Sequential(nn.Linear(me + 96, 512), nn.LayerNorm(512), nn.SiLU())
+        self.player = nn.Sequential(nn.Linear(me, 512), nn.LayerNorm(512), nn.SiLU())
         self.body = nn.Sequential(
             nn.LayerNorm(512 + 512 + 512),
-            nn.Linear(512 + 512 + 512, 1024), nn.SiLU(), nn.Dropout(DROPOUT),
-            nn.Linear(1024, 1024), nn.SiLU(), nn.Dropout(DROPOUT),
+            nn.Linear(512 + 512 + 512, 2048), nn.SiLU(), nn.Dropout(DROPOUT),
+            nn.Linear(2048, 2048), nn.SiLU(), nn.Dropout(DROPOUT),
         )
-        self.actor, self.critic = nn.Linear(1024, actions), nn.Linear(1024, 1)
+        self.actor, self.critic = nn.Linear(2048, actions), nn.Linear(2048, 1)
 
     def forward(self, player: torch.Tensor, entities: torch.Tensor, owner: torch.Tensor,
                 labels: dict[str, torch.Tensor], terrain: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Returns (move scores [B, 9], value [B]). The arguments are what batch_samples builds."""
-        me = self.player_numbers(player)
+        me = torch.cat([self.player_numbers(player), self.terrain(terrain)], dim=-1)
         each = self.entity(torch.cat([
             self.entity_numbers(entities), self.mixed_waves(entities, player[owner]),
             *(table(labels[key]) for key, table in self.labels.items()), me[owner]], dim=-1))  # [N, 512]
         empty = each.new_zeros(len(player), each.shape[-1])  # what a moment without entities gets
         total = empty.index_add(0, owner, each) / 5          # / 5: about the size of the largest values
         largest = empty.scatter_reduce(0, owner[:, None].expand_as(each), each, "amax", include_self=False)
-        around = self.player(torch.cat([me, self.terrain(terrain)], dim=-1))
+        around = self.player(me)
         hidden = self.body(torch.cat([total, largest, around], dim=-1))
         return self.actor(hidden), self.critic(hidden).squeeze(-1)
 
