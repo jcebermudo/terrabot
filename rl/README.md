@@ -196,7 +196,7 @@ If there is no world, setup and training make it and check it. The five arenas a
 
 ## Staying close to the BC student
 
-Playing differently from the BC student costs a little while the model learns. For the bosses that the BC student already beats, this cost stays at 1, so the model keeps what works. For the weak ones it starts at 0.3 and gets 2% smaller every round until they reach 90%. It never grows back.
+Playing differently from the BC student costs a little while the model learns. For the bosses that the BC student already beats, this cost stays at 1, so the model keeps what works. For the weak ones it starts at 0.03 and gets 2% smaller every round until they reach 90%, but never smaller than 0.003. It never grows back.
 
 Weak means below 90% in the first 15 rounds. That is decided once. With about 75 fights per boss, one that is really just above 90% can count as weak by chance. Nothing limits the model's moves in a fight.
 

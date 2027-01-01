@@ -58,8 +58,9 @@ DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of f
 WARM_UP = 15
 COPY_EVERY = 10        # rounds. A copy is 16 MB
 # What playing differently from the BC student costs (helpers/ppo.py). It stays the same for the bosses that model already beats. For the
-# weak ones it starts lower and gets 2% smaller every round until they reach the goal.
-BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
+# weak ones it starts lower and gets 2% smaller every round until they reach the goal, but never smaller than LOWEST_BC_COST.
+# Without that limit it went to almost 0 in rl-001, which may be why the model got worse against the Moon Lord.
+BC_COST, WEAK_BC_COST, LOWEST_BC_COST, SHRINK = 1.0, 0.03, 0.003, 0.98
 
 
 # ---- The loop ----------------------------------------------------------
@@ -195,7 +196,7 @@ class Run:
         if not warming_up:
             for boss in self.weak:
                 if self.wins(boss) < GOAL:
-                    self.bc_cost[boss] *= SHRINK
+                    self.bc_cost[boss] = max(LOWEST_BC_COST, self.bc_cost[boss] * SHRINK)
         elif self.round >= WARM_UP and all(self.last.values()):  # a boss without a finished fight makes the warm-up a round longer
             self.weak = [boss for boss in BOSSES if self.wins(boss) < GOAL]
             self.bc_cost.update(dict.fromkeys(self.weak, WEAK_BC_COST))
