@@ -5,7 +5,7 @@ held move has become a bad one. PPO only learns about the drawn moves, because o
 
 A round ends after a number of decisions, not after a fight. The fight simply goes on in the next round, with the improved model.
 
-    python rl/play.py MODEL.pt      plays one short fight, to see whether everything works. setup.py does this
+    python rl/helpers/play.py MODEL.pt      plays one short fight, to see whether everything works. setup.py does this
 """
 from __future__ import annotations
 
@@ -99,12 +99,11 @@ class Player:
         self.fight["decisions"] += 1
         self.fight["hits"] += info["hits"]
         if ended:
-            left = 0.0 if info["outcome"] == "victory" else self.env.boss_health
-            part["fights"].append({**self.fight, "outcome": info["outcome"], "boss_left": left})
+            part["fights"].append({**self.fight, "outcome": info["outcome"]})
             self.fight = None
 
     def pick(self) -> tuple[int, bool]:
-        """The move, and whether it was drawn now. The rule of server.py's answer() at Move Randomness 1 (check.py compares them)."""
+        """The move, and whether it was drawn now. The rule of server.py's answer() at Move Randomness 1: a change there belongs here too."""
         if has_bad_value(self.raw):
             return self.move or 0, False
         _, odds = predict_action(self.model, self.env.encoder, self.raw)

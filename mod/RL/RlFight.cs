@@ -10,7 +10,7 @@ namespace TerrabotStateTracker
 {
 	/// <summary>
 	/// One fight for Phase 2 (reinforcement learning), in a game without a window. Python decides every move and the game waits for it.
-	/// The other side is rl/env.py. A fight starts and plays exactly like one of the generator's.
+	/// The other side is rl/helpers/env.py. A fight starts and plays exactly like one of the generator's.
 	///
 	///   the game sends   one line of JSON per decision: {"observation": {...}, "lost": 0.04, "hits": 1, "outcome": null}
 	///                    lost: health lost during the last move, as a part of full health. outcome: "victory", "player_death",

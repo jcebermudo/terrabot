@@ -9,8 +9,8 @@ import shutil
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent.parent
-sys.path[:0] = [str(ROOT / "model"), str(ROOT / "headless")]  # so that the files in rl/ can import those
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "model"), str(ROOT / "headless")]  # so that the files in rl/ can import those. "helpers" is then model/helpers/
 
 
 def find_bc_student(file: Path) -> Path:

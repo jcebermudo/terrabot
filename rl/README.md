@@ -156,15 +156,17 @@ model/.venv/bin/python headless/headless.py evaluate all --model rl/checkpoints/
 
 ## The files
 
+You only start `setup.py` and `train.py`, and `tests/check.py` after a change. In the code, `from helpers...` means `model/helpers/`. The files in `rl/helpers/` are imported by their own name, such as `from ppo import learn`.
+
 | File | What it does |
 |---|---|
 | `setup.py` | Prepares a computer and plays one short fight |
 | `train.py` | The loop: play, learn, save. Also which boss gets how much time |
-| `play.py` | Plays the fights, with the same rule for holding a move as AI play |
-| `ppo.py` | Learns from a round of fights |
-| `env.py` | One game as a Gymnasium environment, and the points |
-| `bc_student.py` | Finds the BC student and keeps a copy of it in the run |
-| `check.py` | Tests the learning and the game against saved fights. Run it after a change. It needs `--bc-student`, a dataset and the world that dataset was made in |
+| `helpers/play.py` | Plays the fights, with the same rule for holding a move as AI play |
+| `helpers/ppo.py` | Learns from a round of fights |
+| `helpers/env.py` | One game as a Gymnasium environment, and the points |
+| `helpers/bc_student.py` | Finds the BC student and keeps a copy of it in the run |
+| `tests/check.py` | Tests the points, the credit and the learning. Run it after a change. It plays two short fights and needs no model and no dataset |
 | `../mod/RL/RlFight.cs` | The game's side: plays one move, then waits for the next |
 
 ## The points

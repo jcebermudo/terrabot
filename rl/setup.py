@@ -5,7 +5,7 @@
 
     1. Is everything there that it can't install itself? If not, it says what to do and changes nothing.
     2. The Python packages, in model/.venv/. With an NVIDIA GPU on Windows, the version of PyTorch that can use it.
-    3. The world, the mod and one fight (play.py).
+    3. The world, the mod and one fight (helpers/play.py).
 """
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "helpers"))
 from bc_student import ROOT, find_bc_student  # first: it makes the files in headless/ importable
 
 import headless  # noqa: F401  and this the files in scripts/
@@ -36,7 +37,7 @@ def main() -> None:
     say("2/3 Installing the Python packages in model/.venv")
     install_packages()
     say("3/3 Playing one short fight")
-    run(PYTHON, "rl/play.py", model)
+    run(PYTHON, "rl/helpers/play.py", model)
 
     say(f'Everything works. Start training with:\n\n    {PYTHON.relative_to(ROOT)} {Path("rl/train.py")} rl-001 --bc-student "{chosen}"')
 
@@ -97,7 +98,7 @@ def answer(code: str) -> str:
     """What the Python in model/.venv prints. Nothing if that fails, for example because a package isn't there yet."""
     if not PYTHON.exists():
         return ""
-    return subprocess.run([str(PYTHON), "-c", code], cwd=ROOT / "rl", capture_output=True, text=True).stdout.strip()
+    return subprocess.run([str(PYTHON), "-c", code], cwd=ROOT / "rl" / "helpers", capture_output=True, text=True).stdout.strip()
 
 
 if __name__ == "__main__":

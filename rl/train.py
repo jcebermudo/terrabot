@@ -6,8 +6,8 @@
     model/.venv/bin/python rl/train.py NAME --games 4         fewer games at once, so the computer stays usable. A round only takes longer
 
 It repeats rounds until the time is up or you press Ctrl+C:
-    1. Up to 8 games play at once (play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
-    2. The model learns from it (ppo.py). Not in the first 15 rounds: they show which bosses the BC student is weak against.
+    1. Up to 8 games play at once (helpers/play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
+    2. The model learns from it (helpers/ppo.py). Not in the first 15 rounds: they show which bosses the BC student is weak against.
     3. Everything is saved, so a stop loses only the round that was going on.
 
 In rl/checkpoints/NAME/:
@@ -37,6 +37,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
+sys.path.insert(0, str(Path(__file__).resolve().parent / "helpers"))
 from bc_student import ROOT, keep_bc_student  # first: it makes the files in model/ and headless/ importable
 
 import headless
@@ -56,7 +57,7 @@ DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of f
 # student in them, so their fights, about 75 per boss, also decide which bosses are weak.
 WARM_UP = 15
 COPY_EVERY = 10        # rounds. A copy is 16 MB
-# What playing differently from the BC student costs (ppo.py). It stays the same for the bosses that model already beats. For the
+# What playing differently from the BC student costs (helpers/ppo.py). It stays the same for the bosses that model already beats. For the
 # weak ones it starts lower and gets 2% smaller every round until they reach the goal.
 BC_COST, WEAK_BC_COST, SHRINK = 1.0, 0.3, 0.98
 
@@ -202,7 +203,7 @@ class Run:
             print(f"  a game crashed and was started again: {crash}", flush=True)
         self.save(warming_up)
         self.log(parts, fights, {"play_seconds": playing, "learn_seconds": learning, **numbers})
-        self.show(fights, playing, learning, warming_up)
+        self.show(playing, learning, warming_up)
 
     def save(self, warming_up: bool) -> None:
         file = {**self.bc_file, "training_stage": "reinforcement_learning", "epoch": self.round, "model_state": self.weights()}
@@ -235,25 +236,21 @@ class Run:
                 "hits_per_minute": self.hits(boss),
                 "won": sum(fight["outcome"] == "victory" for fight in own),  # in this round, like the rest
                 "fights": len(own),
-                "boss_left": float(np.mean([fight["boss_left"] for fight in own])) if own else None,
                 "time_share": played.count(boss) / len(played),
                 "bc_cost": self.bc_cost[boss],
             }
         with (self.folder / "log.jsonl").open("a") as log:
             log.write(json.dumps(line, default=float) + "\n")
 
-    def show(self, fights: list[dict], playing: float, learning: float, warming_up: bool) -> None:
+    def show(self, playing: float, learning: float, warming_up: bool) -> None:
         """One line in the terminal, with the weakest boss first. "of 25" behind a win rate: it comes from only 25 fights so far."""
         wins = {boss: self.wins(boss) for boss in BOSSES if self.last[boss]}
         counts = {boss: f" of {len(self.last[boss])}" if len(self.last[boss]) < 100 else "" for boss in wins}
-        rates = {boss: f"{boss} {wins[boss]:.0%}{counts[boss]}" for boss in sorted(wins, key=wins.get)}
-        left = [fight["boss_left"] for fight in fights if fight["boss"] == "moon-lord"]
-        if left:  # he is hardly ever beaten at first, so his wins don't show progress
-            rates["moon-lord"] += f" ({np.mean(left):.0%} of his health left)"
+        rates = [f"{boss} {wins[boss]:.0%}{counts[boss]}" for boss in sorted(wins, key=wins.get)]
         reached = "" if self.weak is None else f"{sum(w >= GOAL for w in wins.values())} of 11 at 90%:  "
         print(f"round {self.round:3d}{' (only the critic learns)' if warming_up else ''}  {self.seconds / 3600:.2f} h  "
               f"{playing:.0f} s playing, {learning:.0f} s learning  {reached}"
-              + "  ".join(rates.values()), flush=True)
+              + "  ".join(rates), flush=True)
 
 
 def write(path: Path, content: dict) -> None:
