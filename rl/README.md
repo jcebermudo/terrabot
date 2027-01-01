@@ -182,7 +182,7 @@ A death scores -0.5 at best. A win scores 2, minus 0.5 for every full bar of hea
 
 ## Which boss when
 
-All 11 bosses are mixed in every round, so the model doesn't forget any. In the first 15 rounds each is equally likely to be next, so that all get about the same number of fights. After that, each gets at least 5% of the playing time, on average over many rounds: every game draws its next boss by chance. The rest goes to the bosses below 90%, and the further below, the more. Long fights would otherwise count for more, so this divides time and not fights.
+All 11 bosses are mixed in every round, so the model doesn't forget any. In the first 15 rounds each is equally likely to be next, so that all get about the same number of fights. After that, each gets at least 2% of the playing time, on average over many rounds: every game draws its next boss by chance. The rest goes to the bosses below 90%, and the further below, the more. Long fights would otherwise count for more, so this divides time and not fights.
 
 ## How much is a round
 

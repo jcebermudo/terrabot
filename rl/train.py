@@ -6,7 +6,7 @@
     model/.venv/bin/python rl/train.py NAME --games 4         fewer games at once, so the computer stays usable. A round only takes longer
 
 It repeats rounds until the time is up or you press Ctrl+C:
-    1. Up to 8 games play at once (helpers/play.py). Every boss gets at least 5% of the time, and the ones below 90% wins get the rest.
+    1. Up to 8 games play at once (helpers/play.py). Every boss gets at least 2% of the time, and the ones below 90% wins get the rest.
     2. The model learns from it (helpers/ppo.py). Not in the first 15 rounds: they show which bosses the BC student is weak against.
     3. Everything is saved, so a stop loses only the round that was going on.
 
@@ -50,7 +50,7 @@ from server import load_policy
 BOSSES = ("eye-of-cthulhu", "eater-of-worlds", "skeletron", "wall-of-flesh", "the-twins", "the-destroyer", "skeletron-prime",
           "plantera", "golem", "lunatic-cultist", "moon-lord")
 GOAL = 0.9
-SMALLEST_SHARE = 0.05  # of the playing time, for every boss, on average over many rounds
+SMALLEST_SHARE = 0.02  # of the playing time, for every boss, on average over many rounds
 SECOND = 20            # decisions
 DECISIONS = 131072     # per round, divided over the games: about 1.8 hours of fighting
 # Rounds in which only the critic learns, because an untrained critic would teach the model nonsense. The model is still the BC
